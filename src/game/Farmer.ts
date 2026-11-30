@@ -1,0 +1,4534 @@
+import * as THREE from 'three';
+import { Building } from './Building';
+import { FarmPlot } from './FarmPlot';
+import { FishPond } from './FishPond';
+import { LivestockPen } from './LivestockPen';
+import { MAX_WORKERS_PER_PLANT, ProcessingPlant } from './ProcessingPlant';
+import {
+  AgriSupplyOrder,
+  CROP_CONFIG,
+  CropType,
+  FISH_CONFIG,
+  FISH_POND_REQUIRED_LEVEL,
+  FishSpecies,
+  getUnitNextLevelXp,
+  getUnitWorkSpeedMultiplier,
+  getUnitXpForLevel,
+  isLeveledProfession,
+  LIVESTOCK_CONFIG,
+  MANAGER_ZONE_LABELS,
+  ManagerZone,
+  MarketSellItemKey,
+  MAX_UNIT_LEVEL,
+  PenType,
+  PROCESSING_RECIPES,
+  ProcessingRecipeId,
+  PROFESSION_CONFIG,
+  ProfessionType,
+  REST_DURATION,
+  SavedLeavingFarmerData,
+  SUPPLY_PRICES,
+  TRUCK_CARGO_ITEMS,
+  TruckCargoKey,
+  UNIT_LEVELUP_WAGE_STEP,
+} from './types';
+import { OverheadIconKind, OverheadLabelTone, Unit, WorldBridge } from './Unit';
+import { Truck, Vehicle } from './Vehicle';
+
+export type FarmerTaskState =
+  | 'idle'
+  | 'movingToGround'
+  | 'movingToVehicle'
+  | 'goingToMarket'
+  | 'fetchingMarketCargo'
+  | 'haulingToMarket'
+  | 'movingToDesk'
+  | 'workingAtDesk'
+  | 'movingToTaxOffice'
+  | 'filingTax'
+  | 'movingToTractorPlow'
+  | 'tractorPlowing'
+  | 'fetchingTiller'
+  | 'waitingTiller'
+  | 'movingToTill'
+  | 'tilling'
+  | 'movingToHoe'
+  | 'hoeing'
+  | 'returningTiller'
+  | 'fetchingSeed'
+  | 'waitingSeed'
+  | 'movingToPlant'
+  | 'planting'
+  | 'fetchingCan'
+  | 'waitingCan'
+  | 'movingToPond'
+  | 'scoopingWater'
+  | 'movingToWater'
+  | 'watering'
+  | 'fetchingFertilizer'
+  | 'waitingFertilizer'
+  | 'movingToFertilizer'
+  | 'fertilizing'
+  | 'waitingCare'
+  | 'fetchingVehicle'
+  | 'waitingVehicle'
+  | 'movingToHarvest'
+  | 'harvesting'
+  | 'deliveringToBarn'
+  | 'returningVehicle'
+  | 'waitingAnimals'
+  | 'fetchingPenFeed'
+  | 'waitingPenFeed'
+  | 'movingToFeedPen'
+  | 'feedingPen'
+  | 'fetchingPenCan'
+  | 'waitingPenCan'
+  | 'movingToPondForPen'
+  | 'scoopingWaterForPen'
+  | 'movingToWaterPen'
+  | 'wateringPen'
+  | 'fetchingShovel'
+  | 'movingToCleanPen'
+  | 'cleaningPen'
+  | 'deliveringWasteToBarn'
+  | 'movingToCollectPen'
+  | 'collectingPen'
+  | 'deliveringProductToBarn'
+  | 'waitingFishPond'
+  | 'fetchingFishFeed'
+  | 'waitingFishFeed'
+  | 'movingToFeedPond'
+  | 'feedingPond'
+  | 'movingToHarvestPond'
+  | 'harvestingPond'
+  | 'deliveringFishToBarn'
+  | 'fetchingProcInputs'
+  | 'waitingProcInputs'
+  | 'movingToProcessor'
+  | 'operatingProcessor'
+  | 'deliveringProcOutput'
+  | 'drivingTruck'
+  | 'fetchingTruckCargo'
+  | 'carryingTruckCargo'
+  | 'movingToRest'
+  | 'resting'
+  | 'managerPatrolling'
+  | 'managerGoingToMarket'
+  | 'managerReturningToBarn'
+  | 'managerGoingToAgri'
+  | 'salesMonitoring'
+  | 'salesFetchingMarketGoods'
+  | 'salesSellingAtMarket'
+  | 'salesCoordinatingContract'
+  | 'dismissingToBarn'
+  | 'dismissingToLaborCenter';
+
+function createIdleBadgeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 72;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = 'rgba(20, 29, 23, 0.9)';
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 148, 60, 18);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.stroke();
+
+  ctx.fillStyle = '#bae6fd';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('? Rảnh', 80, 38);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createRestBadgeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 176;
+  canvas.height = 76;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = 'rgba(24, 34, 24, 0.94)';
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 164, 64, 18);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#fbbf24';
+  ctx.stroke();
+
+  ctx.fillStyle = '#fde68a';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('☕ Zzz', 88, 39);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWaitTillerBadgeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 196;
+  canvas.height = 76;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = 'rgba(67, 20, 7, 0.94)';
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 184, 64, 18);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#fb923c';
+  ctx.stroke();
+
+  ctx.fillStyle = '#fed7aa';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('⏳ Máy xới', 98, 39);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLevelBadgeTexture(level: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 216;
+  canvas.height = 68;
+  const ctx = canvas.getContext('2d')!;
+
+  const palette: Record<number, { bg: string; border: string; text: string }> = {
+    1: { bg: 'rgba(15, 23, 42, 0.9)', border: '#94a3b8', text: '#e2e8f0' },
+    2: { bg: 'rgba(6, 78, 59, 0.94)', border: '#34d399', text: '#a7f3d0' },
+    3: { bg: 'rgba(12, 74, 110, 0.95)', border: '#38bdf8', text: '#bae6fd' },
+    4: { bg: 'rgba(88, 28, 135, 0.95)', border: '#c084fc', text: '#f3e8ff' },
+    5: { bg: 'rgba(120, 53, 15, 0.97)', border: '#facc15', text: '#fef08a' },
+  };
+  const colors = palette[Math.max(1, Math.min(5, level))] ?? palette[1];
+
+  ctx.fillStyle = colors.bg;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 204, 56, 14);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = colors.border;
+  ctx.stroke();
+
+  const stars = '★'.repeat(Math.max(1, Math.min(5, level)));
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${stars}`, 108, 24);
+
+  ctx.fillStyle = colors.text;
+  ctx.font = 'bold 21px sans-serif';
+  ctx.fillText(`Lv.${level}`, 108, 46);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Farmer - Agricultural & Livestock worker with realistic State Machines:
+ * - Crop Farming: Step 0 Till (5s Tiller or 15s Hoe) -> Step 1 Barn (seed) -> Plot -> Step 2 Water -> Step 3 Fertilizer -> Step 4 Harvest (Wheelbarrow) -> Park -> Rest (60s) -> Auto-resume
+ * - Livestock Care: Barn (feed) -> Pen -> Pond -> Pen -> Barn (shovel) -> Clean Pen -> Barn (+1 Organic Fertilizer) -> Collect Eggs/Milk -> Barn
+ */
+export class Farmer extends Unit {
+  public taskState: FarmerTaskState = 'idle';
+  public assignedPlot: string | null = null;
+  public assignedPlotId: string | null = null;
+  public assignedPenId: string | null = null;
+  public assignedProcessorId: string | null = null;
+  public assignedFishPondId: string | null = null;
+  public assignedCropType: CropType = 'wheat';
+
+  public carryingCrop: CropType | null = null;
+  public attachedVehicle: Vehicle | null = null;
+
+  public hasWateringCan = false;
+  public canFilled = false;
+  public carryingFertilizer = false;
+  public carryingPenFeed = false;
+  public carryingPenFeedType: PenType | null = null;
+  public carryingFishFeed = false;
+  public carryingFishSpecies: FishSpecies | null = null;
+  public carryingFishCount = 0;
+  public carryingSeedCrop: CropType | null = null;
+  public holdingShovel = false;
+  public holdingHoe = false;
+  public carryingWaste = false;
+  public carryingEggs = 0;
+  public carryingMilk = 0;
+  public carryingProcInput: ProcessingRecipeId | null = null;
+  public carryingProcOutput: ProcessingRecipeId | null = null;
+  public targetLoadingTruckId: string | null = null;
+  public carryingTruckLoad: { item: TruckCargoKey; qty: number } | null = null;
+  private claimedLoadBatch: { item: TruckCargoKey; qty: number } | null = null;
+
+  private workTimer = 0;
+  private tillPulseTimer = 0;
+  private tillAnimTime = 0;
+  private tillerWaitTimer = 0;
+  private restTimer = 0;
+  private restAnimTime = 0;
+  private retryTimer = 0;
+  private warnCooldown = 0;
+  private idleStationTimer = 1.0;
+  private tractorTargetPlotIds: string[] = [];
+
+  public managerZone: ManagerZone = 'crops';
+  public managerPatrolIdx = 0;
+  public managerPendingOrder: AgriSupplyOrder | null = null;
+  public managerPendingWheelbarrows = 0;
+  private managerPauseTimer = 0;
+  private managerScanTimer = 1.6;
+  private managerCarriedQty = 0;
+
+  public salesCarryBundle: Partial<Record<MarketSellItemKey, number>> | null = null;
+  public salesActiveContractId: string | null = null;
+  private salesScanTimer = 1.4;
+  private salesWaitTimer = 0;
+
+  public level = 1;
+  public unitXp = 0;
+
+  private carriedWheatMesh: THREE.Group;
+  private carriedCornMesh: THREE.Group;
+  private wateringCanMesh: THREE.Group;
+  private fertilizerBagMesh: THREE.Group;
+  private shovelMesh: THREE.Group;
+  private hoeMesh: THREE.Group;
+  private feedBundleMesh: THREE.Group;
+  private wasteSackMesh: THREE.Group;
+  private eggBasketMesh: THREE.Group;
+  private milkBucketMesh: THREE.Group;
+  private flourBagMesh: THREE.Group;
+  private breadTrayMesh: THREE.Group;
+  private cheeseWheelMesh: THREE.Group;
+  private carryingCrateMesh: THREE.Group;
+  private fishBucketMesh: THREE.Group;
+  private idleBadgeSprite: THREE.Sprite;
+  private restBadgeSprite: THREE.Sprite;
+  private waitTillerBadgeSprite: THREE.Sprite;
+  private levelBadgeSprite: THREE.Sprite | null = null;
+
+  constructor(
+    id: string,
+    position: THREE.Vector3,
+    displayName?: string,
+    profession: ProfessionType = 'farmer',
+    initialLevel = 1,
+    initialXp = 0,
+    customDailyWage?: number,
+  ) {
+    const cfg = PROFESSION_CONFIG[profession];
+    const baseSpeed =
+      profession === 'driver'
+        ? 7.1
+        : profession === 'manager'
+          ? 6.0
+          : profession === 'sales'
+            ? 5.8
+            : profession === 'accountant'
+              ? 5.2
+              : 5.5;
+    super({
+      id,
+      role: 'farmer',
+      profession,
+      name: displayName ?? cfg.label,
+      color:
+        profession === 'accountant'
+          ? 0x334155
+          : profession === 'manager'
+            ? 0x1e293b
+            : profession === 'sales'
+              ? 0x0f172a
+              : 0x1c1e22,
+      position,
+      speed: baseSpeed,
+      dailyWage: customDailyWage ?? cfg.dailyWage,
+    });
+
+    if (isLeveledProfession(profession)) {
+      this.level = Math.max(1, Math.min(MAX_UNIT_LEVEL, Math.floor(initialLevel)));
+      this.unitXp = Math.max(getUnitXpForLevel(this.level), Math.floor(initialXp));
+    }
+
+    this.carriedWheatMesh = this.createCarriedWheatBundle();
+    this.carriedCornMesh = this.createCarriedCornBundle();
+    this.carriedWheatMesh.visible = false;
+    this.carriedCornMesh.visible = false;
+    this.pelvisGroup.add(this.carriedWheatMesh, this.carriedCornMesh);
+
+    this.wateringCanMesh = this.createWateringCanMesh();
+    this.wateringCanMesh.visible = false;
+    this.rightArmPivot.add(this.wateringCanMesh);
+
+    this.fertilizerBagMesh = this.createFertilizerBagMesh();
+    this.fertilizerBagMesh.visible = false;
+    this.pelvisGroup.add(this.fertilizerBagMesh);
+
+    this.shovelMesh = this.createShovelMesh();
+    this.shovelMesh.visible = false;
+    this.rightArmPivot.add(this.shovelMesh);
+
+    this.hoeMesh = this.createHoeMesh();
+    this.hoeMesh.visible = false;
+    this.rightArmPivot.add(this.hoeMesh);
+
+    this.feedBundleMesh = this.createFeedBundleMesh();
+    this.feedBundleMesh.visible = false;
+    this.pelvisGroup.add(this.feedBundleMesh);
+
+    this.wasteSackMesh = this.createWasteSackMesh();
+    this.wasteSackMesh.visible = false;
+    this.pelvisGroup.add(this.wasteSackMesh);
+
+    this.eggBasketMesh = this.createEggBasketMesh();
+    this.eggBasketMesh.visible = false;
+    this.pelvisGroup.add(this.eggBasketMesh);
+
+    this.milkBucketMesh = this.createMilkBucketMesh();
+    this.milkBucketMesh.visible = false;
+    this.pelvisGroup.add(this.milkBucketMesh);
+
+    this.flourBagMesh = this.createFlourBagMesh();
+    this.flourBagMesh.visible = false;
+    this.pelvisGroup.add(this.flourBagMesh);
+
+    this.breadTrayMesh = this.createBreadTrayMesh();
+    this.breadTrayMesh.visible = false;
+    this.pelvisGroup.add(this.breadTrayMesh);
+
+    this.cheeseWheelMesh = this.createCheeseWheelMesh();
+    this.cheeseWheelMesh.visible = false;
+    this.pelvisGroup.add(this.cheeseWheelMesh);
+
+    this.carryingCrateMesh = this.createCarryingCrateMesh();
+    this.carryingCrateMesh.visible = false;
+    this.pelvisGroup.add(this.carryingCrateMesh);
+
+    this.fishBucketMesh = this.createFishBucketMesh();
+    this.fishBucketMesh.visible = false;
+    this.pelvisGroup.add(this.fishBucketMesh);
+
+    this.idleBadgeSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createIdleBadgeTexture(),
+        transparent: true,
+        depthTest: false,
+      }),
+    );
+    this.idleBadgeSprite.scale.set(1.35, 0.62, 1);
+    this.idleBadgeSprite.position.set(0, 2.7, 0);
+    this.idleBadgeSprite.visible = false;
+    this.group.add(this.idleBadgeSprite);
+
+    this.restBadgeSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createRestBadgeTexture(),
+        transparent: true,
+        depthTest: false,
+      }),
+    );
+    this.restBadgeSprite.scale.set(1.45, 0.64, 1);
+    this.restBadgeSprite.position.set(0, 2.38, 0);
+    this.restBadgeSprite.visible = false;
+    this.group.add(this.restBadgeSprite);
+
+    this.waitTillerBadgeSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createWaitTillerBadgeTexture(),
+        transparent: true,
+        depthTest: false,
+      }),
+    );
+    this.waitTillerBadgeSprite.scale.set(1.6, 0.64, 1);
+    this.waitTillerBadgeSprite.position.set(0, 2.72, 0);
+    this.waitTillerBadgeSprite.visible = false;
+    this.group.add(this.waitTillerBadgeSprite);
+
+    if (isLeveledProfession(profession)) {
+      this.levelBadgeSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: createLevelBadgeTexture(this.level),
+          transparent: true,
+          depthTest: false,
+        }),
+      );
+      this.levelBadgeSprite.scale.set(1.55, 0.52, 1);
+      this.levelBadgeSprite.position.set(0, 3.28, 0);
+      this.levelBadgeSprite.visible = false;
+      this.group.add(this.levelBadgeSprite);
+    }
+  }
+
+  public getWorkSpeedMultiplier(): number {
+    return isLeveledProfession(this.profession) ? getUnitWorkSpeedMultiplier(this.level) : 1;
+  }
+
+  public refreshLevelBadge(): void {
+    if (!this.levelBadgeSprite) return;
+    const mat = this.levelBadgeSprite.material as THREE.SpriteMaterial;
+    mat.map?.dispose();
+    mat.map = createLevelBadgeTexture(this.level);
+    mat.needsUpdate = true;
+  }
+
+  public gainWorkXp(amount: number, world?: WorldBridge): boolean {
+    if (!isLeveledProfession(this.profession) || amount <= 0) return false;
+    if (this.level >= MAX_UNIT_LEVEL) return false;
+
+    this.unitXp += amount;
+    let leveledUp = false;
+    while (this.level < MAX_UNIT_LEVEL) {
+      const nextReq = getUnitNextLevelXp(this.level);
+      if (nextReq === null || this.unitXp < nextReq) break;
+      this.level += 1;
+      this.dailyWage = Math.round(this.dailyWage * (1 + UNIT_LEVELUP_WAGE_STEP));
+      leveledUp = true;
+    }
+
+    if (leveledUp) {
+      this.refreshLevelBadge();
+      if (world) {
+        const pct = Math.round(this.getWorkSpeedMultiplier() * 100);
+        world.playSound('coin');
+        world.spawnFloatingText(
+          this.getHeadWorldPosition().add(new THREE.Vector3(0, 0.7, 0)),
+          `★ ${this.name} thăng cấp Lv.${this.level}! (${pct}% năng suất · Lương ${this.dailyWage}V/ngày)`,
+          'gold',
+        );
+      }
+    }
+    return leveledUp;
+  }
+
+  private createCarriedWheatBundle(): THREE.Group {
+    const bundle = new THREE.Group();
+    bundle.position.set(0, 0.56, 0.42);
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.72 });
+    const tieMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.9 });
+
+    const sheaf = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.62, 8), goldMat);
+    sheaf.rotation.z = Math.PI / 2;
+    sheaf.castShadow = true;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.165, 0.07, 8), tieMat);
+    band.rotation.z = Math.PI / 2;
+    bundle.add(sheaf, band);
+    return bundle;
+  }
+
+  private createCarriedCornBundle(): THREE.Group {
+    const bundle = new THREE.Group();
+    bundle.position.set(0, 0.56, 0.42);
+    const cobMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 });
+    const huskMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.85 });
+
+    [-0.1, 0.1].forEach((oz) => {
+      const cob = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.42, 7), cobMat);
+      cob.rotation.z = Math.PI / 2;
+      cob.position.z = oz;
+      cob.castShadow = true;
+      bundle.add(cob);
+    });
+    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.25, 6), huskMat);
+    leaf.rotation.z = -Math.PI / 2;
+    leaf.position.x = -0.22;
+    bundle.add(leaf);
+    return bundle;
+  }
+
+  private createWateringCanMesh(): THREE.Group {
+    const can = new THREE.Group();
+    can.position.set(0, -0.58, 0.16);
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.35, metalness: 0.45 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.25, metalness: 0.6 });
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.28, 10), metalMat);
+    body.castShadow = true;
+    const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.045, 0.26, 7), metalMat);
+    spout.position.set(0, 0.06, 0.2);
+    spout.rotation.x = Math.PI / 3;
+    const rose = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.06, 8), rimMat);
+    rose.position.set(0, 0.14, 0.31);
+    rose.rotation.x = Math.PI / 3;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.02, 6, 12, Math.PI), metalMat);
+    handle.position.set(0, 0.12, -0.02);
+    handle.rotation.y = Math.PI / 2;
+    can.add(body, spout, rose, handle);
+    return can;
+  }
+
+  private createFertilizerBagMesh(): THREE.Group {
+    const bag = new THREE.Group();
+    bag.position.set(0, 0.56, 0.36);
+    const sackMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.92 });
+    const labelMat = new THREE.MeshStandardMaterial({ color: 0x84cc16, roughness: 0.78 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 0.22), sackMat);
+    body.castShadow = true;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.39, 0.14, 0.23), labelMat);
+    bag.add(body, stripe);
+    return bag;
+  }
+
+  private createShovelMesh(): THREE.Group {
+    const shovel = new THREE.Group();
+    shovel.position.set(0, -0.52, 0.18);
+    shovel.rotation.x = Math.PI / 4;
+    const handleMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.7 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.9, 6), handleMat);
+    shaft.castShadow = true;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.26, 0.04), bladeMat);
+    blade.position.y = -0.52;
+    blade.castShadow = true;
+    shovel.add(shaft, blade);
+    return shovel;
+  }
+
+  private createHoeMesh(): THREE.Group {
+    const hoe = new THREE.Group();
+    hoe.position.set(0, -0.52, 0.18);
+    hoe.rotation.x = Math.PI / 4;
+    const handleMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.72 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.96, 6), handleMat);
+    shaft.castShadow = true;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.22), bladeMat);
+    blade.position.set(0, -0.48, 0.1);
+    blade.castShadow = true;
+    hoe.add(shaft, blade);
+    return hoe;
+  }
+
+  private createFeedBundleMesh(): THREE.Group {
+    const feed = new THREE.Group();
+    feed.position.set(0, 0.56, 0.38);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.88 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.3), mat);
+    box.castShadow = true;
+    feed.add(box);
+    return feed;
+  }
+
+  private createWasteSackMesh(): THREE.Group {
+    const sack = new THREE.Group();
+    sack.position.set(0, 0.54, 0.36);
+    const mat = new THREE.MeshStandardMaterial({ color: 0x573b24, roughness: 0.95 });
+    const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), mat);
+    body.castShadow = true;
+    sack.add(body);
+    return sack;
+  }
+
+  private createEggBasketMesh(): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 0.54, 0.38);
+    const basketMat = new THREE.MeshStandardMaterial({ color: 0xb68649, roughness: 0.88 });
+    const eggMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.45 });
+    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.2, 8), basketMat);
+    basket.castShadow = true;
+    g.add(basket);
+    [-0.07, 0.07].forEach((ox) => {
+      const egg = new THREE.Mesh(new THREE.SphereGeometry(0.065, 7, 7), eggMat);
+      egg.position.set(ox, 0.11, 0);
+      g.add(egg);
+    });
+    return g;
+  }
+
+  private createMilkBucketMesh(): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 0.54, 0.38);
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.28, metalness: 0.72 });
+    const lidMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.4 });
+    const churn = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.38, 10), metalMat);
+    churn.castShadow = true;
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.06, 10), lidMat);
+    lid.position.y = 0.21;
+    g.add(churn, lid);
+    return g;
+  }
+
+  private createFlourBagMesh(): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 0.56, 0.38);
+    const sackMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.85 });
+    const tieMat = new THREE.MeshStandardMaterial({ color: 0xca8a04, roughness: 0.78 });
+    const sack = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.24), sackMat);
+    sack.castShadow = true;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.1, 0.25), tieMat);
+    g.add(sack, band);
+    return g;
+  }
+
+  private createBreadTrayMesh(): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 0.56, 0.42);
+    const trayMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+    const breadMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.65 });
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.34), trayMat);
+    tray.castShadow = true;
+    g.add(tray);
+    [-0.12, 0.12].forEach((ox) => {
+      const loaf = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.14, 4, 6), breadMat);
+      loaf.rotation.x = Math.PI / 2;
+      loaf.position.set(ox, 0.09, 0);
+      loaf.castShadow = true;
+      g.add(loaf);
+    });
+    return g;
+  }
+
+  private createCheeseWheelMesh(): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 0.56, 0.4);
+    const waxMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12), waxMat);
+    wheel.castShadow = true;
+    g.add(wheel);
+    return g;
+  }
+
+  private createFishBucketMesh(): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 0.56, 0.42);
+    const tubMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45 });
+    const fishMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.25 });
+    const tub = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.19, 0.28, 10), tubMat);
+    tub.castShadow = true;
+    const fish = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 5), fishMat);
+    fish.scale.set(0.7, 0.6, 1.8);
+    fish.position.set(0, 0.14, 0.04);
+    fish.rotation.x = -0.35;
+    g.add(tub, fish);
+    return g;
+  }
+
+  private createCarryingCrateMesh(): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 0.56, 0.42);
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.78 });
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 });
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.36), woodMat);
+    crate.castShadow = true;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.38), strapMat);
+    g.add(crate, band);
+    return g;
+  }
+
+  private syncPropsVisibility(): void {
+    const freeHands = !this.attachedVehicle;
+    const showCrop = freeHands && this.carryingCrop !== null;
+    const showProcWheat = freeHands && this.carryingProcInput === 'flour';
+    const showProcFlour =
+      freeHands && (this.carryingProcInput === 'bread' || this.carryingProcOutput === 'flour');
+    const showProcMilk = freeHands && this.carryingProcInput === 'cheese';
+    const showProcBread = freeHands && this.carryingProcOutput === 'bread';
+    const showProcCheese = freeHands && this.carryingProcOutput === 'cheese';
+
+    this.carriedWheatMesh.visible = (showCrop && this.carryingCrop === 'wheat') || showProcWheat;
+    this.carriedCornMesh.visible = showCrop && this.carryingCrop === 'corn';
+    this.wateringCanMesh.visible =
+      freeHands && this.hasWateringCan && !this.holdingShovel && !this.holdingHoe;
+    this.fertilizerBagMesh.visible = freeHands && this.carryingFertilizer;
+    this.shovelMesh.visible = freeHands && this.holdingShovel;
+    this.hoeMesh.visible = freeHands && this.holdingHoe && !this.holdingShovel;
+    this.feedBundleMesh.visible = freeHands && (this.carryingPenFeed || this.carryingFishFeed);
+    this.wasteSackMesh.visible = freeHands && this.carryingWaste;
+    this.eggBasketMesh.visible = freeHands && this.carryingEggs > 0;
+    this.milkBucketMesh.visible = (freeHands && this.carryingMilk > 0) || showProcMilk;
+    this.flourBagMesh.visible = showProcFlour;
+    this.breadTrayMesh.visible = showProcBread;
+    this.cheeseWheelMesh.visible = showProcCheese;
+    this.fishBucketMesh.visible = freeHands && this.carryingFishCount > 0;
+    this.carryingCrateMesh.visible =
+      freeHands &&
+      (this.carryingTruckLoad !== null ||
+        this.taskState === 'managerReturningToBarn' ||
+        (this.hasSalesCarryBundle() && this.taskState !== 'salesFetchingMarketGoods'));
+    this.restBadgeSprite.visible = false;
+    this.waitTillerBadgeSprite.visible = false;
+    this.idleBadgeSprite.visible = false;
+  }
+
+  private hasSalesCarryBundle(): boolean {
+    if (!this.salesCarryBundle) return false;
+    return Object.values(this.salesCarryBundle).some((v) => (v ?? 0) > 0);
+  }
+
+  private getOverheadIconAndTone(): {
+    iconKind: OverheadIconKind;
+    tone: OverheadLabelTone;
+  } {
+    if (this.isOnStrike) {
+      return { iconKind: 'alert', tone: 'strike' };
+    }
+    if (this.taskState === 'resting' || this.taskState === 'movingToRest') {
+      return { iconKind: 'zzz', tone: 'rest' };
+    }
+    if (
+      this.taskState === 'waitingSeed' ||
+      this.taskState === 'waitingFertilizer' ||
+      this.taskState === 'waitingPenFeed' ||
+      this.taskState === 'waitingFishFeed' ||
+      this.taskState === 'waitingProcInputs' ||
+      this.taskState === 'waitingCan' ||
+      this.taskState === 'waitingPenCan' ||
+      this.taskState === 'waitingVehicle'
+    ) {
+      return { iconKind: 'alert', tone: 'warn' };
+    }
+    if (
+      this.taskState === 'movingToPond' ||
+      this.taskState === 'scoopingWater' ||
+      this.taskState === 'movingToWater' ||
+      this.taskState === 'watering' ||
+      this.taskState === 'movingToPondForPen' ||
+      this.taskState === 'scoopingWaterForPen' ||
+      this.taskState === 'movingToWaterPen' ||
+      this.taskState === 'wateringPen' ||
+      this.taskState === 'fetchingCan' ||
+      this.taskState === 'fetchingPenCan'
+    ) {
+      return { iconKind: 'water', tone: 'water' };
+    }
+    if (
+      this.taskState === 'tilling' ||
+      this.taskState === 'movingToTill' ||
+      this.taskState === 'hoeing' ||
+      this.taskState === 'movingToHoe' ||
+      this.taskState === 'fetchingTiller' ||
+      this.taskState === 'waitingTiller' ||
+      this.taskState === 'returningTiller' ||
+      this.taskState === 'fetchingShovel' ||
+      this.taskState === 'movingToCleanPen' ||
+      this.taskState === 'cleaningPen' ||
+      this.taskState === 'deliveringWasteToBarn' ||
+      this.taskState === 'tractorPlowing' ||
+      this.taskState === 'movingToTractorPlow'
+    ) {
+      return {
+        iconKind: 'shovel',
+        tone: this.taskState === 'waitingTiller' ? 'warn' : 'normal',
+      };
+    }
+    return { iconKind: 'none', tone: 'normal' };
+  }
+
+  public getRestTimer(): number {
+    return Math.max(0, this.restTimer);
+  }
+
+  private exitRestState(world?: WorldBridge): void {
+    if (world) {
+      const seat = world.getRestArea().releaseSeat(this.id);
+      if (seat && this.taskState === 'resting') {
+        // Step off the wooden bench onto the walkable approach cell so A* starts cleanly
+        this.group.position.set(seat.approachPoint.x, 0, seat.approachPoint.z);
+      }
+    }
+    this.restTimer = 0;
+    if (this.activity === 'resting') {
+      this.activity = 'idle';
+    }
+  }
+
+  public getCapacity(): number {
+    return this.attachedVehicle ? this.attachedVehicle.capacity : 1;
+  }
+
+  public getCurrentCarriedCount(): number {
+    if (this.attachedVehicle) return this.attachedVehicle.getTotalCargo();
+    return this.carryingCrop ? 1 : 0;
+  }
+
+  public hasAnyCargo(): boolean {
+    return this.getCurrentCarriedCount() > 0;
+  }
+
+  public attachVehicle(vehicle: Vehicle): void {
+    if (this.attachedVehicle && this.attachedVehicle !== vehicle) {
+      this.detachVehicle();
+    }
+    if (this.carryingCrop && vehicle.canLoad()) {
+      vehicle.loadCrop(this.carryingCrop);
+      this.carryingCrop = null;
+    }
+    this.attachedVehicle = vehicle;
+    vehicle.driverId = this.id;
+    this.syncPropsVisibility();
+    vehicle.syncToDriver(this.group.position, this.group.rotation.y, 0);
+  }
+
+  public detachVehicle(): void {
+    if (!this.attachedVehicle) return;
+    this.attachedVehicle.driverId = null;
+    this.attachedVehicle = null;
+    this.syncPropsVisibility();
+  }
+
+  public clearAssignment(world?: WorldBridge): void {
+    this.exitRestState(world);
+    if (this.assignedPlotId && world) {
+      const plot = world.findPlotById(this.assignedPlotId);
+      if (plot) {
+        plot.setTillingActive(false);
+        if (plot.assignedFarmerId === this.id) {
+          plot.assignedFarmerId = null;
+        }
+        if (plot.reservedBy === this.id) {
+          plot.reservedBy = null;
+        }
+      }
+    }
+    if (this.assignedPenId && world) {
+      const pen = world.findPenById(this.assignedPenId);
+      if (pen && pen.assignedFarmerId === this.id) {
+        pen.assignedFarmerId = null;
+      }
+    }
+    if (this.assignedFishPondId && world) {
+      const pond = world.findFishPondById(this.assignedFishPondId);
+      if (pond && pond.assignedFarmerId === this.id) {
+        pond.assignedFarmerId = null;
+      }
+    }
+    if (this.assignedProcessorId && world) {
+      const proc = world.findProcessorById(this.assignedProcessorId);
+      if (proc) {
+        proc.removeWorker(this.id);
+        if (proc.assignedWorkerIds.length === 0) {
+          proc.setWorkerWaitingInputs(false);
+        }
+      }
+    }
+    if (world) {
+      if (this.carryingTruckLoad) {
+        world.refundBarnStockFromTruck(this.carryingTruckLoad.item, this.carryingTruckLoad.qty);
+        const truck = world.findTruckById(this.targetLoadingTruckId);
+        truck?.refundPendingBatch(this.carryingTruckLoad.item, this.carryingTruckLoad.qty);
+      } else if (this.claimedLoadBatch) {
+        const truck = world.findTruckById(this.targetLoadingTruckId);
+        truck?.refundPendingBatch(this.claimedLoadBatch.item, this.claimedLoadBatch.qty);
+      }
+      if (this.carryingProcInput) {
+        world.refundProcessingInputs(this.carryingProcInput);
+        this.carryingProcInput = null;
+      }
+      if (this.carryingFishFeed) {
+        world.refundFishFeed(1);
+        this.carryingFishFeed = false;
+      }
+      if (this.hasSalesCarryBundle() && this.salesCarryBundle) {
+        world.refundSalesBundleToBarn(this.salesCarryBundle);
+      }
+    }
+    this.salesCarryBundle = null;
+    this.salesActiveContractId = null;
+    this.targetLoadingTruckId = null;
+    this.carryingTruckLoad = null;
+    this.claimedLoadBatch = null;
+    this.managerPendingOrder = null;
+    this.managerPendingWheelbarrows = 0;
+    this.managerCarriedQty = 0;
+    this.assignedPlot = null;
+    this.assignedPlotId = null;
+    this.assignedPenId = null;
+    this.assignedFishPondId = null;
+    this.assignedProcessorId = null;
+    this.taskState = 'idle';
+    if (this.hasWateringCan && world) {
+      world.returnWateringCan();
+      this.hasWateringCan = false;
+      this.canFilled = false;
+    }
+    this.carryingFertilizer = false;
+    this.carryingPenFeed = false;
+    this.carryingPenFeedType = null;
+    this.carryingFishFeed = false;
+    this.carryingFishSpecies = null;
+    this.carryingFishCount = 0;
+    this.carryingSeedCrop = null;
+    this.holdingShovel = false;
+    this.holdingHoe = false;
+    this.carryingWaste = false;
+    this.carryingEggs = 0;
+    this.carryingMilk = 0;
+    this.carryingProcInput = null;
+    this.carryingProcOutput = null;
+    this.syncPropsVisibility();
+  }
+
+  public isDismissing(): boolean {
+    return this.taskState === 'dismissingToBarn' || this.taskState === 'dismissingToLaborCenter';
+  }
+
+  private hasHeldItemsForBarn(): boolean {
+    return (
+      this.hasWateringCan ||
+      this.carryingFertilizer ||
+      this.carryingCrop !== null ||
+      this.carryingPenFeed ||
+      this.carryingFishFeed ||
+      this.carryingFishCount > 0 ||
+      this.holdingShovel ||
+      this.holdingHoe ||
+      this.carryingWaste ||
+      this.carryingEggs > 0 ||
+      this.carryingMilk > 0 ||
+      this.carryingProcInput !== null ||
+      this.carryingProcOutput !== null ||
+      this.carryingSeedCrop !== null ||
+      this.carryingTruckLoad !== null ||
+      this.hasSalesCarryBundle()
+    );
+  }
+
+  private depositHeldItemsAtBarn(world: WorldBridge): void {
+    const barn = world.getBarn();
+    let storedAnything = false;
+
+    if (this.hasWateringCan) {
+      this.hasWateringCan = false;
+      this.canFilled = false;
+      world.returnWateringCan();
+      storedAnything = true;
+    }
+    if (this.carryingFertilizer) {
+      this.carryingFertilizer = false;
+      world.refundFertilizer(1);
+      storedAnything = true;
+    }
+    if (this.carryingCrop === 'wheat') {
+      this.carryingCrop = null;
+      world.depositCrops(1, 0);
+      storedAnything = true;
+    } else if (this.carryingCrop === 'corn') {
+      this.carryingCrop = null;
+      world.depositCrops(0, 1);
+      storedAnything = true;
+    }
+    if (this.carryingPenFeed) {
+      this.carryingPenFeed = false;
+      if (this.carryingPenFeedType) {
+        world.refundLivestockFeed(this.carryingPenFeedType, 1);
+      }
+      this.carryingPenFeedType = null;
+      storedAnything = true;
+    }
+    if (this.carryingFishFeed) {
+      this.carryingFishFeed = false;
+      world.refundFishFeed(1);
+      storedAnything = true;
+    }
+    if (this.carryingFishCount > 0 && this.carryingFishSpecies) {
+      world.depositFish(this.carryingFishSpecies, this.carryingFishCount);
+      this.carryingFishCount = 0;
+      this.carryingFishSpecies = null;
+      storedAnything = true;
+    }
+    if (this.holdingShovel) {
+      this.holdingShovel = false;
+      storedAnything = true;
+    }
+    if (this.holdingHoe) {
+      this.holdingHoe = false;
+      storedAnything = true;
+    }
+    if (this.carryingWaste) {
+      this.carryingWaste = false;
+      world.depositOrganicFertilizer(1);
+      storedAnything = true;
+    }
+    if (this.carryingEggs > 0) {
+      world.depositLivestockProduct('chicken_coop', this.carryingEggs);
+      this.carryingEggs = 0;
+      storedAnything = true;
+    }
+    if (this.carryingMilk > 0) {
+      world.depositLivestockProduct('cow_barn', this.carryingMilk);
+      this.carryingMilk = 0;
+      storedAnything = true;
+    }
+    if (this.carryingProcInput) {
+      world.refundProcessingInputs(this.carryingProcInput);
+      this.carryingProcInput = null;
+      storedAnything = true;
+    }
+    if (this.carryingProcOutput) {
+      world.depositProcessedProduct(this.carryingProcOutput, 1);
+      this.carryingProcOutput = null;
+      storedAnything = true;
+    }
+    if (this.carryingSeedCrop) {
+      world.refundSeed(this.carryingSeedCrop);
+      this.carryingSeedCrop = null;
+      storedAnything = true;
+    }
+    if (this.carryingTruckLoad) {
+      world.refundBarnStockFromTruck(this.carryingTruckLoad.item, this.carryingTruckLoad.qty);
+      this.carryingTruckLoad = null;
+      storedAnything = true;
+    }
+    if (this.hasSalesCarryBundle() && this.salesCarryBundle) {
+      world.refundSalesBundleToBarn(this.salesCarryBundle);
+      this.salesCarryBundle = null;
+      storedAnything = true;
+    }
+
+    if (storedAnything) {
+      barn.triggerPulse();
+      world.playSound('harvest');
+      world.spawnFloatingText(
+        barn.group.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        `${this.name} đã cất đồ vào Nhà Kho`,
+        'farmer',
+      );
+    }
+    this.syncPropsVisibility();
+  }
+
+  private walkToLaborCenterAndVanish(world: WorldBridge): void {
+    const laborCenter = world.getLaborCenter();
+    this.taskState = 'dismissingToLaborCenter';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(laborCenter.interactPoint, 0.85, () => {
+      world.onLeavingFarmerArrived(this);
+    });
+  }
+
+  public beginDismissal(world: WorldBridge): void {
+    this.setSelected(false);
+    this.setOnStrike(false);
+    this.cancelAction();
+    this.exitRestState(world);
+    this.tractorTargetPlotIds = [];
+
+    if (this.assignedPlotId) {
+      const plot = world.findPlotById(this.assignedPlotId);
+      if (plot) {
+        plot.setTillingActive(false);
+        if (plot.assignedFarmerId === this.id) plot.assignedFarmerId = null;
+        if (plot.reservedBy === this.id) plot.reservedBy = null;
+      }
+    }
+    if (this.assignedPenId) {
+      const pen = world.findPenById(this.assignedPenId);
+      if (pen && pen.assignedFarmerId === this.id) pen.assignedFarmerId = null;
+    }
+    if (this.assignedFishPondId) {
+      const pond = world.findFishPondById(this.assignedFishPondId);
+      if (pond && pond.assignedFarmerId === this.id) pond.assignedFarmerId = null;
+    }
+    if (this.assignedProcessorId) {
+      const proc = world.findProcessorById(this.assignedProcessorId);
+      if (proc) {
+        proc.removeWorker(this.id);
+        if (proc.assignedWorkerIds.length === 0) {
+          proc.setWorkerWaitingInputs(false);
+        }
+      }
+    }
+    if (this.claimedLoadBatch) {
+      const truck = world.findTruckById(this.targetLoadingTruckId);
+      truck?.refundPendingBatch(this.claimedLoadBatch.item, this.claimedLoadBatch.qty);
+      this.claimedLoadBatch = null;
+    }
+    if (this.carryingTruckLoad && this.targetLoadingTruckId) {
+      const truck = world.findTruckById(this.targetLoadingTruckId);
+      truck?.refundPendingBatch(this.carryingTruckLoad.item, this.carryingTruckLoad.qty);
+    }
+    this.targetLoadingTruckId = null;
+    this.assignedPlot = null;
+    this.assignedPlotId = null;
+    this.assignedPenId = null;
+    this.assignedFishPondId = null;
+    this.assignedProcessorId = null;
+
+    if (this.attachedVehicle) {
+      const vehicle = this.attachedVehicle;
+      if (vehicle.type === 'truck') {
+        this.detachVehicle();
+      } else {
+        const cargo = vehicle.unloadAll();
+        if (cargo.wheat > 0 || cargo.corn > 0) {
+          world.depositCrops(cargo.wheat, cargo.corn);
+        }
+        vehicle.parkAtDesignatedSpot();
+        this.detachVehicle();
+      }
+    }
+
+    if (this.hasHeldItemsForBarn()) {
+      const barn = world.getBarn();
+      this.taskState = 'dismissingToBarn';
+      this.activity = 'carrying';
+      this.syncPropsVisibility();
+      this.moveToAStar(barn.interactPoint, 1.05, () => {
+        this.depositHeldItemsAtBarn(world);
+        this.walkToLaborCenterAndVanish(world);
+      });
+    } else {
+      this.walkToLaborCenterAndVanish(world);
+    }
+  }
+
+  public serializeLeaving(): SavedLeavingFarmerData {
+    return {
+      id: this.id,
+      profession: this.profession ?? 'farmer',
+      name: this.name,
+      x: Number(this.group.position.x.toFixed(3)),
+      z: Number(this.group.position.z.toFixed(3)),
+      rotationY: Number(this.group.rotation.y.toFixed(3)),
+      taskState:
+        this.taskState === 'dismissingToBarn' ? 'dismissingToBarn' : 'dismissingToLaborCenter',
+      hasWateringCan: this.hasWateringCan,
+      canFilled: this.canFilled,
+      carryingFertilizer: this.carryingFertilizer,
+      carryingCrop: this.carryingCrop,
+      carryingPenFeed: this.carryingPenFeed,
+      carryingPenFeedType: this.carryingPenFeedType,
+      holdingShovel: this.holdingShovel,
+      holdingHoe: this.holdingHoe,
+      carryingWaste: this.carryingWaste,
+      carryingEggs: this.carryingEggs,
+      carryingMilk: this.carryingMilk,
+      carryingFishSpecies: this.carryingFishSpecies,
+      carryingFishCount: this.carryingFishCount,
+      carryingProcInput: this.carryingProcInput,
+      carryingProcOutput: this.carryingProcOutput,
+      carryingSeedCrop: this.carryingSeedCrop,
+      carryingTruckLoad: this.carryingTruckLoad ? { ...this.carryingTruckLoad } : null,
+      salesCarryBundle: this.salesCarryBundle ? { ...this.salesCarryBundle } : null,
+    };
+  }
+
+  public restoreLeavingState(data: SavedLeavingFarmerData, world: WorldBridge): void {
+    this.setSelected(false);
+    this.setOnStrike(false);
+    this.hasWateringCan = Boolean(data.hasWateringCan);
+    this.canFilled = Boolean(data.canFilled);
+    this.carryingFertilizer = Boolean(data.carryingFertilizer);
+    this.carryingCrop = data.carryingCrop ?? null;
+    this.carryingPenFeed = Boolean(data.carryingPenFeed);
+    this.carryingPenFeedType = data.carryingPenFeedType ?? null;
+    this.holdingShovel = Boolean(data.holdingShovel);
+    this.holdingHoe = Boolean(data.holdingHoe);
+    this.carryingWaste = Boolean(data.carryingWaste);
+    this.carryingEggs = data.carryingEggs ?? 0;
+    this.carryingMilk = data.carryingMilk ?? 0;
+    this.carryingFishSpecies = data.carryingFishSpecies ?? null;
+    this.carryingFishCount = data.carryingFishCount ?? 0;
+    this.carryingProcInput = data.carryingProcInput ?? null;
+    this.carryingProcOutput = data.carryingProcOutput ?? null;
+    this.carryingSeedCrop = data.carryingSeedCrop ?? null;
+    this.carryingTruckLoad = data.carryingTruckLoad ? { ...data.carryingTruckLoad } : null;
+    this.salesCarryBundle = data.salesCarryBundle ? { ...data.salesCarryBundle } : null;
+    this.syncPropsVisibility();
+
+    if (data.taskState === 'dismissingToBarn' || this.hasHeldItemsForBarn()) {
+      const barn = world.getBarn();
+      this.taskState = 'dismissingToBarn';
+      this.activity = 'carrying';
+      this.moveToAStar(barn.interactPoint, 1.05, () => {
+        this.depositHeldItemsAtBarn(world);
+        this.walkToLaborCenterAndVanish(world);
+      });
+    } else {
+      this.walkToLaborCenterAndVanish(world);
+    }
+  }
+
+  /**
+   * Assign Farmer to manage a specific FarmPlot and CropType
+   */
+  public assignToPlot(plot: FarmPlot, cropType: CropType, world: WorldBridge): void {
+    if (plot.locked) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        'Ô đất chưa thuê / mua!',
+        'warn',
+      );
+      return;
+    }
+    this.exitRestState(world);
+    if (this.assignedPenId) {
+      const oldPen = world.findPenById(this.assignedPenId);
+      if (oldPen && oldPen.assignedFarmerId === this.id) {
+        oldPen.assignedFarmerId = null;
+      }
+      this.assignedPenId = null;
+    }
+    if (this.assignedProcessorId) {
+      const oldProc = world.findProcessorById(this.assignedProcessorId);
+      if (oldProc) {
+        oldProc.removeWorker(this.id);
+        if (oldProc.assignedWorkerIds.length === 0) {
+          oldProc.setWorkerWaitingInputs(false);
+        }
+      }
+      this.assignedProcessorId = null;
+    }
+    if (this.assignedFishPondId) {
+      const oldPond = world.findFishPondById(this.assignedFishPondId);
+      if (oldPond && oldPond.assignedFarmerId === this.id) {
+        oldPond.assignedFarmerId = null;
+      }
+      this.assignedFishPondId = null;
+    }
+    if (this.assignedPlotId && this.assignedPlotId !== plot.id) {
+      const oldPlot = world.findPlotById(this.assignedPlotId);
+      if (oldPlot) {
+        oldPlot.setTillingActive(false);
+        if (oldPlot.assignedFarmerId === this.id) {
+          oldPlot.assignedFarmerId = null;
+        }
+      }
+    }
+
+    this.cancelAction();
+    this.carryingPenFeed = false;
+    this.carryingFishFeed = false;
+    this.carryingFishSpecies = null;
+    this.carryingFishCount = 0;
+    this.holdingShovel = false;
+    this.holdingHoe = false;
+    this.carryingWaste = false;
+    this.carryingEggs = 0;
+    this.carryingMilk = 0;
+    this.carryingProcInput = null;
+    this.carryingProcOutput = null;
+
+    this.assignedPlot = plot.id;
+    this.assignedPlotId = plot.id;
+    this.assignedCropType = cropType;
+    plot.assignedFarmerId = this.id;
+    plot.assignedCropType = cropType;
+
+    this.advanceAssignedPipeline(plot, world);
+  }
+
+  /**
+   * Assign Farmer to manage a LivestockPen (Chuồng Gà / Chuồng Bò)
+   */
+  public assignToPen(pen: LivestockPen, world: WorldBridge): void {
+    if (pen.progressionLocked) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        pen.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `${pen.label} mở khóa ở Trang trại Lv.${pen.requiredFarmLevel}!`,
+        'warn',
+      );
+      return;
+    }
+    if (pen.bankLocked) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        pen.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `${pen.label} đang bị Ngân Hàng niêm phong!`,
+        'warn',
+      );
+      return;
+    }
+    this.exitRestState(world);
+    if (this.assignedPlotId) {
+      const oldPlot = world.findPlotById(this.assignedPlotId);
+      if (oldPlot && oldPlot.assignedFarmerId === this.id) {
+        oldPlot.assignedFarmerId = null;
+      }
+      this.assignedPlotId = null;
+    }
+    if (this.assignedFishPondId) {
+      const oldPond = world.findFishPondById(this.assignedFishPondId);
+      if (oldPond && oldPond.assignedFarmerId === this.id) {
+        oldPond.assignedFarmerId = null;
+      }
+      this.assignedFishPondId = null;
+    }
+    if (this.assignedProcessorId) {
+      const oldProc = world.findProcessorById(this.assignedProcessorId);
+      if (oldProc) {
+        oldProc.removeWorker(this.id);
+        if (oldProc.assignedWorkerIds.length === 0) {
+          oldProc.setWorkerWaitingInputs(false);
+        }
+      }
+      this.assignedProcessorId = null;
+    }
+    if (this.assignedPenId && this.assignedPenId !== pen.id) {
+      const oldPen = world.findPenById(this.assignedPenId);
+      if (oldPen && oldPen.assignedFarmerId === this.id) {
+        oldPen.assignedFarmerId = null;
+      }
+    }
+
+    this.cancelAction();
+    if (this.attachedVehicle) {
+      this.detachVehicle();
+    }
+    this.carryingFertilizer = false;
+    this.carryingCrop = null;
+    this.carryingFishFeed = false;
+    this.carryingFishSpecies = null;
+    this.carryingFishCount = 0;
+    this.carryingProcInput = null;
+    this.carryingProcOutput = null;
+
+    this.assignedPlot = pen.id;
+    this.assignedPenId = pen.id;
+    pen.assignedFarmerId = this.id;
+
+    this.advancePenPipeline(pen, world);
+  }
+
+  /**
+   * Assign Farmer to manage a South FishPond (Ao Nuôi Cá Tra / Cá Chép)
+   */
+  public assignToFishPond(pond: FishPond, world: WorldBridge): boolean {
+    if (pond.progressionLocked) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `Ao Nuôi Cá mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (pond.status === 'locked' || !pond.isDug) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        pond.status === 'locked' ? 'Lô Ao cá chưa thuê / mua!' : 'Cần Đào Ao Cá trước khi thả cá!',
+        'warn',
+      );
+      return false;
+    }
+    this.exitRestState(world);
+    if (this.assignedPlotId) {
+      const oldPlot = world.findPlotById(this.assignedPlotId);
+      if (oldPlot && oldPlot.assignedFarmerId === this.id) oldPlot.assignedFarmerId = null;
+      this.assignedPlotId = null;
+    }
+    if (this.assignedPenId) {
+      const oldPen = world.findPenById(this.assignedPenId);
+      if (oldPen && oldPen.assignedFarmerId === this.id) oldPen.assignedFarmerId = null;
+      this.assignedPenId = null;
+    }
+    if (this.assignedProcessorId) {
+      const oldProc = world.findProcessorById(this.assignedProcessorId);
+      if (oldProc) oldProc.removeWorker(this.id);
+      this.assignedProcessorId = null;
+    }
+    if (this.assignedFishPondId && this.assignedFishPondId !== pond.id) {
+      const oldPond = world.findFishPondById(this.assignedFishPondId);
+      if (oldPond && oldPond.assignedFarmerId === this.id) oldPond.assignedFarmerId = null;
+    }
+
+    this.cancelAction();
+    if (this.attachedVehicle) {
+      this.detachVehicle();
+    }
+    this.carryingFertilizer = false;
+    this.carryingCrop = null;
+    this.carryingPenFeed = false;
+    this.carryingProcInput = null;
+    this.carryingProcOutput = null;
+
+    this.assignedPlot = pond.id;
+    this.assignedFishPondId = pond.id;
+    pond.assignedFarmerId = this.id;
+    this.advanceFishPondPipeline(pond, world);
+    return true;
+  }
+
+  private advanceFishPondPipeline(pond: FishPond, world: WorldBridge): void {
+    if (pond.progressionLocked || pond.status === 'locked' || !pond.isDug || pond.fishCount <= 0) {
+      this.carryingFishFeed = false;
+      this.taskState = 'waitingFishPond';
+      this.activity = 'idle';
+      this.syncPropsVisibility();
+      return;
+    }
+    if (this.carryingFishCount > 0) {
+      this.deliverFishToBarn(pond, world);
+      return;
+    }
+    if (pond.needsFeed) {
+      this.startFishFeedStep(pond, world);
+    } else if (pond.readyToHarvest) {
+      this.startFishHarvestStep(pond, world);
+    } else {
+      this.carryingFishFeed = false;
+      this.taskState = 'waitingFishPond';
+      this.activity = 'idle';
+    }
+    this.syncPropsVisibility();
+  }
+
+  private startFishFeedStep(pond: FishPond, world: WorldBridge): void {
+    const goFeedPond = () => {
+      this.taskState = 'movingToFeedPond';
+      this.activity = 'carrying';
+      this.syncPropsVisibility();
+      this.moveToAStar(pond.interactPoint, 1.0, () => {
+        const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (!pond.needsFeed || pond.fishCount <= 0) {
+          if (this.carryingFishFeed) {
+            world.refundFishFeed(1);
+            this.carryingFishFeed = false;
+          }
+          this.advanceFishPondPipeline(pond, world);
+          return;
+        }
+        this.taskState = 'feedingPond';
+        this.activity = 'working';
+        this.workTimer = 0.7;
+      });
+    };
+
+    if (this.carryingFishFeed) {
+      goFeedPond();
+      return;
+    }
+
+    const barn = world.getBarn();
+    this.taskState = 'fetchingFishFeed';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(barn.interactPoint, 1.0, () => {
+      if (!world.consumeFishFeed()) {
+        this.taskState = 'waitingFishFeed';
+        this.activity = 'idle';
+        this.retryTimer = 1.2;
+        if (this.warnCooldown <= 0) {
+          this.warnCooldown = 5.0;
+          world.playSound('warn');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            'Thiếu Cám cho Ao Cá!',
+            'warn',
+          );
+        }
+        return;
+      }
+      this.carryingFishFeed = true;
+      barn.triggerPulse();
+      this.syncPropsVisibility();
+      goFeedPond();
+    });
+  }
+
+  private startFishHarvestStep(pond: FishPond, world: WorldBridge): void {
+    this.carryingFishFeed = false;
+    this.taskState = 'movingToHarvestPond';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(pond.interactPoint, 1.0, () => {
+      const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+      if (!pond.readyToHarvest || pond.fishCount <= 0) {
+        this.advanceFishPondPipeline(pond, world);
+        return;
+      }
+      this.taskState = 'harvestingPond';
+      this.activity = 'working';
+      this.workTimer = 0.9;
+    });
+  }
+
+  private deliverFishToBarn(pond: FishPond | null, world: WorldBridge): void {
+    const barn = world.getBarn();
+    this.taskState = 'deliveringFishToBarn';
+    this.activity = 'carrying';
+    this.syncPropsVisibility();
+    this.moveToAStar(barn.interactPoint, 1.05, () => {
+      const count = this.carryingFishCount;
+      const species = this.carryingFishSpecies ?? 'pangasius';
+      this.carryingFishCount = 0;
+      this.carryingFishSpecies = null;
+      if (count > 0) {
+        world.depositFish(species, count);
+        this.gainWorkXp(1, world);
+        barn.triggerPulse();
+        world.playSound('harvest');
+        const cfg = FISH_CONFIG[species];
+        world.spawnFloatingText(
+          barn.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+          `+${count} ${cfg.label} (+${count * cfg.expPerFish} EXP)`,
+          'water',
+        );
+      }
+      this.syncPropsVisibility();
+      if (pond && this.assignedFishPondId === pond.id) {
+        this.advanceFishPondPipeline(pond, world);
+      } else {
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      }
+    });
+  }
+
+  /**
+   * Assign Factory Worker (Công nhân xưởng) to operate a ProcessingPlant (max 3 workers/plant)
+   */
+  public assignToProcessor(processor: ProcessingPlant, world: WorldBridge): boolean {
+    if (processor.progressionLocked) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        processor.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        `Khu Chế Biến mở khóa ở Trang trại Lv.${processor.requiredFarmLevel} (800 EXP)!`,
+        'warn',
+      );
+      return false;
+    }
+    if (this.profession !== 'worker') {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        'Chỉ Công nhân xưởng mới vận hành được máy!',
+        'warn',
+      );
+      return false;
+    }
+
+    if (!processor.hasWorker(this.id) && processor.isFull()) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        processor.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        `Xưởng đã đủ tối đa ${MAX_WORKERS_PER_PLANT}/${MAX_WORKERS_PER_PLANT} Công nhân!`,
+        'warn',
+      );
+      return false;
+    }
+
+    if (this.assignedProcessorId !== processor.id) {
+      this.clearAssignment(world);
+    } else {
+      this.cancelAction();
+    }
+    if (this.attachedVehicle) {
+      this.detachVehicle();
+    }
+
+    this.assignedProcessorId = processor.id;
+    processor.assignWorker(this.id);
+    this.advanceProcessorPipeline(processor, world);
+    return true;
+  }
+
+  public advanceProcessorPipeline(processor: ProcessingPlant, world: WorldBridge): void {
+    if (this.carryingProcOutput) {
+      this.deliverProcessedOutputToBarn(processor, world);
+      return;
+    }
+
+    if (processor.machineState === 'output_ready') {
+      this.taskState = 'movingToProcessor';
+      this.activity = 'moving';
+      this.syncPropsVisibility();
+      this.moveToAStar(processor.interactPoint, 1.0, () => {
+        const lookDir = new THREE.Vector3().subVectors(processor.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        const produced = processor.collectOutput();
+        if (produced) {
+          this.carryingProcOutput = produced;
+          this.syncPropsVisibility();
+          this.gainWorkXp(1, world);
+          world.playSound('harvest');
+          this.deliverProcessedOutputToBarn(processor, world);
+        } else {
+          this.advanceProcessorPipeline(processor, world);
+        }
+      });
+      return;
+    }
+
+    if (processor.machineState === 'processing') {
+      this.taskState = 'movingToProcessor';
+      this.activity = 'moving';
+      this.syncPropsVisibility();
+      this.moveToAStar(processor.interactPoint, 0.95, () => {
+        const lookDir = new THREE.Vector3().subVectors(processor.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (processor.machineState === 'processing') {
+          this.taskState = 'operatingProcessor';
+          this.activity = 'working';
+        } else {
+          this.advanceProcessorPipeline(processor, world);
+        }
+      });
+      return;
+    }
+
+    // machineState === 'idle'
+    const recipe = processor.getEffectiveNextRecipe();
+
+    const walkAndStartMachine = () => {
+      this.taskState = 'movingToProcessor';
+      this.activity = 'carrying';
+      this.syncPropsVisibility();
+      this.moveToAStar(processor.interactPoint, 0.95, () => {
+        const lookDir = new THREE.Vector3().subVectors(processor.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (processor.machineState === 'idle') {
+          this.carryingProcInput = null;
+          processor.startBatch();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            processor.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+            `Bắt đầu làm ${PROCESSING_RECIPES[processor.activeRecipe].shortLabel}`,
+            'seed',
+          );
+          this.taskState = 'operatingProcessor';
+          this.activity = 'working';
+          this.syncPropsVisibility();
+        } else {
+          if (this.carryingProcInput) {
+            world.refundProcessingInputs(this.carryingProcInput);
+            this.carryingProcInput = null;
+          }
+          processor.clearInputFetch(this.id);
+          this.advanceProcessorPipeline(processor, world);
+        }
+      });
+    };
+
+    if (this.carryingProcInput === recipe) {
+      walkAndStartMachine();
+      return;
+    }
+    if (this.carryingProcInput && this.carryingProcInput !== recipe) {
+      world.refundProcessingInputs(this.carryingProcInput);
+      this.carryingProcInput = null;
+    }
+
+    // Coordinate up to 3 workers: only 1 worker fetches inputs per batch; teammates stand ready at plant
+    if (!processor.claimInputFetch(this.id)) {
+      this.taskState = 'movingToProcessor';
+      this.activity = 'moving';
+      this.syncPropsVisibility();
+      this.moveToAStar(processor.interactPoint, 0.95, () => {
+        const lookDir = new THREE.Vector3().subVectors(processor.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.taskState = 'operatingProcessor';
+        this.activity = 'working';
+      });
+      return;
+    }
+
+    const barn = world.getBarn();
+    this.taskState = 'fetchingProcInputs';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(barn.interactPoint, 1.05, () => {
+      if (processor.machineState !== 'idle' || !processor.hasWorker(this.id)) {
+        processor.clearInputFetch(this.id);
+        this.advanceProcessorPipeline(processor, world);
+        return;
+      }
+      const targetRecipe = processor.getEffectiveNextRecipe();
+      const targetCfg = PROCESSING_RECIPES[targetRecipe];
+      if (!world.consumeProcessingInputs(targetRecipe)) {
+        processor.clearInputFetch(this.id);
+        processor.setWorkerWaitingInputs(true);
+        this.taskState = 'waitingProcInputs';
+        this.activity = 'idle';
+        this.retryTimer = 1.2;
+        if (this.warnCooldown <= 0) {
+          this.warnCooldown = 6.0;
+          world.playSound('warn');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            `Thiếu nguyên liệu: ${targetCfg.inputSummary}!`,
+            'warn',
+          );
+        }
+        return;
+      }
+      processor.setWorkerWaitingInputs(false);
+      this.carryingProcInput = targetRecipe;
+      barn.triggerPulse();
+      this.syncPropsVisibility();
+      walkAndStartMachine();
+    });
+  }
+
+  private deliverProcessedOutputToBarn(processor: ProcessingPlant | null, world: WorldBridge): void {
+    const barn = world.getBarn();
+    this.taskState = 'deliveringProcOutput';
+    this.activity = 'carrying';
+    this.syncPropsVisibility();
+    this.moveToAStar(barn.interactPoint, 1.05, () => {
+      const out = this.carryingProcOutput;
+      this.carryingProcOutput = null;
+      if (out) {
+        const cfg = PROCESSING_RECIPES[out];
+        world.depositProcessedProduct(out, 1);
+        barn.triggerPulse();
+        world.playSound('harvest');
+        world.spawnFloatingText(
+          barn.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+          `+1 ${cfg.label} (${cfg.sellPrice}V)`,
+          'gold',
+        );
+      }
+      this.syncPropsVisibility();
+      if (processor && this.assignedProcessorId === processor.id && processor.hasWorker(this.id)) {
+        this.advanceProcessorPipeline(processor, world);
+      } else {
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      }
+    });
+  }
+
+  private advanceAssignedPipeline(plot: FarmPlot, world: WorldBridge): void {
+    if (plot.state === 'UNPLOWED') {
+      this.startTillingStep(plot, world);
+    } else if (plot.state === 'PLOWED') {
+      this.startPlantingStep(plot, world);
+    } else if (plot.state === 'growing') {
+      if (plot.needsWater) {
+        this.startWateringStep(plot, world);
+      } else if (plot.needsFertilizer) {
+        this.startFertilizingStep(plot, world);
+      } else {
+        this.taskState = 'waitingCare';
+        this.activity = 'idle';
+      }
+    } else if (plot.state === 'ripe') {
+      this.startHarvestStep(plot, world);
+    }
+    this.syncPropsVisibility();
+  }
+
+  private advancePenPipeline(pen: LivestockPen, world: WorldBridge): void {
+    if (pen.bankLocked || pen.animalCount <= 0) {
+      if (this.hasWateringCan) {
+        world.returnWateringCan();
+        this.hasWateringCan = false;
+        this.canFilled = false;
+      }
+      this.holdingShovel = false;
+      this.carryingPenFeed = false;
+      this.taskState = 'waitingAnimals';
+      this.activity = 'idle';
+      this.syncPropsVisibility();
+      return;
+    }
+
+    if (pen.needsFeed) {
+      this.startPenFeedStep(pen, world);
+    } else if (pen.needsWater) {
+      this.startPenWaterStep(pen, world);
+    } else if (pen.needsClean) {
+      this.startPenCleanStep(pen, world);
+    } else if (pen.readyToCollect) {
+      this.startPenCollectStep(pen, world);
+    } else {
+      if (this.hasWateringCan) {
+        world.returnWateringCan();
+        this.hasWateringCan = false;
+        this.canFilled = false;
+      }
+      this.holdingShovel = false;
+      this.carryingPenFeed = false;
+      this.taskState = 'waitingAnimals';
+      this.activity = 'idle';
+    }
+    this.syncPropsVisibility();
+  }
+
+  // --- Livestock Step 1a: Barn (Feed) -> Pen CarePoint ---
+  private startPenFeedStep(pen: LivestockPen, world: WorldBridge): void {
+    if (this.hasWateringCan) {
+      world.returnWateringCan();
+      this.hasWateringCan = false;
+      this.canFilled = false;
+    }
+    this.holdingShovel = false;
+    this.carryingWaste = false;
+    this.carryingEggs = 0;
+    this.carryingMilk = 0;
+    this.syncPropsVisibility();
+
+    const goFeedPen = () => {
+      this.taskState = 'movingToFeedPen';
+      this.activity = 'carrying';
+      this.moveToAStar(pen.carePoint, 1.0, () => {
+        const lookDir = new THREE.Vector3().subVectors(pen.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (!pen.needsFeed || pen.animalCount <= 0) {
+          this.carryingPenFeed = false;
+          this.advancePenPipeline(pen, world);
+          return;
+        }
+        this.taskState = 'feedingPen';
+        this.activity = 'working';
+        this.workTimer = 0.7;
+      });
+    };
+
+    if (this.carryingPenFeed) {
+      goFeedPen();
+      return;
+    }
+
+    const barn = world.getBarn();
+    this.taskState = 'fetchingPenFeed';
+    this.moveToAStar(barn.interactPoint, 1.0, () => {
+      if (!world.consumeLivestockFeed(pen.type)) {
+        this.taskState = 'waitingPenFeed';
+        this.activity = 'idle';
+        this.retryTimer = 1.2;
+        if (this.warnCooldown <= 0) {
+          this.warnCooldown = 5.0;
+          world.playSound('warn');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            pen.type === 'chicken_coop' ? 'Thiếu Ngô / Cám cho gà!' : 'Thiếu Rơm rạ cho bò!',
+            'warn',
+          );
+        }
+        return;
+      }
+      this.carryingPenFeed = true;
+      this.carryingPenFeedType = pen.type;
+      this.syncPropsVisibility();
+      goFeedPen();
+    });
+  }
+
+  // --- Livestock Step 1b: Barn (Watering Can) -> Pond -> Pen CarePoint ---
+  private startPenWaterStep(pen: LivestockPen, world: WorldBridge): void {
+    this.holdingShovel = false;
+    this.carryingPenFeed = false;
+    this.carryingWaste = false;
+    this.syncPropsVisibility();
+
+    const goWaterPen = () => {
+      this.taskState = 'movingToWaterPen';
+      this.moveToAStar(pen.carePoint, 1.0, () => {
+        const lookDir = new THREE.Vector3().subVectors(pen.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (!pen.needsWater || pen.animalCount <= 0) {
+          this.advancePenPipeline(pen, world);
+          return;
+        }
+        this.taskState = 'wateringPen';
+        this.activity = 'working';
+        this.workTimer = 0.7;
+      });
+    };
+
+    const goScoopPond = () => {
+      if (this.canFilled) {
+        goWaterPen();
+        return;
+      }
+      const pond = world.getWaterPond();
+      this.taskState = 'movingToPondForPen';
+      this.moveToAStar(pond.interactPoint, 0.9, () => {
+        const lookDir = new THREE.Vector3().subVectors(pond.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.taskState = 'scoopingWaterForPen';
+        this.activity = 'working';
+        this.workTimer = 0.7;
+      });
+    };
+
+    if (!this.hasWateringCan) {
+      const barn = world.getBarn();
+      this.taskState = 'fetchingPenCan';
+      this.moveToAStar(barn.interactPoint, 1.0, () => {
+        if (!world.tryCheckoutWateringCan()) {
+          this.taskState = 'waitingPenCan';
+          this.activity = 'idle';
+          this.retryTimer = 1.2;
+          if (this.warnCooldown <= 0) {
+            this.warnCooldown = 5.0;
+            world.playSound('warn');
+            world.spawnFloatingText(this.getHeadWorldPosition(), 'Chờ bình tưới tại kho!', 'warn');
+          }
+          return;
+        }
+        this.hasWateringCan = true;
+        this.canFilled = false;
+        this.syncPropsVisibility();
+        goScoopPond();
+      });
+    } else if (!this.canFilled) {
+      goScoopPond();
+    } else {
+      goWaterPen();
+    }
+  }
+
+  // --- Livestock Step 2: Barn (Shovel) -> Pen (Clean Waste) -> Barn (+1 Organic Fertilizer) ---
+  private startPenCleanStep(pen: LivestockPen, world: WorldBridge): void {
+    if (this.hasWateringCan) {
+      world.returnWateringCan();
+      this.hasWateringCan = false;
+      this.canFilled = false;
+    }
+    this.carryingPenFeed = false;
+    this.syncPropsVisibility();
+
+    const goCleanPen = () => {
+      this.taskState = 'movingToCleanPen';
+      this.moveToAStar(pen.carePoint, 1.0, () => {
+        const lookDir = new THREE.Vector3().subVectors(pen.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (!pen.needsClean || pen.animalCount <= 0) {
+          this.holdingShovel = false;
+          this.advancePenPipeline(pen, world);
+          return;
+        }
+        this.taskState = 'cleaningPen';
+        this.activity = 'working';
+        this.workTimer = 0.85;
+      });
+    };
+
+    if (this.carryingWaste) {
+      this.deliverWasteToBarn(pen, world);
+      return;
+    }
+
+    if (this.holdingShovel) {
+      goCleanPen();
+      return;
+    }
+
+    const barn = world.getBarn();
+    this.taskState = 'fetchingShovel';
+    this.moveToAStar(barn.interactPoint, 1.0, () => {
+      this.holdingShovel = true;
+      this.syncPropsVisibility();
+      goCleanPen();
+    });
+  }
+
+  private deliverWasteToBarn(pen: LivestockPen | null, world: WorldBridge): void {
+    const barn = world.getBarn();
+    this.taskState = 'deliveringWasteToBarn';
+    this.activity = 'carrying';
+    this.moveToAStar(barn.interactPoint, 1.05, () => {
+      if (this.carryingWaste) {
+        this.carryingWaste = false;
+        world.depositOrganicFertilizer(1);
+        barn.triggerPulse();
+        world.playSound('harvest');
+        world.spawnFloatingText(
+          barn.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+          '+1 Phân bón hữu cơ',
+          'seed',
+        );
+      }
+      this.syncPropsVisibility();
+      if (pen && this.assignedPenId === pen.id) {
+        this.advancePenPipeline(pen, world);
+      } else {
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      }
+    });
+  }
+
+  // --- Livestock Step 3: Pen (Collect Eggs/Milk) -> Barn (Store) ---
+  private startPenCollectStep(pen: LivestockPen, world: WorldBridge): void {
+    if (this.hasWateringCan) {
+      world.returnWateringCan();
+      this.hasWateringCan = false;
+      this.canFilled = false;
+    }
+    this.holdingShovel = false;
+    this.carryingPenFeed = false;
+    this.syncPropsVisibility();
+
+    if (this.carryingEggs > 0 || this.carryingMilk > 0) {
+      this.deliverLivestockProductToBarn(pen, world);
+      return;
+    }
+
+    this.taskState = 'movingToCollectPen';
+    this.moveToAStar(pen.carePoint, 1.0, () => {
+      const lookDir = new THREE.Vector3().subVectors(pen.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+      if (!pen.readyToCollect || pen.animalCount <= 0) {
+        this.advancePenPipeline(pen, world);
+        return;
+      }
+      this.taskState = 'collectingPen';
+      this.activity = 'working';
+      this.workTimer = 0.8;
+    });
+  }
+
+  private deliverLivestockProductToBarn(pen: LivestockPen | null, world: WorldBridge): void {
+    const barn = world.getBarn();
+    this.taskState = 'deliveringProductToBarn';
+    this.activity = 'carrying';
+    this.moveToAStar(barn.interactPoint, 1.05, () => {
+      const eggs = this.carryingEggs;
+      const milk = this.carryingMilk;
+      this.carryingEggs = 0;
+      this.carryingMilk = 0;
+      if (eggs > 0) {
+        world.depositLivestockProduct('chicken_coop', eggs);
+        world.spawnFloatingText(
+          barn.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+          `+${eggs} Vỉ trứng`,
+          'corn',
+        );
+      }
+      if (milk > 0) {
+        world.depositLivestockProduct('cow_barn', milk);
+        world.spawnFloatingText(
+          barn.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+          `+${milk} Thùng sữa`,
+          'water',
+        );
+      }
+      if (eggs > 0 || milk > 0) {
+        barn.triggerPulse();
+        world.playSound('harvest');
+      }
+      this.syncPropsVisibility();
+      if (pen && this.assignedPenId === pen.id) {
+        this.advancePenPipeline(pen, world);
+      } else {
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      }
+    });
+  }
+
+  // --- Crop Step 0: Find Free Tiller (5s) or Wait / Manual Hoe (15s) -> Park Tiller -> Ready for Step 1 ---
+  private startTillingStep(plot: FarmPlot, world: WorldBridge): void {
+    if (this.hasWateringCan) {
+      world.returnWateringCan();
+      this.hasWateringCan = false;
+      this.canFilled = false;
+    }
+    this.carryingFertilizer = false;
+    this.holdingHoe = false;
+    this.syncPropsVisibility();
+
+    const pushTillerToPlot = (vehicle: Vehicle) => {
+      this.taskState = 'movingToTill';
+      this.activity = 'pushing';
+      const path = vehicle.computeAStarPath(
+        world.getNavigationGrid(),
+        this.group.position,
+        plot.position,
+      );
+      this.moveToAStar(
+        plot.position,
+        1.65,
+        () => {
+          const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
+          this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+          if (plot.state !== 'UNPLOWED') {
+            this.returnTillerAndContinue(plot, world);
+            return;
+          }
+          plot.setTillingActive(true);
+          this.taskState = 'tilling';
+          this.activity = 'working';
+          this.workTimer = 5.0;
+          this.tillPulseTimer = 0.05;
+          this.tillAnimTime = 0;
+          world.spawnFloatingText(
+            plot.position.clone().add(new THREE.Vector3(0, 1.8, 0)),
+            'Đang xới đất (5s)...',
+            'farmer',
+          );
+        },
+        path,
+      );
+    };
+
+    if (this.attachedVehicle) {
+      if (this.attachedVehicle.type === 'tiller' || this.attachedVehicle.type === 'tractor') {
+        pushTillerToPlot(this.attachedVehicle);
+        return;
+      }
+      // Return wheelbarrow to its parking spot before fetching a tiller
+      const oldVehicle = this.attachedVehicle;
+      this.taskState = 'returningVehicle';
+      this.activity = 'pushing';
+      const parkPath = oldVehicle.computeAStarPath(
+        world.getNavigationGrid(),
+        this.group.position,
+        oldVehicle.parkPosition,
+      );
+      this.moveToAStar(
+        oldVehicle.parkPosition,
+        0.85,
+        () => {
+          oldVehicle.parkAtDesignatedSpot();
+          this.detachVehicle();
+          const currentPlot = world.findPlotById(this.assignedPlotId);
+          if (currentPlot) this.advanceAssignedPipeline(currentPlot, world);
+        },
+        parkPath,
+      );
+      return;
+    }
+
+    const freeTiller = world.findNearestFreeTillerOrTractor(this.group.position);
+    if (!freeTiller) {
+      this.taskState = 'waitingTiller';
+      this.activity = 'idle';
+      this.retryTimer = 0.5;
+      this.tillerWaitTimer = 2.5;
+      this.syncPropsVisibility();
+      if (this.warnCooldown <= 0) {
+        this.warnCooldown = 5.0;
+        world.spawnFloatingText(
+          this.getHeadWorldPosition(),
+          'Chờ máy xới (hoặc dùng cuốc 15s)...',
+          'warn',
+        );
+      }
+      return;
+    }
+
+    this.taskState = 'fetchingTiller';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(freeTiller.group.position, 1.15, () => {
+      if (freeTiller.impounded || (freeTiller.driverId && freeTiller.driverId !== this.id)) {
+        this.startTillingStep(plot, world);
+        return;
+      }
+      this.attachVehicle(freeTiller);
+      world.playSound('plant');
+      pushTillerToPlot(freeTiller);
+    });
+  }
+
+  private startManualHoeingStep(plot: FarmPlot, world: WorldBridge): void {
+    if (plot.state !== 'UNPLOWED') {
+      this.advanceAssignedPipeline(plot, world);
+      return;
+    }
+    this.holdingHoe = true;
+    this.taskState = 'movingToHoe';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(plot.position, 1.45, () => {
+      const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+      if (plot.state !== 'UNPLOWED') {
+        this.holdingHoe = false;
+        this.advanceAssignedPipeline(plot, world);
+        return;
+      }
+      plot.setTillingActive(true);
+      this.taskState = 'hoeing';
+      this.activity = 'working';
+      this.workTimer = 15.0;
+      this.tillPulseTimer = 0.1;
+      world.spawnFloatingText(
+        plot.position.clone().add(new THREE.Vector3(0, 1.8, 0)),
+        'Xới tay bằng cuốc (15s)...',
+        'farmer',
+      );
+    });
+  }
+
+  private returnTillerAndContinue(plot: FarmPlot | null, world: WorldBridge): void {
+    if (!this.attachedVehicle) {
+      if (plot && this.assignedPlotId === plot.id) {
+        this.advanceAssignedPipeline(plot, world);
+      } else {
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      }
+      return;
+    }
+
+    const vehicle = this.attachedVehicle;
+    this.taskState = 'returningTiller';
+    this.activity = 'pushing';
+    const parkPath = vehicle.computeAStarPath(
+      world.getNavigationGrid(),
+      this.group.position,
+      vehicle.parkPosition,
+    );
+    this.moveToAStar(
+      vehicle.parkPosition,
+      0.85,
+      () => {
+        vehicle.parkAtDesignatedSpot();
+        this.detachVehicle();
+        const latestPlot = world.findPlotById(this.assignedPlotId);
+        if (latestPlot) {
+          this.advanceAssignedPipeline(latestPlot, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+          this.syncPropsVisibility();
+        }
+      },
+      parkPath,
+    );
+  }
+
+  // --- Crop Step 1: Barn -> Seed -> Plot ---
+  private startPlantingStep(plot: FarmPlot, world: WorldBridge): void {
+    if (this.hasWateringCan) {
+      world.returnWateringCan();
+      this.hasWateringCan = false;
+      this.canFilled = false;
+    }
+    this.carryingFertilizer = false;
+    this.holdingHoe = false;
+    this.syncPropsVisibility();
+
+    const barn = world.getBarn();
+    this.taskState = 'fetchingSeed';
+    this.moveToAStar(barn.interactPoint, 1.0, () => {
+      if (!world.consumeSeed(this.assignedCropType)) {
+        this.taskState = 'waitingSeed';
+        this.activity = 'idle';
+        this.retryTimer = 1.2;
+        if (this.warnCooldown <= 0) {
+          this.warnCooldown = 5.0;
+          world.playSound('warn');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            `Thiếu hạt ${CROP_CONFIG[this.assignedCropType].label}!`,
+            'warn',
+          );
+        }
+        return;
+      }
+
+      this.carryingSeedCrop = this.assignedCropType;
+      this.taskState = 'movingToPlant';
+      this.moveToAStar(plot.position, 1.5, () => {
+        const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (plot.state !== 'PLOWED') {
+          this.advanceAssignedPipeline(plot, world);
+          return;
+        }
+        this.taskState = 'planting';
+        this.activity = 'working';
+        this.workTimer = this.attachedVehicle?.type === 'tiller' ? 0.3 : 0.6;
+      });
+    });
+  }
+
+  // --- Crop Step 2: Barn (get Watering Can) -> Pond (fill water) -> Plot (water crop) ---
+  private startWateringStep(plot: FarmPlot, world: WorldBridge): void {
+    this.carryingFertilizer = false;
+    this.syncPropsVisibility();
+
+    const goFillAtPond = () => {
+      if (this.canFilled) {
+        goWaterPlot();
+        return;
+      }
+      const pond = world.getWaterPond();
+      this.taskState = 'movingToPond';
+      this.moveToAStar(pond.interactPoint, 0.9, () => {
+        const lookDir = new THREE.Vector3().subVectors(pond.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.taskState = 'scoopingWater';
+        this.activity = 'working';
+        this.workTimer = 0.7;
+      });
+    };
+
+    const goWaterPlot = () => {
+      this.taskState = 'movingToWater';
+      this.moveToAStar(plot.position, 1.5, () => {
+        const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.taskState = 'watering';
+        this.activity = 'working';
+        this.workTimer = 0.7;
+      });
+    };
+
+    if (!this.hasWateringCan) {
+      const barn = world.getBarn();
+      this.taskState = 'fetchingCan';
+      this.moveToAStar(barn.interactPoint, 1.0, () => {
+        if (!world.tryCheckoutWateringCan()) {
+          this.taskState = 'waitingCan';
+          this.activity = 'idle';
+          this.retryTimer = 1.2;
+          if (this.warnCooldown <= 0) {
+            this.warnCooldown = 5.0;
+            world.playSound('warn');
+            world.spawnFloatingText(this.getHeadWorldPosition(), 'Chờ bình tưới tại kho!', 'warn');
+          }
+          return;
+        }
+        this.hasWateringCan = true;
+        this.canFilled = false;
+        this.syncPropsVisibility();
+        goFillAtPond();
+      });
+    } else if (!this.canFilled) {
+      goFillAtPond();
+    } else {
+      goWaterPlot();
+    }
+  }
+
+  // --- Crop Step 3: Barn (get 1 Fertilizer bag) -> Plot (fertilize crop) ---
+  private startFertilizingStep(plot: FarmPlot, world: WorldBridge): void {
+    const goFertilizePlot = () => {
+      this.taskState = 'movingToFertilizer';
+      this.moveToAStar(plot.position, 1.5, () => {
+        const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.taskState = 'fertilizing';
+        this.activity = 'working';
+        this.workTimer = 0.65;
+      });
+    };
+
+    if (!this.carryingFertilizer) {
+      const barn = world.getBarn();
+      this.taskState = 'fetchingFertilizer';
+      this.moveToAStar(barn.interactPoint, 1.0, () => {
+        if (!world.consumeFertilizer()) {
+          this.taskState = 'waitingFertilizer';
+          this.activity = 'idle';
+          this.retryTimer = 1.2;
+          if (this.warnCooldown <= 0) {
+            this.warnCooldown = 5.0;
+            world.playSound('warn');
+            world.spawnFloatingText(this.getHeadWorldPosition(), 'Hết phân bón!', 'warn');
+          }
+          return;
+        }
+        this.carryingFertilizer = true;
+        this.syncPropsVisibility();
+        goFertilizePlot();
+      });
+    } else {
+      goFertilizePlot();
+    }
+  }
+
+  // --- Crop Step 4: Get free Wheelbarrow -> Harvest Plot -> Barn -> Park Wheelbarrow -> Idle ---
+  private startHarvestStep(plot: FarmPlot, world: WorldBridge): void {
+    if (this.hasWateringCan) {
+      world.returnWateringCan();
+      this.hasWateringCan = false;
+      this.canFilled = false;
+    }
+    this.carryingFertilizer = false;
+    this.syncPropsVisibility();
+
+    const pushToHarvest = (vehicle: Vehicle) => {
+      this.taskState = 'movingToHarvest';
+      this.activity = 'pushing';
+      const path = vehicle.computeAStarPath(world.getNavigationGrid(), this.group.position, plot.position);
+      this.moveToAStar(plot.position, 1.65, () => {
+        const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.taskState = 'harvesting';
+        this.activity = 'working';
+        this.workTimer = this.attachedVehicle?.type === 'tiller' ? 0.4 : 0.8;
+      }, path);
+    };
+
+    if (this.attachedVehicle) {
+      pushToHarvest(this.attachedVehicle);
+      return;
+    }
+
+    const freeVehicle = world.findNearestFreeVehicle(this.group.position);
+    if (!freeVehicle) {
+      this.taskState = 'waitingVehicle';
+      this.activity = 'idle';
+      this.retryTimer = 1.2;
+      if (this.warnCooldown <= 0) {
+        this.warnCooldown = 5.0;
+        world.playSound('warn');
+        world.spawnFloatingText(this.getHeadWorldPosition(), 'Chờ xe cút kít rảnh!', 'warn');
+      }
+      return;
+    }
+
+    this.taskState = 'fetchingVehicle';
+    this.moveToAStar(freeVehicle.group.position, 1.15, () => {
+      if (freeVehicle.impounded || (freeVehicle.driverId && freeVehicle.driverId !== this.id)) {
+        this.startHarvestStep(plot, world);
+        return;
+      }
+      this.attachVehicle(freeVehicle);
+      world.playSound('plant');
+      pushToHarvest(freeVehicle);
+    });
+  }
+
+  public commandDeliverToBarn(world: WorldBridge, returnVehicleAfter = false): void {
+    const barn = world.getBarn();
+    this.taskState = 'deliveringToBarn';
+    this.activity = this.attachedVehicle ? 'pushing' : 'carrying';
+
+    const path = this.attachedVehicle
+      ? this.attachedVehicle.computeAStarPath(world.getNavigationGrid(), this.group.position, barn.interactPoint)
+      : undefined;
+
+    this.moveToAStar(barn.interactPoint, 1.2, () => {
+      let depWheat = 0;
+      let depCorn = 0;
+
+      if (this.attachedVehicle) {
+        const unloaded = this.attachedVehicle.unloadAll();
+        depWheat = unloaded.wheat;
+        depCorn = unloaded.corn;
+      } else if (this.carryingCrop === 'wheat') {
+        depWheat = 1;
+        this.carryingCrop = null;
+      } else if (this.carryingCrop === 'corn') {
+        depCorn = 1;
+        this.carryingCrop = null;
+      }
+      this.syncPropsVisibility();
+
+      if (depWheat > 0 || depCorn > 0) {
+        world.depositCrops(depWheat, depCorn);
+        barn.triggerPulse();
+        world.playSound('harvest');
+        const parts: string[] = [];
+        if (depWheat > 0) parts.push(`+${depWheat} Lúa`);
+        if (depCorn > 0) parts.push(`+${depCorn} Ngô`);
+        world.spawnFloatingText(
+          barn.group.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+          parts.join(', '),
+          depCorn > 0 && depWheat === 0 ? 'corn' : 'rice',
+        );
+      }
+
+      if (returnVehicleAfter && this.attachedVehicle) {
+        const vehicle = this.attachedVehicle;
+        this.taskState = 'returningVehicle';
+        this.activity = 'pushing';
+        const parkPath = vehicle.computeAStarPath(
+          world.getNavigationGrid(),
+          this.group.position,
+          vehicle.parkPosition,
+        );
+        this.moveToAStar(vehicle.parkPosition, 0.85, () => {
+          vehicle.parkAtDesignatedSpot();
+          this.detachVehicle();
+          if (this.assignedPlot || this.assignedPlotId || this.assignedPenId) {
+            this.startResting(world);
+          } else {
+            this.clearAssignment(world);
+            this.taskState = 'idle';
+            this.activity = 'idle';
+            this.syncPropsVisibility();
+            world.spawnFloatingText(this.getHeadWorldPosition(), 'Hoàn tất — Rảnh', 'farmer');
+          }
+        }, parkPath);
+        return;
+      }
+
+      if (returnVehicleAfter && (this.assignedPlot || this.assignedPlotId || this.assignedPenId)) {
+        this.startResting(world);
+        return;
+      }
+
+      this.clearAssignment(world);
+      this.taskState = 'idle';
+      this.activity = this.attachedVehicle ? 'pushing' : 'idle';
+      this.syncPropsVisibility();
+    }, path);
+  }
+
+  // --- Post-Harvest Rest Cycle (Khu Nghỉ Ngơi: 60s RESTING -> Auto-resume assignedPlot) ---
+  public startResting(world: WorldBridge, duration = REST_DURATION): void {
+    if (this.attachedVehicle) {
+      this.detachVehicle();
+    }
+    const restArea = world.getRestArea();
+    const seat = restArea.reserveSeat(this.id);
+    this.restTimer = duration;
+    this.taskState = 'movingToRest';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(seat.approachPoint, 0.35, () => {
+      this.group.position.set(seat.seatPos.x, 0, seat.seatPos.z);
+      this.group.rotation.y = seat.facingYaw;
+      this.taskState = 'resting';
+      this.activity = 'resting';
+      this.restTimer = duration;
+      this.syncPropsVisibility();
+      world.spawnFloatingText(this.getHeadWorldPosition(), 'Nghỉ ngơi 60s ☕', 'farmer');
+    });
+  }
+
+  private finishRestingAndResumeWork(world: WorldBridge): void {
+    const targetId =
+      this.assignedPlot ?? this.assignedPlotId ?? this.assignedPenId ?? this.assignedFishPondId;
+    this.exitRestState(world);
+
+    const plot = world.findPlotById(targetId);
+    if (plot && !plot.locked) {
+      this.assignedPlot = plot.id;
+      this.assignedPlotId = plot.id;
+      plot.assignedFarmerId = this.id;
+      plot.assignedCropType = this.assignedCropType;
+      world.spawnFloatingText(this.getHeadWorldPosition(), 'Hết giờ nghỉ — Quay lại làm việc!', 'farmer');
+      this.advanceAssignedPipeline(plot, world);
+      return;
+    }
+
+    const pen = world.findPenById(targetId);
+    if (pen) {
+      this.assignedPlot = pen.id;
+      this.assignedPenId = pen.id;
+      pen.assignedFarmerId = this.id;
+      world.spawnFloatingText(this.getHeadWorldPosition(), 'Hết giờ nghỉ — Chăm chuồng!', 'farmer');
+      this.advancePenPipeline(pen, world);
+      return;
+    }
+
+    const pond = world.findFishPondById(targetId);
+    if (pond && pond.isDug) {
+      this.assignedPlot = pond.id;
+      this.assignedFishPondId = pond.id;
+      pond.assignedFarmerId = this.id;
+      world.spawnFloatingText(this.getHeadWorldPosition(), 'Hết giờ nghỉ — Chăm ao cá!', 'farmer');
+      this.advanceFishPondPipeline(pond, world);
+      return;
+    }
+
+    this.taskState = 'idle';
+    this.activity = 'idle';
+    this.syncPropsVisibility();
+  }
+
+  // --- Classic AOE & Specialized Staff Commands ---
+  public commandGoToGround(point: THREE.Vector3, world?: WorldBridge): void {
+    if (this.attachedVehicle?.type === 'truck' && world) {
+      this.commandDriveTruckTo(point, 'road', world);
+      return;
+    }
+    this.clearAssignment(world);
+    this.tractorTargetPlotIds = [];
+    this.taskState = 'movingToGround';
+    this.idleStationTimer = 4.0;
+    this.syncPropsVisibility();
+    this.moveToAStar(point, 0.25, () => {
+      this.taskState = 'idle';
+      this.activity = this.attachedVehicle ? 'pushing' : this.carryingCrop ? 'carrying' : 'idle';
+      this.syncPropsVisibility();
+    });
+  }
+
+  public commandBoardVehicle(vehicle: Vehicle, world: WorldBridge): void {
+    if (vehicle.impounded) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        vehicle.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+        'Xe đang bị Ngân Hàng tạm giữ!',
+        'warn',
+      );
+      return;
+    }
+    if (vehicle.type === 'truck' && this.profession !== 'driver') {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        'Chỉ Tài xế xe tải mới lái được Xe tải!',
+        'warn',
+      );
+      return;
+    }
+    if (vehicle.driverId && vehicle.driverId !== this.id) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        vehicle.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+        'Xe đã có người điều khiển!',
+        'warn',
+      );
+      return;
+    }
+    this.clearAssignment(world);
+    this.tractorTargetPlotIds = [];
+    this.taskState = 'movingToVehicle';
+    this.syncPropsVisibility();
+    this.moveToAStar(vehicle.group.position, vehicle.type === 'truck' ? 1.65 : 1.2, () => {
+      if (vehicle.impounded || (vehicle.driverId && vehicle.driverId !== this.id)) {
+        this.taskState = 'idle';
+        this.activity = 'idle';
+        this.syncPropsVisibility();
+        return;
+      }
+      this.attachVehicle(vehicle);
+      if (vehicle.type === 'truck') {
+        const forwardX = Math.sin(vehicle.group.rotation.y);
+        const forwardZ = Math.cos(vehicle.group.rotation.y);
+        this.group.position.set(
+          vehicle.group.position.x + forwardX * 0.95,
+          0,
+          vehicle.group.position.z + forwardZ * 0.95,
+        );
+        this.group.rotation.y = vehicle.group.rotation.y;
+      }
+      this.taskState = 'idle';
+      this.activity = 'pushing';
+      this.syncPropsVisibility();
+      world.playSound('plant');
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        vehicle.type === 'truck'
+          ? 'Đã lên cabin Xe Tải (Chỉ chạy trên đường nhựa)!'
+          : vehicle.type === 'tractor'
+            ? 'Lái Máy Cày Mini (Cày 3 ô · Chứa 12)!'
+            : vehicle.type === 'tiller'
+              ? 'Vận hành Máy Xới Đất (Tốc độ x2 · Chứa 8)!'
+              : 'Đẩy Xe Cút Kít (Sức chứa 5)!',
+        'farmer',
+      );
+    });
+  }
+
+  public commandDriveTruckTo(
+    dest: THREE.Vector3,
+    targetKind: 'loading_bay' | 'supermarket' | 'park' | 'road',
+    world: WorldBridge,
+  ): void {
+    if (!this.attachedVehicle || this.attachedVehicle.type !== 'truck') return;
+    const truck = this.attachedVehicle as Truck;
+    this.clearAssignment(world);
+    this.tractorTargetPlotIds = [];
+    this.taskState = 'drivingTruck';
+    this.activity = 'pushing';
+    this.syncPropsVisibility();
+
+    const grid = world.getNavigationGrid();
+    const snappedStart = grid.snapToNearestTruckPoint(truck.group.position);
+    const snappedDest = grid.snapToNearestTruckPoint(dest);
+    const path = truck.computeAStarPath(grid, snappedStart, snappedDest);
+
+    this.moveToAStar(
+      snappedDest,
+      targetKind === 'park' ? 0.5 : 0.75,
+      () => {
+        this.taskState = 'idle';
+        this.activity = 'pushing';
+        if (targetKind === 'park') {
+          truck.parkAtDesignatedSpot();
+          const forwardX = Math.sin(truck.parkRotationY);
+          const forwardZ = Math.cos(truck.parkRotationY);
+          this.group.position.set(
+            truck.parkPosition.x + forwardX * 0.95,
+            0,
+            truck.parkPosition.z + forwardZ * 0.95,
+          );
+          this.group.rotation.y = truck.parkRotationY;
+        } else if (targetKind === 'loading_bay') {
+          world.onTruckArrivedAtLoadingBay(truck);
+        } else if (targetKind === 'supermarket') {
+          world.onTruckArrivedAtSupermarket(truck);
+        }
+        this.syncPropsVisibility();
+      },
+      path,
+    );
+  }
+
+  public commandLoadTruckCrate(truck: Truck, world: WorldBridge): boolean {
+    if (this.attachedVehicle || this.isOnStrike) return false;
+    if (!truck.isAtLoadingBay()) return false;
+    const batch = truck.claimPendingBatch(3);
+    if (!batch) return false;
+
+    const keepProcId =
+      this.profession === 'worker' &&
+      this.taskState === 'waitingProcInputs' &&
+      this.assignedProcessorId
+        ? this.assignedProcessorId
+        : null;
+    this.clearAssignment(world);
+    if (keepProcId) {
+      const proc = world.findProcessorById(keepProcId);
+      if (proc) {
+        this.assignedProcessorId = proc.id;
+        proc.assignWorker(this.id);
+        proc.setWorkerWaitingInputs(false);
+      }
+    }
+    this.targetLoadingTruckId = truck.id;
+    this.claimedLoadBatch = batch;
+    this.taskState = 'fetchingTruckCargo';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    const barn = world.getBarn();
+    this.moveToAStar(barn.interactPoint, 1.05, () => {
+      const liveTruck = world.findTruckById(this.targetLoadingTruckId);
+      if (!liveTruck || !liveTruck.isAtLoadingBay()) {
+        if (liveTruck && this.claimedLoadBatch) {
+          liveTruck.refundPendingBatch(this.claimedLoadBatch.item, this.claimedLoadBatch.qty);
+        }
+        this.claimedLoadBatch = null;
+        this.targetLoadingTruckId = null;
+        const proc = this.assignedProcessorId
+          ? world.findProcessorById(this.assignedProcessorId)
+          : null;
+        if (proc && proc.hasWorker(this.id)) {
+          this.advanceProcessorPipeline(proc, world);
+          return;
+        }
+        this.taskState = 'idle';
+        this.activity = 'idle';
+        this.syncPropsVisibility();
+        return;
+      }
+
+      const activeBatch = this.claimedLoadBatch;
+      this.claimedLoadBatch = null;
+      if (!activeBatch) {
+        this.targetLoadingTruckId = null;
+        const proc = this.assignedProcessorId
+          ? world.findProcessorById(this.assignedProcessorId)
+          : null;
+        if (proc && proc.hasWorker(this.id)) {
+          this.advanceProcessorPipeline(proc, world);
+          return;
+        }
+        this.taskState = 'idle';
+        this.activity = 'idle';
+        this.syncPropsVisibility();
+        return;
+      }
+
+      const actual = world.consumeBarnStockForTruck(activeBatch.item, activeBatch.qty);
+      if (actual <= 0) {
+        world.playSound('warn');
+        world.spawnFloatingText(this.getHeadWorldPosition(), 'Kho hết hàng để bốc lên xe!', 'warn');
+        this.continueOrFinishTruckLoading(liveTruck, world);
+        return;
+      }
+
+      barn.triggerPulse();
+      this.carryingTruckLoad = { item: activeBatch.item, qty: actual };
+      this.taskState = 'carryingTruckCargo';
+      this.activity = 'carrying';
+      this.syncPropsVisibility();
+
+      this.moveToAStar(liveTruck.group.position, 2.15, () => {
+        const truckAtEnd = world.findTruckById(this.targetLoadingTruckId);
+        const load = this.carryingTruckLoad;
+        this.carryingTruckLoad = null;
+
+        if (!truckAtEnd || !load) {
+          if (load) world.refundBarnStockFromTruck(load.item, load.qty);
+          this.targetLoadingTruckId = null;
+          const proc = this.assignedProcessorId
+            ? world.findProcessorById(this.assignedProcessorId)
+            : null;
+          if (proc && proc.hasWorker(this.id)) {
+            this.advanceProcessorPipeline(proc, world);
+            return;
+          }
+          this.taskState = 'idle';
+          this.activity = 'idle';
+          this.syncPropsVisibility();
+          return;
+        }
+
+        const lookDir = new THREE.Vector3().subVectors(truckAtEnd.group.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+        const loaded = truckAtEnd.loadTruckItem(load.item, load.qty);
+        if (loaded < load.qty) {
+          world.refundBarnStockFromTruck(load.item, load.qty - loaded);
+        }
+        if (loaded > 0) {
+          world.playSound('plant');
+          const def = TRUCK_CARGO_ITEMS.find((d) => d.key === load.item);
+          world.spawnFloatingText(
+            truckAtEnd.group.position.clone().add(new THREE.Vector3(0, 2.4, 0)),
+            `+${loaded} ${def?.label ?? load.item} (${truckAtEnd.getTotalCargo()}/20)`,
+            'seed',
+          );
+        }
+
+        this.continueOrFinishTruckLoading(truckAtEnd, world);
+      });
+    });
+
+    return true;
+  }
+
+  private continueOrFinishTruckLoading(truck: Truck, world: WorldBridge): void {
+    if (truck.isAtLoadingBay() && truck.hasPendingLoadOrder() && truck.canLoad()) {
+      this.targetLoadingTruckId = null;
+      if (this.commandLoadTruckCrate(truck, world)) {
+        return;
+      }
+    }
+    this.targetLoadingTruckId = null;
+    this.carryingTruckLoad = null;
+    this.claimedLoadBatch = null;
+    const proc = this.assignedProcessorId ? world.findProcessorById(this.assignedProcessorId) : null;
+    if (proc && proc.hasWorker(this.id)) {
+      this.advanceProcessorPipeline(proc, world);
+      return;
+    }
+    this.taskState = 'idle';
+    this.activity = 'idle';
+    this.syncPropsVisibility();
+  }
+
+  public commandGoToAccountantDesk(world: WorldBridge): void {
+    const barn = world.getBarn();
+    this.clearAssignment(world);
+    this.taskState = 'movingToDesk';
+    this.syncPropsVisibility();
+    this.moveToAStar(barn.accountantDeskPoint, 0.55, () => {
+      const lookDir = new THREE.Vector3().subVectors(barn.group.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+      this.taskState = 'workingAtDesk';
+      this.activity = 'working';
+      this.retryTimer = 2.0;
+      this.syncPropsVisibility();
+    });
+  }
+
+  public commandAccountantFileTax(world: WorldBridge): boolean {
+    if (this.profession !== 'accountant' || this.isOnStrike || this.isDismissing()) return false;
+    if (this.taskState === 'movingToTaxOffice' || this.taskState === 'filingTax') return true;
+    if (!world.hasPendingTaxToFile()) return false;
+
+    const taxOffice = world.getTaxOffice();
+    this.clearAssignment(world);
+    this.taskState = 'movingToTaxOffice';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(taxOffice.interactPoint, 0.9, () => {
+      const lookDir = new THREE.Vector3().subVectors(taxOffice.group.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+      taxOffice.triggerPulse();
+      this.taskState = 'filingTax';
+      this.activity = 'working';
+      this.workTimer = 2.4;
+      this.syncPropsVisibility();
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        'Kế toán đang kê khai thuế...',
+        'farmer',
+      );
+    });
+    return true;
+  }
+
+  public commandManagerStartPatrol(world: WorldBridge): void {
+    if (this.profession !== 'manager' || this.isDismissing()) return;
+    this.cancelAction();
+    this.taskState = 'managerPatrolling';
+    this.activity = 'idle';
+    this.managerPauseTimer = 0.8;
+    this.managerScanTimer = 1.2;
+    this.syncPropsVisibility();
+  }
+
+  private tryPlanManagerRestock(world: WorldBridge): boolean {
+    if (this.profession !== 'manager' || this.isOnStrike || this.isDismissing()) return false;
+    const gold = world.getGold();
+    const reserveFloor = 200;
+    const availableBudget = gold - reserveFloor;
+    if (availableBudget <= 0) return false;
+
+    const demands = world.getBlockedSupplyDemands(this.managerZone);
+    const snap = world.getManagerInventorySnapshot(this.id);
+
+    // Calculate 200% target (2x current shortage) minus pending service truck & co-manager orders, clamped to storage caps
+    let wantWheat =
+      demands.wheatSeeds > 0
+        ? Math.max(0, Math.min(50 - snap.wheatSeeds - snap.pendingWheatSeeds, demands.wheatSeeds * 2 - snap.pendingWheatSeeds))
+        : 0;
+    let wantCorn =
+      demands.cornSeeds > 0
+        ? Math.max(0, Math.min(50 - snap.cornSeeds - snap.pendingCornSeeds, demands.cornSeeds * 2 - snap.pendingCornSeeds))
+        : 0;
+    let wantFert =
+      demands.fertilizerBags > 0
+        ? Math.max(0, Math.min(50 - snap.fertilizerBags - snap.pendingFertilizerBags, demands.fertilizerBags * 2 - snap.pendingFertilizerBags))
+        : 0;
+    let wantCans =
+      demands.wateringCans > 0
+        ? Math.max(0, Math.min(5 - snap.wateringCansTotal - snap.pendingWateringCans, demands.wateringCans * 2 - snap.pendingWateringCans))
+        : 0;
+    let wantFeed =
+      demands.chickenFeedBags > 0
+        ? Math.max(0, Math.min(50 - snap.chickenFeedBags - snap.pendingChickenFeedBags, demands.chickenFeedBags * 2 - snap.pendingChickenFeedBags))
+        : 0;
+    let wantStraw =
+      demands.strawStored > 0
+        ? Math.max(0, Math.min(50 - snap.strawStored - snap.pendingStrawStored, demands.strawStored * 2 - snap.pendingStrawStored))
+        : 0;
+    let wantWheelbarrows =
+      demands.wheelbarrows > 0
+        ? Math.max(
+            0,
+            Math.min(
+              5 - snap.wheelbarrowsTotal - snap.pendingWheelbarrows,
+              demands.wheelbarrows * 2 - snap.pendingWheelbarrows,
+            ),
+          )
+        : 0;
+
+    let totalItems =
+      wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantStraw + wantWheelbarrows;
+    if (totalItems <= 0) return false;
+
+    const calcTotalCost = (wholesale: boolean) => {
+      const wPrice = wholesale ? Math.round(CROP_CONFIG.wheat.seedCost * 0.8) : CROP_CONFIG.wheat.seedCost;
+      const cPrice = wholesale ? Math.round(CROP_CONFIG.corn.seedCost * 0.8) : CROP_CONFIG.corn.seedCost;
+      const fPrice = wholesale ? Math.round(SUPPLY_PRICES.fertilizer * 0.8) : SUPPLY_PRICES.fertilizer;
+      const canPrice = wholesale ? Math.round(SUPPLY_PRICES.wateringCan * 0.8) : SUPPLY_PRICES.wateringCan;
+      const feedCost = wholesale ? Math.round(9.6 * wantFeed) : SUPPLY_PRICES.chickenFeed * wantFeed;
+      const strawCost = wholesale ? Math.round(6.4 * wantStraw) : SUPPLY_PRICES.straw * wantStraw;
+      const wbCost = SUPPLY_PRICES.wheelbarrow * wantWheelbarrows;
+      return (
+        wantWheat * wPrice +
+        wantCorn * cPrice +
+        wantFert * fPrice +
+        wantCans * canPrice +
+        feedCost +
+        strawCost +
+        wbCost
+      );
+    };
+
+    const trimToBudget = (wholesale: boolean) => {
+      while (calcTotalCost(wholesale) > availableBudget) {
+        if (wantWheelbarrows > 0) wantWheelbarrows--;
+        else if (wantCans > 0) wantCans--;
+        else if (wantCorn > 0) wantCorn--;
+        else if (wantFeed > 0) wantFeed--;
+        else if (wantFert > 0) wantFert--;
+        else if (wantStraw > 0) wantStraw--;
+        else if (wantWheat > 0) wantWheat--;
+        else break;
+      }
+    };
+
+    let useWholesale = totalItems >= 10;
+    trimToBudget(useWholesale);
+    totalItems = wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantStraw + wantWheelbarrows;
+    if (useWholesale && totalItems < 10) {
+      // Re-evaluate against retail prices if budget trimmed order below 10
+      useWholesale = false;
+      trimToBudget(false);
+      totalItems = wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantStraw + wantWheelbarrows;
+    }
+
+    if (totalItems <= 0 || calcTotalCost(useWholesale) > availableBudget) {
+      return false;
+    }
+
+    const order: AgriSupplyOrder = {};
+    if (wantWheat > 0) order.wheatSeeds = wantWheat;
+    if (wantCorn > 0) order.cornSeeds = wantCorn;
+    if (wantFert > 0) order.fertilizerBags = wantFert;
+    if (wantCans > 0) order.wateringCans = wantCans;
+    if (wantFeed > 0) order.chickenFeedBags = wantFeed;
+    if (wantStraw > 0) order.strawStored = wantStraw;
+
+    this.managerPendingOrder = order;
+    this.managerPendingWheelbarrows = wantWheelbarrows;
+
+    if (totalItems >= 10) {
+      this.dispatchManagerToAgri(world);
+    } else {
+      this.dispatchManagerToMarket(world);
+    }
+    return true;
+  }
+
+  private dispatchManagerToMarket(world: WorldBridge): void {
+    const market = world.getMarket();
+    const barn = world.getBarn();
+    this.taskState = 'managerGoingToMarket';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(market.interactPoint, 1.0, () => {
+      const lookDir = new THREE.Vector3().subVectors(market.group.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+      const order = this.managerPendingOrder ?? {};
+      const wb = this.managerPendingWheelbarrows;
+      this.managerPendingOrder = null;
+      this.managerPendingWheelbarrows = 0;
+
+      const res = world.executeManagerMarketPurchase(order, wb);
+      if (res.boughtItems <= 0) {
+        this.commandManagerStartPatrol(world);
+        return;
+      }
+
+      market.triggerPulse();
+      this.managerCarriedQty = res.boughtItems;
+      this.taskState = 'managerReturningToBarn';
+      this.activity = 'carrying';
+      this.syncPropsVisibility();
+
+      this.moveToAStar(barn.interactPoint, 1.05, () => {
+        const qty = this.managerCarriedQty || res.boughtItems;
+        this.managerCarriedQty = 0;
+        barn.triggerPulse();
+        world.playSound('harvest');
+        world.spawnFloatingText(
+          barn.group.position.clone().add(new THREE.Vector3(0, 4.1, 0)),
+          `Quản lý (${MANAGER_ZONE_LABELS[this.managerZone]}) đã bổ sung ${qty} vật tư`,
+          'farmer',
+        );
+        this.commandManagerStartPatrol(world);
+      });
+    });
+  }
+
+  private dispatchManagerToAgri(world: WorldBridge): void {
+    const agri = world.getAgriCenter();
+    this.taskState = 'managerGoingToAgri';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(agri.interactPoint, 1.1, () => {
+      const lookDir = new THREE.Vector3().subVectors(agri.group.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+      const order = this.managerPendingOrder ?? {};
+      const wb = this.managerPendingWheelbarrows;
+      this.managerPendingOrder = null;
+      this.managerPendingWheelbarrows = 0;
+
+      const res = world.executeManagerAgriWholesale(order, wb);
+      if (res.orderedItems > 0) {
+        agri.triggerPulse();
+        world.spawnFloatingText(
+          agri.group.position.clone().add(new THREE.Vector3(0, 4.3, 0)),
+          `Quản lý (${MANAGER_ZONE_LABELS[this.managerZone]}) đặt sỉ ${res.orderedItems} vật tư`,
+          'farmer',
+        );
+      }
+      this.commandManagerStartPatrol(world);
+    });
+  }
+
+  public commandSalesStartWork(world: WorldBridge): void {
+    if (this.profession !== 'sales' || this.isDismissing()) return;
+    if (this.hasSalesCarryBundle() && this.salesCarryBundle) {
+      this.dispatchSalesRetailToMarket(world);
+      return;
+    }
+    this.cancelAction();
+    this.taskState = 'salesMonitoring';
+    this.activity = 'moving';
+    this.salesScanTimer = 1.2;
+    this.salesWaitTimer = 0;
+    this.syncPropsVisibility();
+
+    const barn = world.getBarn();
+    const standPoint = barn.interactPoint.clone().add(new THREE.Vector3(1.8, 0, 1.4));
+    if (this.group.position.distanceToSquared(standPoint) > 4.0) {
+      this.moveToAStar(standPoint, 0.75, () => {
+        const lookDir = new THREE.Vector3().subVectors(barn.group.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.activity = 'idle';
+      });
+    } else {
+      this.activity = 'idle';
+    }
+  }
+
+  private dispatchSalesRetailToMarket(world: WorldBridge): void {
+    const market = world.getMarket();
+    this.taskState = 'salesSellingAtMarket';
+    this.activity = 'carrying';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(market.interactPoint, 1.0, () => {
+      const lookDir = new THREE.Vector3().subVectors(market.group.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+      const bundle = this.salesCarryBundle ?? {};
+      this.salesCarryBundle = null;
+      const res = world.sellSalesBundleAtMarket(bundle);
+      market.triggerPulse();
+      if (res.totalGold > 0) {
+        world.playSound('coin');
+        world.spawnFloatingText(
+          market.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+          `NV Bán hàng +${res.totalGold}V (${res.itemCount} món dư)`,
+          'gold',
+        );
+      }
+      this.commandSalesStartWork(world);
+    });
+  }
+
+  private runSalesMonitoringTick(world: WorldBridge): void {
+    if (this.profession !== 'sales' || this.isOnStrike || this.isDismissing()) return;
+
+    const contractStatus = world.tryCoordinateSalesContract(this);
+    if (contractStatus.status !== 'none') {
+      this.taskState = 'salesCoordinatingContract';
+      this.salesWaitTimer = contractStatus.status === 'dispatched' ? 3.5 : 2.2;
+      this.syncPropsVisibility();
+      return;
+    }
+
+    const bundle = world.claimSalesMarketSurplus(10);
+    if (bundle) {
+      this.salesCarryBundle = bundle;
+      this.taskState = 'salesFetchingMarketGoods';
+      this.activity = 'moving';
+      this.syncPropsVisibility();
+
+      const barn = world.getBarn();
+      this.moveToAStar(barn.interactPoint, 1.05, () => {
+        if (!this.hasSalesCarryBundle()) {
+          this.commandSalesStartWork(world);
+          return;
+        }
+        barn.triggerPulse();
+        world.playSound('harvest');
+        this.dispatchSalesRetailToMarket(world);
+      });
+    }
+  }
+
+  public commandAutoHaulToMarket(world: WorldBridge): void {
+    const barn = world.getBarn();
+    const market = world.getMarket();
+    this.clearAssignment(world);
+    this.taskState = 'fetchingMarketCargo';
+    this.syncPropsVisibility();
+
+    const runMarketDelivery = () => {
+      this.taskState = 'haulingToMarket';
+      this.activity = this.attachedVehicle ? 'pushing' : 'carrying';
+      const path = this.attachedVehicle
+        ? this.attachedVehicle.computeAStarPath(world.getNavigationGrid(), this.group.position, market.interactPoint)
+        : undefined;
+      this.moveToAStar(market.interactPoint, 0.95, () => {
+        const lookDir = new THREE.Vector3().subVectors(market.group.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+        let extraWheat = 0;
+        let extraCorn = 0;
+        if (this.attachedVehicle) {
+          const unloaded = this.attachedVehicle.unloadAll();
+          extraWheat = unloaded.wheat;
+          extraCorn = unloaded.corn;
+        } else if (this.carryingCrop === 'wheat') {
+          extraWheat = 1;
+          this.carryingCrop = null;
+        } else if (this.carryingCrop === 'corn') {
+          extraCorn = 1;
+          this.carryingCrop = null;
+        }
+
+        const result = world.sellCashProduceExcludingFeed(extraWheat, extraCorn);
+        market.triggerPulse();
+        if (result.totalGold > 0) {
+          world.playSound('coin');
+          world.spawnFloatingText(
+            market.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+            `Tài xế bán +${result.totalGold} Vàng`,
+            'gold',
+          );
+        } else {
+          world.playSound('warn');
+          world.spawnFloatingText(this.getHeadWorldPosition(), 'Kho chưa có hàng để bán!', 'warn');
+        }
+        this.taskState = 'idle';
+        this.activity = this.attachedVehicle ? 'pushing' : 'idle';
+        this.syncPropsVisibility();
+      }, path);
+    };
+
+    const pickPath = this.attachedVehicle
+      ? this.attachedVehicle.computeAStarPath(world.getNavigationGrid(), this.group.position, barn.interactPoint)
+      : undefined;
+    this.moveToAStar(barn.interactPoint, 1.0, () => {
+      barn.triggerPulse();
+      runMarketDelivery();
+    }, pickPath);
+  }
+
+  public commandTractorPlowRow(plots: FarmPlot[], cropType: CropType, world: WorldBridge): void {
+    if (!this.attachedVehicle || this.attachedVehicle.type !== 'tractor' || plots.length === 0) return;
+    this.clearAssignment(world);
+    this.assignedCropType = cropType;
+    this.tractorTargetPlotIds = plots.map((p) => p.id);
+    this.taskState = 'movingToTractorPlow';
+    this.activity = 'pushing';
+    this.syncPropsVisibility();
+
+    const anchorPlot = plots[0];
+    const path = this.attachedVehicle.computeAStarPath(
+      world.getNavigationGrid(),
+      this.group.position,
+      anchorPlot.position,
+    );
+    this.moveToAStar(
+      anchorPlot.position,
+      1.75,
+      () => {
+        const lookDir = new THREE.Vector3().subVectors(anchorPlot.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        this.taskState = 'tractorPlowing';
+        this.activity = 'working';
+        this.workTimer = 1.0;
+      },
+      path,
+    );
+  }
+
+  public commandInteractBuilding(building: Building, world: WorldBridge): void {
+    if (this.attachedVehicle?.type === 'truck') {
+      if (building.type === 'barn') {
+        this.commandDriveTruckTo(new THREE.Vector3(12.5, 0, -0.5), 'loading_bay', world);
+      } else if (building.type === 'supermarket') {
+        this.commandDriveTruckTo(new THREE.Vector3(68.0, 0, -0.5), 'supermarket', world);
+      } else if (building.type === 'transport_company') {
+        this.commandDriveTruckTo(this.attachedVehicle.parkPosition, 'park', world);
+      } else {
+        world.playSound('warn');
+        world.spawnFloatingText(
+          this.getHeadWorldPosition(),
+          'Xe tải chỉ di chuyển tới Bãi bốc hàng, Công ty Vận Tải & Siêu Thị!',
+          'warn',
+        );
+      }
+      return;
+    }
+
+    if (building.type === 'market') {
+      if (this.profession === 'driver' && !this.hasAnyCargo()) {
+        this.commandAutoHaulToMarket(world);
+        return;
+      }
+      if (!this.attachedVehicle && !this.hasAnyCargo()) {
+        this.commandGoToGround(building.interactPoint, world);
+        return;
+      }
+      this.clearAssignment(world);
+      this.taskState = 'goingToMarket';
+      this.syncPropsVisibility();
+
+      const path = this.attachedVehicle
+        ? this.attachedVehicle.computeAStarPath(world.getNavigationGrid(), this.group.position, building.interactPoint)
+        : undefined;
+
+      this.moveToAStar(building.interactPoint, 0.9, () => {
+        const lookDir = new THREE.Vector3().subVectors(building.group.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+        let extraWheat = 0;
+        let extraCorn = 0;
+        if (this.attachedVehicle) {
+          const unloaded = this.attachedVehicle.unloadAll();
+          extraWheat = unloaded.wheat;
+          extraCorn = unloaded.corn;
+        } else if (this.carryingCrop === 'wheat') {
+          extraWheat = 1;
+          this.carryingCrop = null;
+        } else if (this.carryingCrop === 'corn') {
+          extraCorn = 1;
+          this.carryingCrop = null;
+        }
+
+        const result = world.sellCarriedCrops(extraWheat, extraCorn);
+        building.triggerPulse();
+        if (result.totalGold > 0) {
+          world.playSound('coin');
+          world.spawnFloatingText(
+            building.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+            `+${result.totalGold} Vàng`,
+            'gold',
+          );
+        }
+        world.openShop('market');
+        this.taskState = 'idle';
+        this.activity = this.attachedVehicle ? 'pushing' : 'idle';
+        this.syncPropsVisibility();
+      }, path);
+      return;
+    }
+
+    if (building.type === 'barn') {
+      if (this.hasAnyCargo()) {
+        this.commandDeliverToBarn(world, false);
+      } else if (this.profession === 'accountant') {
+        this.commandGoToAccountantDesk(world);
+      } else {
+        this.commandGoToGround(building.interactPoint, world);
+      }
+      return;
+    }
+
+    this.commandGoToGround(building.interactPoint, world);
+  }
+
+  public commandPlot(plot: FarmPlot, world: WorldBridge): void {
+    if (plot.locked) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        'Ô đất chưa thuê / mua!',
+        'warn',
+      );
+      return;
+    }
+    const preferred = world.getPreferredSeedType();
+    const isBlankPlot = plot.state === 'UNPLOWED' || plot.state === 'PLOWED';
+    const crop =
+      isBlankPlot && !plot.assignedFarmerId
+        ? (preferred ?? 'wheat')
+        : !isBlankPlot
+          ? plot.cropType
+          : plot.assignedCropType || preferred || 'wheat';
+
+    if (this.attachedVehicle?.type === 'tractor' && isBlankPlot) {
+      const rowPlots = world
+        .findRowPlotsForPlot(plot)
+        .filter((p) => !p.locked && (p.state === 'UNPLOWED' || p.state === 'PLOWED'));
+      if (rowPlots.length > 0) {
+        this.commandTractorPlowRow(rowPlots, crop, world);
+        return;
+      }
+    }
+
+    this.assignToPlot(plot, crop, world);
+  }
+
+  public commandPen(pen: LivestockPen, world: WorldBridge): void {
+    this.assignToPen(pen, world);
+  }
+
+  public commandProcessor(processor: ProcessingPlant, world: WorldBridge): boolean {
+    return this.assignToProcessor(processor, world);
+  }
+
+  public commandFishPond(pond: FishPond, world: WorldBridge): boolean {
+    return this.assignToFishPond(pond, world);
+  }
+
+  public getStatusText(world?: WorldBridge): string {
+    if (this.isOnStrike) {
+      return 'Đình công — Ngừng làm việc do nợ lương!';
+    }
+    const plot = this.assignedPlotId && world ? world.findPlotById(this.assignedPlotId) : null;
+    const pen = this.assignedPenId && world ? world.findPenById(this.assignedPenId) : null;
+    const pond =
+      this.assignedFishPondId && world ? world.findFishPondById(this.assignedFishPondId) : null;
+    const proc =
+      this.assignedProcessorId && world ? world.findProcessorById(this.assignedProcessorId) : null;
+    switch (this.taskState) {
+      case 'idle':
+        if (this.attachedVehicle) {
+          return this.attachedVehicle.type === 'truck'
+            ? `Đang ngồi cabin Xe Tải (${this.attachedVehicle.getTotalCargo()}/20)`
+            : this.attachedVehicle.type === 'tractor'
+              ? 'Rảnh — Đang lái Máy Cày Mini'
+              : this.attachedVehicle.type === 'tiller'
+                ? 'Rảnh — Đang giữ Máy Xới Đất'
+                : 'Rảnh — Đang giữ Xe cút kít';
+        }
+        if (this.profession === 'worker') {
+          return 'Rảnh việc — Chờ phân công máy';
+        }
+        return 'Rảnh — Chờ phân công';
+      case 'drivingTruck':
+        return 'Đang lái Xe Tải trên đường nhựa';
+      case 'fetchingTruckCargo':
+        return 'Đang chạy vào Nhà Kho lấy kiện hàng';
+      case 'carryingTruckCargo':
+        return 'Đang bốc kiện hàng lên thùng Xe Tải';
+      case 'movingToGround':
+        return 'Đang di chuyển theo lệnh';
+      case 'movingToVehicle':
+        return 'Đang đi nhận phương tiện';
+      case 'goingToMarket':
+      case 'haulingToMarket':
+        return 'Đang chở nông sản ra Khu Chợ Quê';
+      case 'fetchingMarketCargo':
+        return 'Đang về Nhà Kho bốc hàng ra Chợ Quê';
+      case 'movingToDesk':
+        return 'Đang đi tới bàn giấy Kế toán ở Nhà Kho';
+      case 'workingAtDesk':
+        return 'Đang quyết toán sổ sách (-15% chi phí)';
+      case 'movingToTaxOffice':
+        return 'Đang đi bộ tới Chi Cục Thuế nộp thuế (-20%)';
+      case 'filingTax':
+        return `Đang làm thủ tục kê khai & nộp thuế (${Math.max(1, Math.ceil(this.workTimer))}s)`;
+      case 'movingToTractorPlow':
+        return 'Đang lái Máy Cày Mini ra dãy ruộng';
+      case 'tractorPlowing':
+        return 'Đang cày & gieo hạt đồng thời 3 ô đất';
+      case 'fetchingTiller':
+        return 'Đang đi lấy máy xới đất';
+      case 'waitingTiller':
+        return `Đang chờ máy xới rảnh (${Math.max(1, Math.ceil(this.tillerWaitTimer))}s nữa sẽ cuốc tay)`;
+      case 'movingToTill':
+        return `Đang đẩy máy xới ra ${plot?.label ?? 'ruộng'}`;
+      case 'tilling':
+        return `Đang xới đất tạo luống (${Math.max(1, Math.ceil(this.workTimer))}s)`;
+      case 'movingToHoe':
+        return `Đang cầm cuốc ra ${plot?.label ?? 'ruộng'} xới đất`;
+      case 'hoeing':
+        return `Đang xới đất tạo luống bằng cuốc (${Math.max(1, Math.ceil(this.workTimer))}s)`;
+      case 'returningTiller':
+        return 'Đang mang máy xới trả về chỗ đậu';
+      case 'fetchingSeed':
+        return `Đang về Nhà Kho lấy hạt ${CROP_CONFIG[this.assignedCropType].label}`;
+      case 'waitingSeed':
+        return `Chờ mua thêm hạt ${CROP_CONFIG[this.assignedCropType].label}`;
+      case 'movingToPlant':
+        return `Đang ra ${plot?.label ?? 'ruộng'} để gieo hạt`;
+      case 'planting':
+        return `Đang gieo hạt ${CROP_CONFIG[this.assignedCropType].label}`;
+      case 'fetchingCan':
+      case 'fetchingPenCan':
+        return 'Đang về Nhà Kho lấy bình tưới nước';
+      case 'waitingCan':
+      case 'waitingPenCan':
+        return 'Chờ bình tưới nước rảnh tại kho';
+      case 'movingToPond':
+      case 'movingToPondForPen':
+        return 'Đang đi lấy nước tại hồ';
+      case 'scoopingWater':
+      case 'scoopingWaterForPen':
+        return 'Đang múc đầy nước tại hồ';
+      case 'movingToWater':
+        return `Đang mang nước ra ${plot?.label ?? 'ruộng'}`;
+      case 'watering':
+        return 'Đang tưới nước cho cây';
+      case 'fetchingFertilizer':
+        return 'Đang về Nhà Kho lấy phân bón';
+      case 'waitingFertilizer':
+        return 'Chờ mua thêm phân bón tại Chợ';
+      case 'movingToFertilizer':
+        return `Đang mang phân bón ra ${plot?.label ?? 'ruộng'}`;
+      case 'fertilizing':
+        return 'Đang bón phân cho cây';
+      case 'waitingCare': {
+        if (!plot) return 'Đang theo dõi ruộng';
+        const cfg = CROP_CONFIG[plot.cropType];
+        if (plot.careCycle < 3) {
+          const sec = Math.max(0, Math.ceil(plot.careCycle * cfg.careInterval - plot.growthTimer));
+          return `Chờ cây lớn: ${sec}s (Đợt ${plot.careCycle}/3)`;
+        }
+        const rem = Math.max(0, Math.ceil(cfg.growDuration - plot.growthTimer));
+        return `Chờ cây chín: ${rem}s`;
+      }
+      case 'fetchingVehicle':
+        return 'Đang đi lấy xe để thu hoạch';
+      case 'waitingVehicle':
+        return 'Đang chờ xe rảnh';
+      case 'movingToHarvest':
+        return `Đang đưa xe ra ${plot?.label ?? 'ruộng'} thu hoạch`;
+      case 'harvesting':
+        return 'Đang thu hoạch chất lên xe';
+      case 'deliveringToBarn':
+        return 'Đang đưa nông sản về Nhà Kho';
+      case 'returningVehicle':
+        return 'Đang trả xe về chỗ cũ';
+      // Livestock states
+      case 'waitingAnimals': {
+        if (!pen) return 'Đang trông chuồng trại';
+        if (pen.animalCount <= 0) return `Chờ thả giống vào ${pen.label}`;
+        if (pen.healthBlocked) return `${pen.label} ngừng sản xuất (Chờ Bác sĩ Thú y!)`;
+        const rem = Math.max(
+          0,
+          Math.ceil(LIVESTOCK_CONFIG[pen.type].produceDuration - pen.productionTimer),
+        );
+        return `Trông ${pen.label}: Thu hoạch sau ${rem}s`;
+      }
+      case 'fetchingPenFeed':
+        return `Đang về Kho lấy ${pen?.type === 'chicken_coop' ? 'Cám/Ngô' : 'Rơm rạ'}`;
+      case 'waitingPenFeed':
+        return `Thiếu thức ăn (${pen?.type === 'chicken_coop' ? 'Cám/Ngô' : 'Rơm rạ'})`;
+      case 'movingToFeedPen':
+        return `Đang mang thức ăn vào ${pen?.label ?? 'chuồng'}`;
+      case 'feedingPen':
+        return `Đang cho vật nuôi ăn (${pen?.label ?? 'chuồng'})`;
+      case 'movingToWaterPen':
+        return `Đang mang nước vào ${pen?.label ?? 'chuồng'}`;
+      case 'wateringPen':
+        return `Đang đổ nước vào máng (${pen?.label ?? 'chuồng'})`;
+      case 'fetchingShovel':
+        return 'Đang về Nhà Kho lấy Xẻng dọn chuồng';
+      case 'movingToCleanPen':
+        return `Đang mang xẻng vào dọn ${pen?.label ?? 'chuồng'}`;
+      case 'cleaningPen':
+        return 'Đang xúc dọn chất thải chuồng';
+      case 'deliveringWasteToBarn':
+        return 'Đang mang chất thải về Kho ủ thành Phân bón';
+      case 'movingToCollectPen':
+        return `Đang vào ${pen?.label ?? 'chuồng'} thu hoạch`;
+      case 'collectingPen':
+        return `Đang thu ${pen?.type === 'chicken_coop' ? 'Trứng gà' : 'Sữa bò'}`;
+      case 'deliveringProductToBarn':
+        return 'Đang mang Trứng/Sữa cất vào Nhà Kho';
+      case 'waitingFishPond':
+        return pond ? pond.getStatusText() : 'Đang trông Ao Nuôi Cá';
+      case 'fetchingFishFeed':
+        return 'Đang về Kho lấy Cám nuôi cá';
+      case 'waitingFishFeed':
+        return 'Thiếu Cám cho Ao Cá';
+      case 'movingToFeedPond':
+        return `Đang mang Cám ra ${pond?.label ?? 'Ao cá'}`;
+      case 'feedingPond':
+        return `Đang rải Cám cho ${pond ? FISH_CONFIG[pond.species].label : 'cá'}`;
+      case 'movingToHarvestPond':
+        return `Đang ra ${pond?.label ?? 'Ao cá'} vớt cá`;
+      case 'harvestingPond':
+        return `Đang thu hoạch ${pond ? FISH_CONFIG[pond.species].label : 'cá tươi'}`;
+      case 'deliveringFishToBarn':
+        return `Đang mang ${this.carryingFishCount} ${
+          this.carryingFishSpecies ? FISH_CONFIG[this.carryingFishSpecies].label : 'Cá'
+        } về Nhà Kho`;
+      case 'fetchingProcInputs':
+        return `Đang về Kho lấy nguyên liệu cho ${proc?.label ?? 'Xưởng'}`;
+      case 'waitingProcInputs': {
+        const recipe = proc ? proc.getEffectiveNextRecipe() : 'flour';
+        return `Chờ nguyên liệu (${PROCESSING_RECIPES[recipe].inputSummary})`;
+      }
+      case 'movingToProcessor':
+        return `Đang mang nguyên liệu tới ${proc?.label ?? 'Xưởng'}`;
+      case 'operatingProcessor':
+        return proc ? proc.getStatusText() : 'Đang vận hành máy chế biến';
+      case 'deliveringProcOutput':
+        return `Đang mang ${
+          this.carryingProcOutput ? PROCESSING_RECIPES[this.carryingProcOutput].label : 'thành phẩm'
+        } về Nhà Kho`;
+      case 'movingToRest':
+        return 'Đang đi tới Khu Nghỉ Ngơi lấy sức';
+      case 'resting':
+        return `Đang nghỉ ngơi lấy sức (còn ${Math.max(1, Math.ceil(this.restTimer))}s)`;
+      case 'managerPatrolling':
+        return `Đang tuần tra [${MANAGER_ZONE_LABELS[this.managerZone]}] kiểm tra vật tư`;
+      case 'managerGoingToMarket':
+        return 'Đang ra Chợ Quê mua bổ sung vật tư (< 10 món)';
+      case 'managerReturningToBarn':
+        return 'Đang mang vật tư về cất Nhà Kho';
+      case 'managerGoingToAgri':
+        return 'Đang tới Trung tâm Dịch vụ đặt xe giao sỉ (≥ 10 món)';
+      case 'salesMonitoring':
+        return 'Đang theo dõi tồn kho an toàn & bảng Hợp đồng';
+      case 'salesFetchingMarketGoods':
+        return 'Đang tới Nhà Kho lấy hàng dư vượt hạn mức an toàn';
+      case 'salesSellingAtMarket':
+        return 'Đang mang hàng dư ra Chợ Quê bán lấy vàng';
+      case 'salesCoordinatingContract':
+        return 'Đang chốt Hợp đồng Siêu Thị & điều phối Xe Tải giao hàng';
+      case 'dismissingToBarn':
+        return 'Đang mang đồ về cất Nhà Kho trước khi nghỉ';
+      case 'dismissingToLaborCenter':
+        return 'Đang quay về Trung tâm Lao động';
+      default:
+        return 'Đang làm việc';
+    }
+  }
+
+  public restoreState(
+    carryingWheat: number,
+    carryingCorn: number,
+    vehicle: Vehicle | null,
+    assignedPlotId: string | null,
+    assignedPenId: string | null,
+    assignedCropType: CropType,
+    hasWateringCan: boolean,
+    canFilled: boolean,
+    carryingFertilizer: boolean,
+    holdingShovel: boolean,
+    carryingWaste: boolean,
+    carryingEggs: number,
+    carryingMilk: number,
+    world: WorldBridge,
+    assignedProcessorId: string | null = null,
+    carryingProcInput: ProcessingRecipeId | null = null,
+    carryingProcOutput: ProcessingRecipeId | null = null,
+    assignedPlot: string | null = null,
+    savedTaskState = 'idle',
+    savedRestTimer = 0,
+    savedManagerPatrolIdx = 0,
+    savedManagerPendingOrder: AgriSupplyOrder | null = null,
+    savedManagerPendingWheelbarrows = 0,
+    savedLevel?: number,
+    savedUnitXp?: number,
+    savedDailyWage?: number,
+    assignedFishPondId: string | null = null,
+    carryingFishSpecies: FishSpecies | null = null,
+    carryingFishCount = 0,
+    savedManagerZone: ManagerZone = 'crops',
+    savedSalesCarryBundle: Partial<Record<MarketSellItemKey, number>> | null = null,
+    savedSalesActiveContractId: string | null = null,
+  ): void {
+    if (isLeveledProfession(this.profession)) {
+      if (typeof savedLevel === 'number') {
+        this.level = Math.max(1, Math.min(MAX_UNIT_LEVEL, Math.floor(savedLevel)));
+      }
+      if (typeof savedUnitXp === 'number') {
+        this.unitXp = Math.max(getUnitXpForLevel(this.level), Math.floor(savedUnitXp));
+      }
+      if (typeof savedDailyWage === 'number' && savedDailyWage > 0) {
+        this.dailyWage = Math.round(savedDailyWage);
+      }
+      this.refreshLevelBadge();
+    }
+    this.assignedPlot = assignedPlot ?? assignedPlotId ?? assignedPenId ?? assignedFishPondId ?? null;
+    this.assignedPlotId = assignedPlotId;
+    this.assignedPenId = assignedPenId;
+    this.assignedFishPondId = assignedFishPondId;
+    this.assignedProcessorId = assignedProcessorId;
+    this.assignedCropType = assignedCropType;
+    this.hasWateringCan = hasWateringCan;
+    this.canFilled = canFilled;
+    this.carryingFertilizer = carryingFertilizer;
+    this.holdingShovel = holdingShovel;
+    this.carryingWaste = carryingWaste;
+    this.carryingEggs = carryingEggs;
+    this.carryingMilk = carryingMilk;
+    this.carryingFishSpecies = carryingFishSpecies;
+    this.carryingFishCount = carryingFishCount;
+    this.carryingProcInput = carryingProcInput;
+    this.carryingProcOutput = carryingProcOutput;
+    this.managerZone = savedManagerZone ?? 'crops';
+    this.managerPatrolIdx = savedManagerPatrolIdx ?? 0;
+    this.managerPendingOrder = savedManagerPendingOrder ? { ...savedManagerPendingOrder } : null;
+    this.managerPendingWheelbarrows = savedManagerPendingWheelbarrows ?? 0;
+    this.salesCarryBundle = savedSalesCarryBundle ? { ...savedSalesCarryBundle } : null;
+    this.salesActiveContractId = savedSalesActiveContractId ?? null;
+
+    if (vehicle) {
+      this.attachVehicle(vehicle);
+      if (vehicle.type === 'truck') {
+        const forwardX = Math.sin(vehicle.group.rotation.y);
+        const forwardZ = Math.cos(vehicle.group.rotation.y);
+        this.group.position.set(
+          vehicle.group.position.x + forwardX * 0.95,
+          0,
+          vehicle.group.position.z + forwardZ * 0.95,
+        );
+        this.group.rotation.y = vehicle.group.rotation.y;
+        this.taskState = 'idle';
+        this.activity = 'pushing';
+        this.syncPropsVisibility();
+        return;
+      }
+      if (vehicle.getTotalCargo() > 0) {
+        this.commandDeliverToBarn(world, Boolean(assignedPlotId || this.assignedPlot));
+        return;
+      }
+    } else if (carryingWheat > 0) {
+      this.carryingCrop = 'wheat';
+      this.commandDeliverToBarn(world, false);
+      return;
+    } else if (carryingCorn > 0) {
+      this.carryingCrop = 'corn';
+      this.commandDeliverToBarn(world, false);
+      return;
+    }
+
+    if (savedTaskState === 'resting' || savedTaskState === 'movingToRest') {
+      const rem = savedRestTimer > 0 ? savedRestTimer : REST_DURATION;
+      const plotRef = assignedPlotId ? world.findPlotById(assignedPlotId) : null;
+      if (plotRef) plotRef.assignedFarmerId = this.id;
+      const penRef = assignedPenId ? world.findPenById(assignedPenId) : null;
+      if (penRef) penRef.assignedFarmerId = this.id;
+      const pondRef = assignedFishPondId ? world.findFishPondById(assignedFishPondId) : null;
+      if (pondRef) pondRef.assignedFarmerId = this.id;
+
+      if (savedTaskState === 'resting') {
+        const seat = world.getRestArea().reserveSeat(this.id);
+        this.group.position.set(seat.seatPos.x, 0, seat.seatPos.z);
+        this.group.rotation.y = seat.facingYaw;
+        this.taskState = 'resting';
+        this.activity = 'resting';
+        this.restTimer = rem;
+        this.syncPropsVisibility();
+      } else {
+        this.startResting(world, rem);
+      }
+      return;
+    }
+
+    const assignedProc = assignedProcessorId ? world.findProcessorById(assignedProcessorId) : null;
+    if (carryingProcOutput) {
+      this.deliverProcessedOutputToBarn(assignedProc, world);
+      return;
+    }
+    if (assignedProc && this.profession === 'worker') {
+      assignedProc.assignWorker(this.id);
+      this.advanceProcessorPipeline(assignedProc, world);
+      return;
+    }
+
+    const assignedPond = assignedFishPondId ? world.findFishPondById(assignedFishPondId) : null;
+    if (carryingFishCount > 0 && carryingFishSpecies) {
+      this.deliverFishToBarn(assignedPond, world);
+      return;
+    }
+    if (assignedPond && assignedPond.isDug) {
+      assignedPond.assignedFarmerId = this.id;
+      this.advanceFishPondPipeline(assignedPond, world);
+      return;
+    }
+
+    const assignedPen = assignedPenId ? world.findPenById(assignedPenId) : null;
+    if (carryingWaste) {
+      this.deliverWasteToBarn(assignedPen, world);
+      return;
+    }
+    if (carryingEggs > 0 || carryingMilk > 0) {
+      this.deliverLivestockProductToBarn(assignedPen, world);
+      return;
+    }
+
+    if (assignedPen) {
+      assignedPen.assignedFarmerId = this.id;
+      this.advancePenPipeline(assignedPen, world);
+      return;
+    }
+
+    const plotTarget = assignedPlotId ? world.findPlotById(assignedPlotId) : null;
+    if (plotTarget && !plotTarget.locked) {
+      plotTarget.assignedFarmerId = this.id;
+      if (savedTaskState === 'returningTiller' && this.attachedVehicle) {
+        this.returnTillerAndContinue(plotTarget, world);
+        return;
+      }
+      this.advanceAssignedPipeline(plotTarget, world);
+    } else if (this.profession === 'accountant' && !this.attachedVehicle) {
+      if (
+        (savedTaskState === 'movingToTaxOffice' || savedTaskState === 'filingTax') &&
+        world.hasPendingTaxToFile()
+      ) {
+        this.commandAccountantFileTax(world);
+      } else {
+        this.commandGoToAccountantDesk(world);
+      }
+    } else if (this.profession === 'manager' && !this.attachedVehicle) {
+      if (savedTaskState === 'managerGoingToMarket' && this.managerPendingOrder) {
+        this.dispatchManagerToMarket(world);
+      } else if (savedTaskState === 'managerGoingToAgri' && this.managerPendingOrder) {
+        this.dispatchManagerToAgri(world);
+      } else {
+        this.commandManagerStartPatrol(world);
+      }
+    } else if (this.profession === 'sales' && !this.attachedVehicle) {
+      this.commandSalesStartWork(world);
+    } else {
+      this.assignedPlot = null;
+      this.assignedPlotId = null;
+      this.assignedPenId = null;
+      this.assignedFishPondId = null;
+      this.assignedProcessorId = null;
+      this.taskState = 'idle';
+      this.activity = this.attachedVehicle ? 'pushing' : 'idle';
+      this.syncPropsVisibility();
+    }
+  }
+
+  public updateWithWorld(delta: number, world: WorldBridge): void {
+    if (this.warnCooldown > 0) this.warnCooldown -= delta;
+
+    if (this.isOnStrike) {
+      this.syncPropsVisibility();
+      this.updateLimbAnimation(delta, false, false);
+      return;
+    }
+
+    const speedMult =
+      this.attachedVehicle?.type === 'truck'
+        ? 1.5
+        : this.attachedVehicle?.type === 'tractor'
+          ? this.profession === 'driver'
+            ? 1.45
+            : 1.25
+          : this.attachedVehicle?.type === 'tiller'
+            ? this.profession === 'driver'
+              ? 1.4
+              : 1.25
+            : this.profession === 'driver'
+              ? 1.3
+              : 1.0;
+
+    const workDelta = delta * this.getWorkSpeedMultiplier();
+
+    // Timed Crop States
+    if (this.taskState === 'tilling') {
+      this.activity = 'working';
+      this.workTimer -= workDelta;
+      this.tillAnimTime += workDelta;
+      this.tillPulseTimer -= workDelta;
+      const plot = world.findPlotById(this.assignedPlotId);
+      if (this.attachedVehicle) {
+        this.attachedVehicle.spinWheels(workDelta * 4.8);
+      }
+      if (this.tillPulseTimer <= 0) {
+        this.tillPulseTimer = 0.36;
+        world.playSound('till');
+        plot?.emitTillDustBurst(true);
+      }
+      if (this.workTimer <= 0) {
+        if (plot) {
+          plot.plow();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            plot.position.clone().add(new THREE.Vector3(0, 1.8, 0)),
+            'Đã xới đất tạo luống!',
+            'seed',
+          );
+          this.returnTillerAndContinue(plot, world);
+        } else {
+          this.returnTillerAndContinue(null, world);
+        }
+      }
+    } else if (this.taskState === 'hoeing') {
+      this.activity = 'working';
+      this.workTimer -= workDelta;
+      this.tillPulseTimer -= workDelta;
+      const plot = world.findPlotById(this.assignedPlotId);
+      if (this.tillPulseTimer <= 0) {
+        this.tillPulseTimer = 0.85;
+        world.playSound('hoe');
+        plot?.emitTillDustBurst(false);
+      }
+      if (this.workTimer <= 0) {
+        this.holdingHoe = false;
+        this.syncPropsVisibility();
+        if (plot) {
+          plot.plow();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            plot.position.clone().add(new THREE.Vector3(0, 1.8, 0)),
+            'Đã cuốc đất tạo luống!',
+            'seed',
+          );
+          this.advanceAssignedPipeline(plot, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'waitingTiller') {
+      this.tillerWaitTimer -= delta;
+      this.retryTimer -= delta;
+      const plot = world.findPlotById(this.assignedPlotId);
+      if (!plot || plot.state !== 'UNPLOWED') {
+        if (plot) this.advanceAssignedPipeline(plot, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      } else if (this.retryTimer <= 0) {
+        this.retryTimer = 0.5;
+        const freeTiller = world.findNearestFreeTillerOrTractor(this.group.position);
+        if (freeTiller) {
+          this.startTillingStep(plot, world);
+        } else if (this.tillerWaitTimer <= 0) {
+          this.startManualHoeingStep(plot, world);
+        }
+      }
+    } else if (this.taskState === 'planting') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        this.carryingSeedCrop = null;
+        const plot = world.findPlotById(this.assignedPlotId);
+        if (plot && plot.state === 'PLOWED') {
+          plot.plant(this.assignedCropType);
+          world.playSound('plant');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            `Gieo ${CROP_CONFIG[this.assignedCropType].label}`,
+            'seed',
+          );
+          this.advanceAssignedPipeline(plot, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'scoopingWater') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        this.canFilled = true;
+        world.playSound('plant');
+        world.spawnFloatingText(this.getHeadWorldPosition(), 'Đầy nước!', 'water');
+        const plot = world.findPlotById(this.assignedPlotId);
+        if (plot) this.startWateringStep(plot, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'watering') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        const plot = world.findPlotById(this.assignedPlotId);
+        this.canFilled = false;
+        if (plot) {
+          plot.waterCrop();
+          world.playSound('plant');
+          world.spawnFloatingText(plot.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 'Đã tưới nước', 'water');
+          this.advanceAssignedPipeline(plot, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'fertilizing') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        const plot = world.findPlotById(this.assignedPlotId);
+        this.carryingFertilizer = false;
+        this.syncPropsVisibility();
+        if (plot) {
+          plot.fertilizeCrop();
+          world.playSound('plant');
+          world.spawnFloatingText(plot.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 'Đã bón phân', 'seed');
+          this.advanceAssignedPipeline(plot, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'harvesting') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        const plot = world.findPlotById(this.assignedPlotId);
+        const harvested = plot ? plot.harvest() : null;
+        if (harvested) {
+          const yieldAmount = CROP_CONFIG[harvested].harvestYield;
+          world.playSound('harvest');
+          if (this.attachedVehicle) {
+            this.attachedVehicle.loadCrop(harvested, yieldAmount);
+            world.spawnFloatingText(
+              this.getHeadWorldPosition(),
+              `Thu hoạch +${yieldAmount} ${CROP_CONFIG[harvested].label}`,
+              harvested === 'corn' ? 'corn' : 'rice',
+            );
+          } else {
+            this.carryingCrop = harvested;
+            this.syncPropsVisibility();
+          }
+          this.gainWorkXp(1, world);
+        }
+        if (this.hasAnyCargo()) {
+          this.commandDeliverToBarn(world, true);
+        } else {
+          this.clearAssignment(world);
+          this.taskState = 'idle';
+          this.activity = this.attachedVehicle ? 'pushing' : 'idle';
+        }
+      }
+    } else if (this.taskState === 'waitingCare') {
+      const plot = world.findPlotById(this.assignedPlotId);
+      if (!plot) {
+        this.clearAssignment(world);
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      } else if (
+        plot.state === 'UNPLOWED' ||
+        plot.state === 'PLOWED' ||
+        plot.needsWater ||
+        plot.needsFertilizer ||
+        plot.state === 'ripe'
+      ) {
+        this.advanceAssignedPipeline(plot, world);
+      }
+    } else if (
+      this.taskState === 'waitingSeed' ||
+      this.taskState === 'waitingCan' ||
+      this.taskState === 'waitingFertilizer' ||
+      this.taskState === 'waitingVehicle'
+    ) {
+      this.retryTimer -= delta;
+      if (this.retryTimer <= 0) {
+        this.retryTimer = 1.2;
+        const plot = world.findPlotById(this.assignedPlotId);
+        if (plot) this.advanceAssignedPipeline(plot, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    }
+    // Timed Livestock States
+    else if (this.taskState === 'feedingPen') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        this.carryingPenFeed = false;
+        this.carryingPenFeedType = null;
+        this.syncPropsVisibility();
+        const pen = world.findPenById(this.assignedPenId);
+        if (pen) {
+          pen.feedAnimals();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            pen.carePoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
+            'Đã cho vật nuôi ăn',
+            'seed',
+          );
+          this.advancePenPipeline(pen, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'scoopingWaterForPen') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        this.canFilled = true;
+        world.playSound('plant');
+        world.spawnFloatingText(this.getHeadWorldPosition(), 'Đầy nước!', 'water');
+        const pen = world.findPenById(this.assignedPenId);
+        if (pen) this.startPenWaterStep(pen, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'wateringPen') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        this.canFilled = false;
+        if (this.hasWateringCan) {
+          world.returnWateringCan();
+          this.hasWateringCan = false;
+        }
+        this.syncPropsVisibility();
+        const pen = world.findPenById(this.assignedPenId);
+        if (pen) {
+          pen.waterAnimals();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            pen.carePoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
+            'Đã đổ đầy máng nước',
+            'water',
+          );
+          this.advancePenPipeline(pen, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'cleaningPen') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        const pen = world.findPenById(this.assignedPenId);
+        this.holdingShovel = false;
+        this.carryingWaste = true;
+        this.syncPropsVisibility();
+        if (pen) {
+          pen.cleanPen();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            pen.carePoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
+            'Dọn sạch chuồng!',
+            'seed',
+          );
+        }
+        this.deliverWasteToBarn(pen, world);
+      }
+    } else if (this.taskState === 'collectingPen') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        const pen = world.findPenById(this.assignedPenId);
+        if (pen && pen.readyToCollect) {
+          const amt = pen.collectProduct();
+          if (amt > 0) {
+            if (pen.type === 'chicken_coop') this.carryingEggs = amt;
+            else this.carryingMilk = amt;
+            this.syncPropsVisibility();
+            world.playSound('harvest');
+            world.spawnFloatingText(
+              this.getHeadWorldPosition(),
+              `Thu +${amt} ${LIVESTOCK_CONFIG[pen.type].productName}`,
+              pen.type === 'chicken_coop' ? 'corn' : 'water',
+            );
+            this.deliverLivestockProductToBarn(pen, world);
+            return;
+          }
+        }
+        if (pen) this.advancePenPipeline(pen, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'waitingAnimals') {
+      const pen = world.findPenById(this.assignedPenId);
+      if (!pen) {
+        this.clearAssignment(world);
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      } else if (
+        !pen.bankLocked &&
+        !pen.progressionLocked &&
+        pen.animalCount > 0 &&
+        (pen.needsFeed || pen.needsWater || pen.needsClean || pen.readyToCollect)
+      ) {
+        this.advancePenPipeline(pen, world);
+      }
+    } else if (this.taskState === 'tractorPlowing') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        let plantedCount = 0;
+        let plowedCount = 0;
+        for (const pid of this.tractorTargetPlotIds) {
+          const p = world.findPlotById(pid);
+          if (!p) continue;
+          if (p.state === 'UNPLOWED') {
+            p.plow();
+            plowedCount += 1;
+          }
+          if (p.state === 'PLOWED' && world.consumeSeed(this.assignedCropType)) {
+            p.plant(this.assignedCropType);
+            plantedCount += 1;
+          }
+        }
+        this.tractorTargetPlotIds = [];
+        if (plantedCount > 0) {
+          world.playSound('plant');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            `Máy cày: Cày & gieo ${plantedCount} ô!`,
+            'seed',
+          );
+        } else if (plowedCount > 0) {
+          world.playSound('warn');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            `Đã cày ${plowedCount} ô (Thiếu hạt ${CROP_CONFIG[this.assignedCropType].label}!)`,
+            'warn',
+          );
+        } else {
+          world.playSound('warn');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            `Thiếu hạt ${CROP_CONFIG[this.assignedCropType].label}!`,
+            'warn',
+          );
+        }
+        this.taskState = 'idle';
+        this.activity = this.attachedVehicle ? 'pushing' : 'idle';
+      }
+    } else if (this.taskState === 'filingTax') {
+      this.activity = 'working';
+      this.workTimer -= delta;
+      if (this.workTimer <= 0) {
+        world.completeAccountantTaxFiling();
+        this.commandGoToAccountantDesk(world);
+      }
+    } else if (this.taskState === 'workingAtDesk') {
+      this.activity = 'working';
+      this.retryTimer -= delta;
+      if (this.retryTimer <= 0) {
+        this.retryTimer = 2.5;
+        if (this.profession === 'accountant' && world.hasPendingTaxToFile()) {
+          this.commandAccountantFileTax(world);
+        }
+      }
+    } else if (this.taskState === 'managerPatrolling') {
+      this.managerScanTimer -= delta;
+      if (this.managerScanTimer <= 0) {
+        this.managerScanTimer = 2.0;
+        if (this.tryPlanManagerRestock(world)) {
+          this.syncPropsVisibility();
+          return;
+        }
+      }
+      const moved = this.updateMovement(delta, speedMult);
+      if (!moved && !this.targetPos) {
+        this.managerPauseTimer -= delta;
+        if (this.managerPauseTimer <= 0) {
+          const patrolPts = world.getManagerPatrolPoints(this.managerZone);
+          if (patrolPts.length > 0) {
+            this.managerPatrolIdx = (this.managerPatrolIdx + 1) % patrolPts.length;
+            const nextPt = patrolPts[this.managerPatrolIdx];
+            this.moveToAStar(nextPt, 0.75, () => {
+              this.managerPauseTimer = 2.2;
+              this.activity = 'idle';
+            });
+          } else {
+            this.managerPauseTimer = 2.0;
+          }
+        }
+      }
+    } else if (this.taskState === 'salesMonitoring') {
+      const moved = this.updateMovement(delta, speedMult);
+      if (!moved && !this.targetPos) {
+        this.activity = 'idle';
+        this.salesScanTimer -= delta;
+        if (this.salesScanTimer <= 0) {
+          this.salesScanTimer = 2.4;
+          this.runSalesMonitoringTick(world);
+        }
+      }
+    } else if (this.taskState === 'salesCoordinatingContract') {
+      this.activity = 'working';
+      this.salesWaitTimer -= delta;
+      if (this.salesWaitTimer <= 0) {
+        const res = world.tryCoordinateSalesContract(this);
+        if (res.status === 'none') {
+          this.commandSalesStartWork(world);
+        } else {
+          this.salesWaitTimer = res.status === 'dispatched' ? 3.5 : 2.2;
+        }
+      }
+    } else if (this.taskState === 'operatingProcessor') {
+      this.activity = 'working';
+      const proc = world.findProcessorById(this.assignedProcessorId);
+      if (!proc || !proc.hasWorker(this.id)) {
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      } else {
+        const lookDir = new THREE.Vector3().subVectors(proc.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (proc.machineState === 'output_ready') {
+          const produced = proc.collectOutput();
+          if (produced) {
+            this.carryingProcOutput = produced;
+            this.syncPropsVisibility();
+            this.gainWorkXp(1, world);
+            world.playSound('harvest');
+            world.spawnFloatingText(
+              this.getHeadWorldPosition(),
+              `Xong ${PROCESSING_RECIPES[produced].label}!`,
+              'seed',
+            );
+            this.deliverProcessedOutputToBarn(proc, world);
+          }
+        } else if (proc.machineState === 'idle') {
+          this.advanceProcessorPipeline(proc, world);
+        }
+      }
+    } else if (this.taskState === 'waitingProcInputs') {
+      this.retryTimer -= delta;
+      if (this.retryTimer <= 0) {
+        this.retryTimer = 1.2;
+        const proc = world.findProcessorById(this.assignedProcessorId);
+        if (proc && proc.hasWorker(this.id)) {
+          this.advanceProcessorPipeline(proc, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'resting') {
+      this.activity = 'resting';
+      this.restAnimTime += delta;
+      this.restBadgeSprite.position.y = 2.38 + Math.sin(this.restAnimTime * 2.4) * 0.06;
+      this.restTimer -= delta;
+      if (this.restTimer <= 0) {
+        this.finishRestingAndResumeWork(world);
+      }
+    } else if (this.taskState === 'feedingPond') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        this.carryingFishFeed = false;
+        this.syncPropsVisibility();
+        const pond = world.findFishPondById(this.assignedFishPondId);
+        if (pond) {
+          pond.feedFish();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            pond.interactPoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
+            `Đã cho ${FISH_CONFIG[pond.species].label} ăn Cám`,
+            'water',
+          );
+          this.advanceFishPondPipeline(pond, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'harvestingPond') {
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        const pond = world.findFishPondById(this.assignedFishPondId);
+        if (pond && pond.readyToHarvest) {
+          const res = pond.harvestFish();
+          if (res.count > 0) {
+            this.carryingFishSpecies = res.species;
+            this.carryingFishCount = res.count;
+            this.syncPropsVisibility();
+            world.playSound('harvest');
+            world.spawnFloatingText(
+              this.getHeadWorldPosition(),
+              `Vớt +${res.count} ${FISH_CONFIG[res.species].label}!`,
+              'water',
+            );
+            this.deliverFishToBarn(pond, world);
+            return;
+          }
+        }
+        if (pond) this.advanceFishPondPipeline(pond, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'waitingFishPond') {
+      const pond = world.findFishPondById(this.assignedFishPondId);
+      if (!pond || !pond.isDug) {
+        this.clearAssignment(world);
+        this.taskState = 'idle';
+        this.activity = 'idle';
+      } else if (!pond.progressionLocked && pond.fishCount > 0 && (pond.needsFeed || pond.readyToHarvest)) {
+        this.advanceFishPondPipeline(pond, world);
+      }
+    } else if (this.taskState === 'waitingFishFeed') {
+      this.retryTimer -= delta;
+      if (this.retryTimer <= 0) {
+        this.retryTimer = 1.2;
+        const pond = world.findFishPondById(this.assignedFishPondId);
+        if (pond) this.advanceFishPondPipeline(pond, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'waitingPenFeed' || this.taskState === 'waitingPenCan') {
+      this.retryTimer -= delta;
+      if (this.retryTimer <= 0) {
+        this.retryTimer = 1.2;
+        const pen = world.findPenById(this.assignedPenId);
+        if (pen) this.advancePenPipeline(pen, world);
+        else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else {
+      const moved = this.updateMovement(delta, speedMult);
+      if (
+        !moved &&
+        this.taskState === 'idle' &&
+        !this.assignedPlot &&
+        !this.assignedPlotId &&
+        !this.assignedPenId &&
+        !this.assignedFishPondId &&
+        !this.assignedProcessorId &&
+        !this.attachedVehicle &&
+        this.targetLoadingTruckId === null
+      ) {
+        if (this.profession === 'accountant') {
+          this.idleStationTimer -= delta;
+          if (this.idleStationTimer <= 0) {
+            this.idleStationTimer = 3.0;
+            if (world.hasPendingTaxToFile()) {
+              this.commandAccountantFileTax(world);
+            } else {
+              this.commandGoToAccountantDesk(world);
+            }
+          }
+        } else if (this.profession === 'manager') {
+          this.idleStationTimer -= delta;
+          if (this.idleStationTimer <= 0) {
+            this.idleStationTimer = 1.5;
+            this.commandManagerStartPatrol(world);
+          }
+        } else if (this.profession === 'sales') {
+          this.idleStationTimer -= delta;
+          if (this.idleStationTimer <= 0) {
+            this.idleStationTimer = 1.5;
+            this.commandSalesStartWork(world);
+          }
+        }
+      }
+    }
+
+    if (this.attachedVehicle) {
+      if (this.activity === 'moving') this.activity = 'pushing';
+      this.attachedVehicle.syncToDriver(
+        this.group.position,
+        this.group.rotation.y,
+        this.lastStepDistance,
+      );
+    } else if (
+      (this.carryingCrop !== null ||
+        this.carryingPenFeed ||
+        this.carryingFishFeed ||
+        this.carryingFishCount > 0 ||
+        this.carryingWaste ||
+        this.carryingEggs > 0 ||
+        this.carryingMilk > 0 ||
+        this.carryingProcInput !== null ||
+        this.carryingProcOutput !== null ||
+        this.carryingTruckLoad !== null ||
+        this.taskState === 'managerReturningToBarn' ||
+        this.taskState === 'salesSellingAtMarket') &&
+      this.activity === 'moving'
+    ) {
+      this.activity = 'carrying';
+    }
+
+    this.syncPropsVisibility();
+    const isCarryingAny =
+      !this.attachedVehicle &&
+      (this.carryingCrop !== null ||
+        this.carryingFertilizer ||
+        this.carryingPenFeed ||
+        this.carryingFishFeed ||
+        this.carryingFishCount > 0 ||
+        this.carryingWaste ||
+        this.carryingEggs > 0 ||
+        this.carryingMilk > 0 ||
+        this.carryingProcInput !== null ||
+        this.carryingProcOutput !== null ||
+        this.carryingTruckLoad !== null ||
+        this.taskState === 'managerReturningToBarn' ||
+        this.taskState === 'salesSellingAtMarket');
+
+    const isDrivingTruck = this.attachedVehicle?.type === 'truck';
+    this.updateLimbAnimation(
+      delta,
+      isCarryingAny,
+      this.attachedVehicle !== null && !isDrivingTruck,
+      isDrivingTruck,
+    );
+
+    const { iconKind, tone } = this.getOverheadIconAndTone();
+    const detailTitle = isLeveledProfession(this.profession)
+      ? `${this.name} · ${'★'.repeat(this.level)} Lv.${this.level}`
+      : this.name;
+    this.updateOverheadLabels(detailTitle, this.getStatusText(world), iconKind, tone);
+  }
+}

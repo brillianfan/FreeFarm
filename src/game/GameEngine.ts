@@ -1,0 +1,8209 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { AudioManager } from './AudioManager';
+import { Boss } from './Boss';
+import { Building } from './Building';
+import { EnvironmentBuilder } from './EnvironmentBuilder';
+import { Farmer } from './Farmer';
+import { FarmPlot } from './FarmPlot';
+import { FishPond } from './FishPond';
+import { LivestockLot } from './LivestockLot';
+import { LivestockPen } from './LivestockPen';
+import { NavigationGrid } from './Pathfinder';
+import { MAX_WORKERS_PER_PLANT, ProcessingPlant } from './ProcessingPlant';
+import { RestArea } from './RestArea';
+import { SaveManager } from './SaveManager';
+import { countSupplyOrderItems, ServiceDeliveryTruck } from './ServiceTruck';
+import {
+  ACCOUNTANT_DISCOUNT_RATE,
+  AgriSupplyOrder,
+  BANK_ACCOUNTANT_INTEREST_RATE,
+  BANK_BASE_INTEREST_RATE,
+  BANK_LOAN_TERM_DAYS,
+  BANK_MAX_CREDIT,
+  BankLoanRecord,
+  BankSummary,
+  BARN_EXP_VALUES,
+  CROP_CONFIG,
+  CropType,
+  DailyLedgerRecord,
+  DAY_DURATION,
+  DEFAULT_RESERVE_LIMITS,
+  FarmerSummary,
+  FinanceCategoryBreakdown,
+  FinanceCategoryKey,
+  FinanceEntry,
+  FinanceExpenseCategory,
+  FinanceIncomeCategory,
+  FinanceSummary,
+  FISH_CONFIG,
+  FISH_EXP_PER_FISH,
+  FISH_LOT_BUY_PRICE,
+  FISH_LOT_RENT_DAILY,
+  FISH_POND_DIG_COST,
+  FISH_POND_REQUIRED_LEVEL,
+  FishPondSummary,
+  FishSpecies,
+  FloatingTextTone,
+  GameCallbacks,
+  getFarmLevelInfo,
+  getMaxFarmPlotsForLevel,
+  getUnitNextLevelXp,
+  getUnitXpForLevel,
+  isLeveledProfession,
+  LIVESTOCK_CONFIG,
+  LIVESTOCK_LOT_BUY_PRICE,
+  LIVESTOCK_LOT_RENT_DAILY,
+  LivestockLotSummary,
+  MANAGER_MAX_COUNT,
+  MANAGER_ZONE_LABELS,
+  MANAGER_ZONE_ORDER,
+  ManagerZone,
+  MarketSellItemKey,
+  MAX_FISH_PER_POND,
+  MAX_PEN_LEVEL,
+  PEN_BUILD_COST,
+  PEN_REQUIRED_FARM_LEVEL,
+  PEN_UPGRADE_CONFIG,
+  PenLevel,
+  PenSummary,
+  PenType,
+  PLOT_BUY_PRICE,
+  PLOT_RENT_DAILY,
+  PlotSummary,
+  PROCESSING_RECIPES,
+  ProcessingRecipeId,
+  ProcessorSummary,
+  PROFESSION_CONFIG,
+  ProfessionType,
+  ReserveLimits,
+  SALES_MAX_COUNT,
+  SavedGameState,
+  SavedPenData,
+  SeizedAssetInfo,
+  ServiceModalType,
+  SupermarketContract,
+  SupermarketContractRequirement,
+  SUPPLY_PRICES,
+  TAX_ACCOUNTANT_DISCOUNT,
+  TAX_CYCLE_DAYS,
+  TAX_GRACE_DAYS,
+  TAX_LATE_PENALTY_DAILY,
+  TAX_RATE,
+  TaxSummary,
+  TRUCK_CARGO_ITEMS,
+  TruckCargoKey,
+  UNIT_HIRE_BROKERAGE_STEP,
+  UNIT_HIRE_WAGE_STEP,
+  UnitCandidateOffer,
+  VEHICLE_CONFIG,
+  VehicleSummary,
+  VehicleType,
+  VET_BASE_FEE,
+} from './types';
+import { Unit, WorldBridge } from './Unit';
+import { HandTiller, MiniTractor, Truck, Vehicle, Wheelbarrow } from './Vehicle';
+import { Veterinarian } from './Veterinarian';
+import { WaterPond } from './WaterPond';
+
+export interface SelectionBoxRect {
+  active: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface GroundMarker {
+  mesh: THREE.Mesh;
+  age: number;
+}
+
+const _projVec = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _panDelta = new THREE.Vector3();
+
+/**
+ * GameEngine - Realistic Low-Poly 3D Farm Simulation Controller.
+ * Integrates expanded North/East map, 1x1 Grid A* pathfinding, 4 Stickman Professions,
+ * 7-minute Day/Hour Clock & Periodic Payroll with Strike mechanics, MiniTractor 3-plot row plowing,
+ * 3 Service Centers (Labor, Agri-Wholesale, Vet Clinic), Rest Area, and SaveManager persistence.
+ */
+export class GameEngine implements WorldBridge {
+  private container: HTMLElement;
+  private callbacks: GameCallbacks;
+  private onMarqueeChange: (rect: SelectionBoxRect) => void;
+  private onContextLost: (lost: boolean) => void;
+
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private renderer: THREE.WebGLRenderer;
+  private pmremGenerator: THREE.PMREMGenerator;
+  private envRT: THREE.WebGLRenderTarget;
+  private isSoftwareGl: boolean;
+
+  private clock = new THREE.Clock();
+  private frameId = 0;
+  private disposed = false;
+
+  public timeScale = 1;
+  private audio = new AudioManager();
+  private navGrid = new NavigationGrid();
+  private saveManager = new SaveManager();
+
+  // Entities
+  private plots: FarmPlot[] = [];
+  private livestockLots: LivestockLot[] = [];
+  private fishPonds: FishPond[] = [];
+  private get pens(): LivestockPen[] {
+    return this.livestockLots
+      .map((lot) => lot.pen)
+      .filter((pen): pen is LivestockPen => pen !== null);
+  }
+  private processors: ProcessingPlant[] = [];
+  private barn!: Building;
+  private market!: Building;
+  private laborCenter!: Building;
+  private agriCenter!: Building;
+  private vetCenter!: Building;
+  private bank!: Building;
+  private taxOffice!: Building;
+  private transportCompany!: Building;
+  private supermarket!: Building;
+  private waterPond!: WaterPond;
+  private restArea!: RestArea;
+  private buildings: Building[] = [];
+  private vehicles: Vehicle[] = [];
+  private serviceTruck!: ServiceDeliveryTruck;
+  private boss!: Boss;
+  private veterinarian!: Veterinarian;
+  private farmers: Farmer[] = [];
+  private leavingFarmers: Farmer[] = [];
+  private units: Unit[] = [];
+
+  private selectedUnits: Unit[] = [];
+  private selectedPlot: FarmPlot | null = null;
+  private selectedPen: LivestockPen | null = null;
+  private selectedProcessor: ProcessingPlant | null = null;
+  private selectedFishPond: FishPond | null = null;
+
+  // Economy, HR & Finance State
+  private autoSaveTimer = 0;
+  private inspectorSyncTimer = 0;
+  private resourceSyncTimer = 0;
+  private skipSaveOnUnload = false;
+
+  private gold = 60;
+  private wheatSeeds = 5;
+  private cornSeeds = 0;
+  private wateringCansTotal = 2;
+  private fertilizerBags = 10;
+  private strawStored = 0;
+  private chickenFeedBags = 0;
+  private wheatStored = 0;
+  private cornStored = 0;
+  private eggsStored = 0;
+  private milkStored = 0;
+  private flourStored = 0;
+  private breadStored = 0;
+  private cheeseStored = 0;
+  private pangasiusStored = 0;
+  private carpStored = 0;
+  private activeSeedType: CropType = 'wheat';
+  private nextFarmerSeq = 2;
+  private nextVehicleSeq = 3;
+  private nextPenSeq = 1;
+
+  private gameDay = 1;
+  private dayElapsed = 0;
+  private wageDebt = 0;
+  private isOnStrike = false;
+
+  private totalRevenue = 0;
+  private totalExpenses = 0;
+  private dailyLedgers = new Map<number, DailyLedgerRecord>();
+  private transactions: FinanceEntry[] = [];
+  private financeSeq = 1;
+
+  // Business Tax Cycle State
+  private taxableRevenuePeriod = 0;
+  private pendingTaxPrincipal = 0;
+  private pendingTaxPenalty = 0;
+  private taxNoticeDay: number | null = null;
+  private totalTaxPaid = 0;
+
+  // Bank Credit & Default State
+  private bankLoans: BankLoanRecord[] = [];
+  private bankDefaulted = false;
+  private seizedAsset: SeizedAssetInfo | null = null;
+  private nextLoanSeq = 1;
+
+  // Truck Logistics, Sales Reserves & Supermarket B2B Contracts
+  private selectedTruckId: string | null = null;
+  private supermarketContracts: SupermarketContract[] = [];
+  private nextContractSeq = 1;
+  private truckLoadDispatchTimer = 0;
+  private reserveLimits: ReserveLimits = { ...DEFAULT_RESERVE_LIMITS };
+  private silentTruckIds = new Set<string>();
+
+  // Farm Level & Unit Candidate Offers
+  private farmXp = 0;
+  private lastFarmLevel = 1;
+  private hireCandidates!: Record<'farmer' | 'worker', UnitCandidateOffer>;
+
+  // Camera Orbit/Pan State (Isometric feel)
+  private camTarget = new THREE.Vector3(2.0, 0, -0.5);
+  private camTargetDesired = new THREE.Vector3(2.0, 0, -0.5);
+  private camYaw = Math.PI * 0.25;
+  private camYawDesired = Math.PI * 0.25;
+  private camPitch = 0.72;
+  private camPitchDesired = 0.72;
+  private camDist = 29;
+  private camDistDesired = 29;
+
+  // Input State
+  private keys = new Set<string>();
+  private raycaster = new THREE.Raycaster();
+  private pointerNdc = new THREE.Vector2();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+  private isLeftDragging = false;
+  private leftDownScreen = { x: 0, y: 0 };
+  private isMiddleDragging = false;
+  private middleLastScreen = { x: 0, y: 0 };
+
+  private hoveredUnit: Unit | null = null;
+  private hoveredPlot: FarmPlot | null = null;
+  private hoveredLivestockLot: LivestockLot | null = null;
+  private hoveredFishPond: FishPond | null = null;
+  private hoveredPen: LivestockPen | null = null;
+  private hoveredProcessor: ProcessingPlant | null = null;
+  private hoveredBuilding: Building | null = null;
+  private hoveredVehicle: Vehicle | null = null;
+  private lastHoverCheck = 0;
+
+  private markers: GroundMarker[] = [];
+
+  constructor(
+    container: HTMLElement,
+    callbacks: GameCallbacks,
+    onMarqueeChange: (rect: SelectionBoxRect) => void,
+    onContextLost: (lost: boolean) => void,
+  ) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.onMarqueeChange = onMarqueeChange;
+    this.onContextLost = onContextLost;
+
+    this.isSoftwareGl = (() => {
+      const probeCanvas = document.createElement('canvas');
+      const gl = probeCanvas.getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+    );
+
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xcce4f6);
+    this.scene.fog = new THREE.FogExp2(0xcce4f6, 0.0072);
+
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.envRT = this.pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    this.scene.environment = this.envRT.texture;
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(36, w / h, 0.5, 250);
+    this.applyCameraTransform();
+
+    this.setupLighting();
+    EnvironmentBuilder.build(
+      this.scene,
+      this.renderer.capabilities.getMaxAnisotropy(),
+      this.navGrid,
+    );
+    this.hireCandidates = {
+      farmer: this.rollCandidate('farmer'),
+      worker: this.rollCandidate('worker'),
+    };
+    this.setupFarmEntities();
+    this.loadGame();
+    this.applyFarmProgressionLocks();
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.bindEvents();
+    this.emitResources();
+    this.emitCandidates();
+    this.emitFinance();
+    this.emitTax();
+    this.emitBank();
+    this.emitExpansion();
+    this.emitContracts();
+    this.emitSelection();
+    this.emitInspector();
+    this.startLoop();
+  }
+
+  private setupLighting(): void {
+    const hemi = new THREE.HemisphereLight(0xa5d8ff, 0x4f5d3a, 0.72);
+    hemi.position.set(16, 42, -10);
+    this.scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xfff1d0, 1.55);
+    keyLight.position.set(36, 46, 26);
+    keyLight.target.position.set(16, 0, -10);
+    this.scene.add(keyLight.target);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 2048;
+    keyLight.shadow.mapSize.height = 2048;
+    keyLight.shadow.camera.left = -48;
+    keyLight.shadow.camera.right = 48;
+    keyLight.shadow.camera.top = 42;
+    keyLight.shadow.camera.bottom = -42;
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 140;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+    this.scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xbbe1ff, 0.42);
+    rimLight.position.set(-18, 18, -28);
+    this.scene.add(rimLight);
+  }
+
+  private setupFarmEntities(): void {
+    // 1. 13 Single FarmPlots (4 Starter Owned + 9 Planned Single-Plot Slots unlocked by Farm Level)
+    const plotSpecs: Array<{ x: number; z: number; starter: boolean }> = [
+      // 4 Starter plots (Level 1)
+      { x: -6.2, z: 1.5, starter: true },
+      { x: -2.5, z: 1.5, starter: true },
+      { x: -6.2, z: 5.2, starter: true },
+      { x: -2.5, z: 5.2, starter: true },
+      // 9 Planned expandable single-plot slots
+      { x: -6.2, z: -2.2, starter: false },
+      { x: -2.5, z: -2.2, starter: false },
+      { x: 1.2, z: -2.2, starter: false },
+      { x: 1.2, z: 1.5, starter: false },
+      { x: 1.2, z: 5.2, starter: false },
+      { x: -9.9, z: 1.5, starter: false },
+      { x: -9.9, z: 5.2, starter: false },
+      { x: -6.2, z: 8.9, starter: false },
+      { x: -2.5, z: 8.9, starter: false },
+    ];
+    plotSpecs.forEach((spec, idx) => {
+      const plot = new FarmPlot(
+        `plot-${idx}`,
+        idx,
+        new THREE.Vector3(spec.x, 0, spec.z),
+        spec.starter ? 'owned' : 'locked',
+        spec.starter,
+      );
+      this.plots.push(plot);
+      this.scene.add(plot.group);
+    });
+
+    // 1b. Two South Aquaculture Fish Pond Planning Lots (Unlocked at Farm Level 6+)
+    const fishPondSpecs = [
+      { id: 'fish-lot-1', label: 'Ao Nuôi Cá #1', x: 14.5, z: 14.2 },
+      { id: 'fish-lot-2', label: 'Ao Nuôi Cá #2', x: 28.0, z: 14.2 },
+    ];
+    for (const spec of fishPondSpecs) {
+      const pond = new FishPond(spec.id, spec.label, new THREE.Vector3(spec.x, 0, spec.z));
+      this.fishPonds.push(pond);
+      this.scene.add(pond.group);
+      pond.syncNavGrid(this.navGrid);
+    }
+
+    // 2. Rectangular Stone-Bordered Water Pond near plots
+    this.waterPond = new WaterPond(new THREE.Vector3(-1.5, 0, -8.5));
+    this.scene.add(this.waterPond.group);
+    this.navGrid.markRectObstacle(-1.5, -8.5, 7.6, 4.6);
+    this.navGrid.markWalkableRect(this.waterPond.interactPoint.x, this.waterPond.interactPoint.z, 2.2, 1.8);
+
+    // 3. Red Barn (with Accountant Desk)
+    this.barn = new Building({
+      id: 'barn-main',
+      type: 'barn',
+      name: 'Nhà Kho Đỏ',
+      position: new THREE.Vector3(7.2, 0, -4.6),
+      rotationY: 0,
+      interactRadius: 4.2,
+    });
+    this.buildings.push(this.barn);
+    this.scene.add(this.barn.group);
+    this.navGrid.markRectObstacle(7.2, -4.6, 5.2, 5.8);
+    this.navGrid.markWalkableRect(this.barn.interactPoint.x, this.barn.interactPoint.z, 2.6, 2.2);
+    this.navGrid.markWalkableRect(
+      this.barn.accountantDeskPoint.x,
+      this.barn.accountantDeskPoint.z,
+      2.2,
+      2.4,
+    );
+
+    // 4. Rural Market (Khu Chợ Quê)
+    this.market = new Building({
+      id: 'market-main',
+      type: 'market',
+      name: 'Khu Chợ Quê',
+      position: new THREE.Vector3(36.5, 0, 5.5),
+      rotationY: -Math.PI / 2,
+      interactRadius: 5.0,
+    });
+    this.buildings.push(this.market);
+    this.scene.add(this.market.group);
+    this.navGrid.markRectObstacle(37.4, 5.5, 5.2, 7.6);
+    this.navGrid.markWalkableRect(this.market.interactPoint.x, this.market.interactPoint.z, 2.8, 2.6);
+
+    // 5. Three Service Centers (North & East)
+    this.laborCenter = new Building({
+      id: 'labor-center',
+      type: 'labor_center',
+      name: 'Trung tâm Cung ứng Lao động',
+      position: new THREE.Vector3(14.0, 0, -29.0),
+      rotationY: 0,
+      interactRadius: 4.5,
+    });
+    this.buildings.push(this.laborCenter);
+    this.scene.add(this.laborCenter.group);
+    this.navGrid.markRectObstacle(14.0, -29.3, 7.6, 5.8);
+    this.navGrid.markWalkableRect(
+      this.laborCenter.interactPoint.x,
+      this.laborCenter.interactPoint.z,
+      3.2,
+      3.0,
+    );
+
+    this.vetCenter = new Building({
+      id: 'vet-center',
+      type: 'vet_center',
+      name: 'Trung tâm Thú y',
+      position: new THREE.Vector3(-8.0, 0, -29.0),
+      rotationY: 0,
+      interactRadius: 4.5,
+    });
+    this.buildings.push(this.vetCenter);
+    this.scene.add(this.vetCenter.group);
+    this.navGrid.markRectObstacle(-8.0, -29.3, 7.0, 5.4);
+    this.navGrid.markWalkableRect(
+      this.vetCenter.interactPoint.x,
+      this.vetCenter.interactPoint.z,
+      3.2,
+      3.0,
+    );
+
+    this.agriCenter = new Building({
+      id: 'agri-center',
+      type: 'agri_center',
+      name: 'Trung tâm Dịch vụ Nông nghiệp',
+      position: new THREE.Vector3(50.5, 0, -11.0),
+      rotationY: -Math.PI / 2,
+      interactRadius: 5.0,
+    });
+    this.buildings.push(this.agriCenter);
+    this.scene.add(this.agriCenter.group);
+    this.navGrid.markRectObstacle(51.2, -11.0, 6.2, 8.2);
+    this.navGrid.markWalkableRect(
+      this.agriCenter.interactPoint.x,
+      this.agriCenter.interactPoint.z,
+      3.4,
+      3.2,
+    );
+
+    this.bank = new Building({
+      id: 'bank-main',
+      type: 'bank',
+      name: 'Ngân Hàng',
+      position: new THREE.Vector3(26.5, 0, -29.0),
+      rotationY: 0,
+      interactRadius: 4.6,
+    });
+    this.buildings.push(this.bank);
+    this.scene.add(this.bank.group);
+    this.navGrid.markRectObstacle(26.5, -29.4, 8.2, 5.8);
+    this.navGrid.markWalkableRect(
+      this.bank.interactPoint.x,
+      this.bank.interactPoint.z,
+      3.4,
+      3.0,
+    );
+
+    this.taxOffice = new Building({
+      id: 'tax-office',
+      type: 'tax_office',
+      name: 'Chi Cục Thuế',
+      position: new THREE.Vector3(36.5, 0, -29.0),
+      rotationY: 0,
+      interactRadius: 4.5,
+    });
+    this.buildings.push(this.taxOffice);
+    this.scene.add(this.taxOffice.group);
+    this.navGrid.markRectObstacle(36.5, -29.3, 7.6, 5.6);
+    this.navGrid.markWalkableRect(
+      this.taxOffice.interactPoint.x,
+      this.taxOffice.interactPoint.z,
+      3.2,
+      3.0,
+    );
+
+    // 5b. Transport Company & Modern Supermarket (East Logistics Corridor)
+    this.transportCompany = new Building({
+      id: 'transport-company',
+      type: 'transport_company',
+      name: 'Công ty Vận Tải',
+      position: new THREE.Vector3(52.0, 0, 7.6),
+      rotationY: Math.PI,
+      interactRadius: 5.2,
+    });
+    this.buildings.push(this.transportCompany);
+    this.scene.add(this.transportCompany.group);
+    this.navGrid.markRectObstacle(52.0, 7.6, 9.8, 5.4);
+    this.navGrid.markWalkableRect(52.0, 3.2, 10.0, 4.4);
+    this.navGrid.markTruckRoadRect(52.0, 2.2, 10.0, 4.4);
+
+    this.supermarket = new Building({
+      id: 'supermarket-main',
+      type: 'supermarket',
+      name: 'Khu Siêu Thị Hiện Đại',
+      position: new THREE.Vector3(76.5, 0, -0.5),
+      rotationY: -Math.PI / 2,
+      interactRadius: 6.8,
+    });
+    this.buildings.push(this.supermarket);
+    this.scene.add(this.supermarket.group);
+    this.navGrid.markRectObstacle(77.5, -0.5, 9.2, 13.4);
+    this.navGrid.markWalkableRect(
+      this.supermarket.interactPoint.x,
+      this.supermarket.interactPoint.z,
+      4.0,
+      4.4,
+    );
+    this.navGrid.markTruckRoadRect(68.0, -0.5, 7.0, 5.0);
+
+    // 6. Starting Wheelbarrow & Starter Hand Tiller parked north of Loading Bay beside Red Barn
+    const starterWheelbarrow = new Wheelbarrow(
+      'vehicle-1',
+      new THREE.Vector3(12.2, 0, -3.4),
+      0.2,
+    );
+    this.vehicles.push(starterWheelbarrow);
+    this.scene.add(starterWheelbarrow.group);
+
+    const starterTiller = new HandTiller(
+      'vehicle-2',
+      new THREE.Vector3(14.5, 0, -3.4),
+      0.2,
+    );
+    this.vehicles.push(starterTiller);
+    this.scene.add(starterTiller.group);
+
+    // 7. Boss (Ông chủ) & Veterinarian (Bác sĩ Thú y)
+    this.boss = new Boss('boss-1', new THREE.Vector3(4.5, 0, 2.2));
+    this.boss.navGrid = this.navGrid;
+    this.units.push(this.boss);
+    this.scene.add(this.boss.group);
+
+    this.veterinarian = new Veterinarian('vet-1', this.vetCenter.interactPoint);
+    this.veterinarian.navGrid = this.navGrid;
+    this.units.push(this.veterinarian);
+    this.scene.add(this.veterinarian.group);
+
+    // 8. Starting Farmer (Nông dân #1)
+    const starterFarmer = new Farmer(
+      'farmer-1',
+      new THREE.Vector3(0.8, 0, 3.8),
+      'Nông Dân #1',
+      'farmer',
+    );
+    starterFarmer.navGrid = this.navGrid;
+    this.farmers.push(starterFarmer);
+    this.units.push(starterFarmer);
+    this.scene.add(starterFarmer.group);
+
+    // 9. 6 West Livestock Planning Lots (Rent 80V/day or Buy 4,000V before building Coop/Barn)
+    const livestockSpecs: Array<{
+      id: string;
+      label: string;
+      x: number;
+      z: number;
+      gateSide: 'south' | 'north';
+    }> = [
+      { id: 'lot-livestock-1', label: 'Lô Chăn Nuôi #1', x: -20.5, z: -6.0, gateSide: 'south' },
+      { id: 'lot-livestock-2', label: 'Lô Chăn Nuôi #2', x: -20.5, z: 5.6, gateSide: 'north' },
+      { id: 'lot-livestock-3', label: 'Lô Chăn Nuôi #3', x: -30.0, z: -6.0, gateSide: 'south' },
+      { id: 'lot-livestock-4', label: 'Lô Chăn Nuôi #4', x: -30.0, z: 5.6, gateSide: 'north' },
+      { id: 'lot-livestock-5', label: 'Lô Chăn Nuôi #5', x: -39.5, z: -6.0, gateSide: 'south' },
+      { id: 'lot-livestock-6', label: 'Lô Chăn Nuôi #6', x: -39.5, z: 5.6, gateSide: 'north' },
+    ];
+    for (const spec of livestockSpecs) {
+      const lot = new LivestockLot(
+        spec.id,
+        spec.label,
+        new THREE.Vector3(spec.x, 0, spec.z),
+        spec.gateSide,
+      );
+      this.livestockLots.push(lot);
+      this.scene.add(lot.group);
+      lot.syncNavGrid(this.navGrid);
+    }
+
+    // 10. Agricultural Processing Zone (Khu Chế Biến Nông Sản: Cối Xay Gió, Xưởng Bánh Mì, Xưởng Phô Mai)
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const windmill = new ProcessingPlant(
+      'proc-windmill',
+      'windmill',
+      new THREE.Vector3(18.6, 0, -6.8),
+      maxAniso,
+    );
+    const bakery = new ProcessingPlant(
+      'proc-bakery',
+      'bakery',
+      new THREE.Vector3(24.6, 0, -6.8),
+      maxAniso,
+    );
+    const cheeseFactory = new ProcessingPlant(
+      'proc-cheese-factory',
+      'cheese_factory',
+      new THREE.Vector3(30.4, 0, -7.2),
+      maxAniso,
+    );
+    this.processors.push(windmill, bakery, cheeseFactory);
+    this.scene.add(windmill.group, bakery.group, cheeseFactory.group);
+    windmill.registerObstacles(this.navGrid);
+    bakery.registerObstacles(this.navGrid);
+    cheeseFactory.registerObstacles(this.navGrid);
+
+    // 10b. Green Service Delivery Truck parked at Agri-Center apron
+    this.serviceTruck = new ServiceDeliveryTruck();
+    this.scene.add(this.serviceTruck.group);
+
+    // 11. Shaded Rest Area (Khu Nghỉ Ngơi) beside the Red Barn
+    this.restArea = new RestArea(new THREE.Vector3(8.5, 0, -12.5));
+    this.scene.add(this.restArea.group);
+    this.restArea.registerObstacles(this.navGrid);
+
+    // 12. Initial Supermarket B2B Supply Contracts
+    this.initDayOneContracts();
+  }
+
+  private syncAllLotsNavGrid(): void {
+    for (const lot of this.livestockLots) {
+      lot.syncNavGrid(this.navGrid);
+    }
+    for (const pond of this.fishPonds) {
+      pond.syncNavGrid(this.navGrid);
+    }
+  }
+
+  // --- Clock, Payroll & Finance Helpers ---
+  private formatClockText(elapsed = this.dayElapsed): string {
+    const progress = THREE.MathUtils.clamp(elapsed / DAY_DURATION, 0, 0.9999);
+    const totalMinutes = (6 * 60 + Math.floor(progress * 24 * 60)) % (24 * 60);
+    const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
+    const mm = String(totalMinutes % 60).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  private createEmptyDailyLedger(day: number): DailyLedgerRecord {
+    return {
+      day,
+      totalRevenue: 0,
+      totalExpenses: 0,
+      netProfit: 0,
+      income: {
+        market_retail: 0,
+        supermarket_wholesale: 0,
+        bank_loan: 0,
+      },
+      expense: {
+        wages: 0,
+        vehicle_rent: 0,
+        land_rent: 0,
+        tax: 0,
+        supplies_livestock: 0,
+        bank_repay: 0,
+      },
+    };
+  }
+
+  private getOrCreateDailyLedger(day: number): DailyLedgerRecord {
+    let rec = this.dailyLedgers.get(day);
+    if (!rec) {
+      rec = this.createEmptyDailyLedger(day);
+      this.dailyLedgers.set(day, rec);
+    }
+    return rec;
+  }
+
+  private inferLegacyCategoryKey(
+    type: 'income' | 'expense',
+    category: string,
+  ): FinanceCategoryKey {
+    if (type === 'income') {
+      if (category.includes('Vay') || category.includes('Ngân hàng')) return 'bank_loan';
+      if (
+        category.includes('Siêu Thị') ||
+        category.includes('Hợp đồng') ||
+        category.includes('Hợp Đồng')
+      ) {
+        return 'supermarket_wholesale';
+      }
+      return 'market_retail';
+    }
+    if (category.includes('Thuế')) return 'tax';
+    if (category.includes('Trả nợ Ngân') || category.includes('Ngân hàng thu nợ')) {
+      return 'bank_repay';
+    }
+    if (category.includes('Thuê đất')) return 'land_rent';
+    if (category.includes('Thuê máy')) return 'vehicle_rent';
+    if (
+      category.includes('Lương') ||
+      category.includes('lương') ||
+      category.includes('Tuyển') ||
+      category.includes('Thanh lý')
+    ) {
+      return 'wages';
+    }
+    return 'supplies_livestock';
+  }
+
+  private recordFinance(
+    type: 'income' | 'expense',
+    categoryKey: FinanceCategoryKey,
+    category: string,
+    amount: number,
+    note: string,
+  ): void {
+    if (amount <= 0) return;
+    const ledger = this.getOrCreateDailyLedger(this.gameDay);
+    if (type === 'income') {
+      this.totalRevenue += amount;
+      ledger.totalRevenue += amount;
+      const incKey = categoryKey as FinanceIncomeCategory;
+      ledger.income[incKey] = (ledger.income[incKey] ?? 0) + amount;
+      if (incKey === 'market_retail' || incKey === 'supermarket_wholesale') {
+        this.taxableRevenuePeriod += amount;
+      }
+    } else {
+      this.totalExpenses += amount;
+      ledger.totalExpenses += amount;
+      const expKey = categoryKey as FinanceExpenseCategory;
+      ledger.expense[expKey] = (ledger.expense[expKey] ?? 0) + amount;
+    }
+    ledger.netProfit = ledger.totalRevenue - ledger.totalExpenses;
+
+    this.transactions.unshift({
+      id: this.financeSeq++,
+      day: this.gameDay,
+      timeStr: this.formatClockText(),
+      type,
+      categoryKey,
+      category,
+      amount,
+      note,
+    });
+    if (this.transactions.length > 100) {
+      this.transactions.length = 100;
+    }
+    this.emitFinance();
+    if (categoryKey === 'market_retail' || categoryKey === 'supermarket_wholesale' || categoryKey === 'tax') {
+      this.emitTax();
+    }
+  }
+
+  private computePayrollBreakdown(): {
+    rawWages: number;
+    vehicleRent: number;
+    landRent: number;
+    hasAccountant: boolean;
+    netWages: number;
+    netRent: number;
+    netLandRent: number;
+    totalDueToday: number;
+  } {
+    const rawWages = this.farmers.reduce((sum, f) => sum + f.dailyWage, 0);
+    const vehicleRent = this.vehicles.reduce(
+      (sum, v) => sum + (v.isRented ? v.dailyRent : 0),
+      0,
+    );
+    const plotRent = this.plots.reduce(
+      (sum, p) => sum + (!p.isStarter && p.ownershipStatus === 'rented' ? PLOT_RENT_DAILY : 0),
+      0,
+    );
+    const livestockRent = this.livestockLots.reduce(
+      (sum, l) => sum + (l.status === 'rented' ? LIVESTOCK_LOT_RENT_DAILY : 0),
+      0,
+    );
+    const fishRent = this.fishPonds.reduce(
+      (sum, p) => sum + (p.status === 'rented' ? FISH_LOT_RENT_DAILY : 0),
+      0,
+    );
+    const landRent = plotRent + livestockRent + fishRent;
+    const hasAccountant = this.farmers.some(
+      (f) => f.profession === 'accountant' && !f.isOnStrike,
+    );
+    const factor = hasAccountant ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const netWages = Math.round(rawWages * factor);
+    const netRent = Math.round(vehicleRent * factor);
+    const netLandRent = Math.round(landRent * factor);
+    return {
+      rawWages,
+      vehicleRent,
+      landRent,
+      hasAccountant,
+      netWages,
+      netRent,
+      netLandRent,
+      totalDueToday: netWages + netRent + netLandRent,
+    };
+  }
+
+  private setStrikeState(onStrike: boolean): void {
+    this.isOnStrike = onStrike;
+    for (const f of this.farmers) {
+      f.setOnStrike(onStrike);
+    }
+    this.emitBank();
+  }
+
+  private processEndOfDayPayroll(): void {
+    const { netWages, netRent, netLandRent, totalDueToday, hasAccountant } =
+      this.computePayrollBreakdown();
+    const prevWageDebt = this.wageDebt;
+    const totalOwed = prevWageDebt + totalDueToday;
+    const accTag = hasAccountant ? ' (-15% Kế toán)' : '';
+
+    if (totalOwed > 0) {
+      if (this.gold >= totalOwed) {
+        this.gold -= totalOwed;
+        this.wageDebt = 0;
+        this.setStrikeState(false);
+
+        const totalWageCharge = prevWageDebt + netWages;
+        if (totalWageCharge > 0) {
+          this.recordFinance(
+            'expense',
+            'wages',
+            'Tiền lương nhân sự',
+            totalWageCharge,
+            `Trả lương Ngày ${this.gameDay}${prevWageDebt > 0 ? ` (gồm ${prevWageDebt}V nợ cũ)` : ''}${accTag}`,
+          );
+        }
+        if (netRent > 0) {
+          this.recordFinance(
+            'expense',
+            'vehicle_rent',
+            'Chi phí thuê máy móc/xe cộ',
+            netRent,
+            `Phí thuê máy & xe Ngày ${this.gameDay}${accTag}`,
+          );
+        }
+        if (netLandRent > 0) {
+          this.recordFinance(
+            'expense',
+            'land_rent',
+            'Tiền thuê đất',
+            netLandRent,
+            `Tiền thuê đất mở rộng Ngày ${this.gameDay}${accTag}`,
+          );
+        }
+
+        this.audio.playCoin();
+        this.spawnFloatingText(
+          this.barn.group.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+          `Quyết toán Ngày ${this.gameDay}: -${totalOwed}V`,
+          'gold',
+        );
+      } else {
+        let paid = this.gold;
+        this.gold = 0;
+        this.wageDebt = totalOwed - paid;
+
+        const wageDue = prevWageDebt + netWages;
+        const paidWages = Math.min(paid, wageDue);
+        paid -= paidWages;
+        const paidVehicles = Math.min(paid, netRent);
+        paid -= paidVehicles;
+        const paidLand = Math.min(paid, netLandRent);
+
+        if (paidWages > 0) {
+          this.recordFinance(
+            'expense',
+            'wages',
+            'Tiền lương nhân sự (Trả một phần)',
+            paidWages,
+            `Còn nợ ${this.wageDebt}V cuối Ngày ${this.gameDay}`,
+          );
+        }
+        if (paidVehicles > 0) {
+          this.recordFinance(
+            'expense',
+            'vehicle_rent',
+            'Chi phí thuê máy móc/xe cộ',
+            paidVehicles,
+            `Thanh toán một phần cuối Ngày ${this.gameDay}`,
+          );
+        }
+        if (paidLand > 0) {
+          this.recordFinance(
+            'expense',
+            'land_rent',
+            'Tiền thuê đất',
+            paidLand,
+            `Thanh toán một phần cuối Ngày ${this.gameDay}`,
+          );
+        }
+
+        this.setStrikeState(true);
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          this.barn.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+          `Nợ lương ${this.wageDebt}V — Nhân viên ĐÌNH CÔNG!`,
+          'warn',
+        );
+      }
+    }
+
+    this.processEndOfDayBankSettlement();
+    this.processEndOfDayTaxes();
+
+    this.gameDay += 1;
+    this.advanceSupermarketContractsForNewDay(this.gameDay);
+    this.triggerAccountantTaxFilingIfReady();
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    this.emitTax();
+    this.emitBank();
+    this.emitContracts();
+    this.emitInspector();
+  }
+
+  private processEndOfDayTaxes(): void {
+    // 1. Apply +5%/day late penalty if unpaid past 1 full day grace window
+    if (this.pendingTaxPrincipal > 0 && this.taxNoticeDay !== null) {
+      const elapsedAfterNotice = this.gameDay - this.taxNoticeDay;
+      if (elapsedAfterNotice >= TAX_GRACE_DAYS) {
+        const penaltyAdded = Math.max(
+          1,
+          Math.round(this.pendingTaxPrincipal * TAX_LATE_PENALTY_DAILY),
+        );
+        this.pendingTaxPenalty += penaltyAdded;
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          this.taxOffice.group.position.clone().add(new THREE.Vector3(0, 5.2, 0)),
+          `Nộp thuế quá hạn! Phạt +${penaltyAdded}V (+5%/ngày)`,
+          'warn',
+        );
+      }
+    }
+
+    // 2. Every 3 game days, finalize 10% business tax on gross revenue from Market & Supermarket
+    if (this.gameDay % TAX_CYCLE_DAYS === 0) {
+      const assessed = Math.round(this.taxableRevenuePeriod * TAX_RATE);
+      this.taxableRevenuePeriod = 0;
+      if (assessed > 0) {
+        this.pendingTaxPrincipal += assessed;
+        if (this.taxNoticeDay === null) {
+          this.taxNoticeDay = this.gameDay + 1;
+        }
+        const acc = this.hasActiveAccountant();
+        this.spawnFloatingText(
+          this.taxOffice.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+          acc
+            ? `Kỳ thuế Ngày ${this.gameDay}: ${assessed}V (Kế toán đang đi nộp -20%)`
+            : `Thông báo Thuế Ngày ${this.gameDay}: Phải nộp ${assessed}V!`,
+          acc ? 'gold' : 'warn',
+        );
+        if (!acc) this.audio.playWarn();
+      }
+    }
+  }
+
+  private triggerAccountantTaxFilingIfReady(): void {
+    if (!this.hasPendingTaxToFile()) return;
+    const acc = this.farmers.find(
+      (f) => f.profession === 'accountant' && !f.isOnStrike && !f.isDismissing(),
+    );
+    if (acc && acc.taskState !== 'movingToTaxOffice' && acc.taskState !== 'filingTax') {
+      acc.commandAccountantFileTax(this);
+    }
+  }
+
+  public getTaxOffice(): Building {
+    return this.taxOffice;
+  }
+
+  public getTaxSummary(): TaxSummary {
+    const totalTaxOwed = this.pendingTaxPrincipal + this.pendingTaxPenalty;
+    const hasAcc = this.hasActiveAccountant();
+    const accountantDiscountedPayable = Math.max(
+      0,
+      Math.round(totalTaxOwed * (1 - TAX_ACCOUNTANT_DISCOUNT)),
+    );
+    const daysSinceNotice =
+      this.taxNoticeDay !== null && totalTaxOwed > 0
+        ? Math.max(0, this.gameDay - this.taxNoticeDay)
+        : 0;
+    const isOverdue = totalTaxOwed > 0 && (daysSinceNotice > TAX_GRACE_DAYS || this.pendingTaxPenalty > 0);
+    const cyclePos = ((this.gameDay - 1) % TAX_CYCLE_DAYS) + 1;
+    const daysRemainingInCycle = TAX_CYCLE_DAYS - cyclePos;
+    const accountantFilingNow = this.farmers.some(
+      (f) =>
+        f.profession === 'accountant' &&
+        (f.taskState === 'movingToTaxOffice' || f.taskState === 'filingTax'),
+    );
+
+    return {
+      taxRate: TAX_RATE,
+      cycleDays: TAX_CYCLE_DAYS,
+      accountantDiscountRate: TAX_ACCOUNTANT_DISCOUNT,
+      latePenaltyDailyRate: TAX_LATE_PENALTY_DAILY,
+      graceDays: TAX_GRACE_DAYS,
+      taxableRevenuePeriod: this.taxableRevenuePeriod,
+      estimatedNextTax: Math.round(this.taxableRevenuePeriod * TAX_RATE),
+      daysRemainingInCycle,
+      nextTaxDay: this.gameDay + daysRemainingInCycle,
+      pendingTaxPrincipal: this.pendingTaxPrincipal,
+      pendingTaxPenalty: this.pendingTaxPenalty,
+      totalTaxOwed,
+      accountantDiscountedPayable,
+      totalTaxPaid: this.totalTaxPaid,
+      taxNoticeDay: this.taxNoticeDay,
+      daysSinceNotice,
+      isOverdue,
+      hasActiveAccountant: hasAcc,
+      accountantFilingNow,
+    };
+  }
+
+  private emitTax(): void {
+    this.callbacks.onTaxChange?.(this.getTaxSummary());
+  }
+
+  public hasPendingTaxToFile(): boolean {
+    const totalOwed = this.pendingTaxPrincipal + this.pendingTaxPenalty;
+    if (totalOwed <= 0 || !this.hasActiveAccountant()) return false;
+    const payable = Math.round(totalOwed * (1 - TAX_ACCOUNTANT_DISCOUNT));
+    return this.gold >= payable;
+  }
+
+  public completeAccountantTaxFiling(): {
+    paid: number;
+    saved: number;
+    insufficientGold?: boolean;
+    required?: number;
+  } {
+    const rawOwed = this.pendingTaxPrincipal + this.pendingTaxPenalty;
+    if (rawOwed <= 0) return { paid: 0, saved: 0 };
+
+    const payable = Math.round(rawOwed * (1 - TAX_ACCOUNTANT_DISCOUNT));
+    const saved = rawOwed - payable;
+    if (this.gold < payable) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.taxOffice.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Kế toán cần ${payable}V để nộp thuế (-20%)!`,
+        'warn',
+      );
+      return { paid: 0, saved: 0, insufficientGold: true, required: payable };
+    }
+
+    this.gold -= payable;
+    this.totalTaxPaid += payable;
+    const hadPenalty = this.pendingTaxPenalty > 0;
+    this.pendingTaxPrincipal = 0;
+    this.pendingTaxPenalty = 0;
+    this.taxNoticeDay = null;
+
+    this.recordFinance(
+      'expense',
+      'tax',
+      'Tiền nộp Thuế',
+      payable,
+      `Kế toán kê khai & nộp thuế (-20%, tiết kiệm ${saved}V)${hadPenalty ? ' (gồm phạt chậm)' : ''}`,
+    );
+
+    this.taxOffice.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.taxOffice.group.position.clone().add(new THREE.Vector3(0, 5.0, 0)),
+      `Kế toán nộp thuế -${payable}V (Giảm -${saved}V!)`,
+      'seed',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    this.emitTax();
+    this.emitInspector();
+    return { paid: payable, saved };
+  }
+
+  public dispatchAccountantToPayTax(): boolean {
+    const acc = this.farmers.find(
+      (f) => f.profession === 'accountant' && !f.isOnStrike && !f.isDismissing(),
+    );
+    if (!acc) return false;
+    const summary = this.getTaxSummary();
+    if (summary.totalTaxOwed <= 0) return false;
+    if (this.gold < summary.accountantDiscountedPayable) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.taxOffice.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Cần ${summary.accountantDiscountedPayable}V để Kế toán đi nộp thuế (-20%)!`,
+        'warn',
+      );
+      return false;
+    }
+    const ok = acc.commandAccountantFileTax(this);
+    if (ok) {
+      this.emitTax();
+      this.emitInspector();
+    }
+    return ok;
+  }
+
+  public payTaxesByBoss(): boolean {
+    const totalOwed = this.pendingTaxPrincipal + this.pendingTaxPenalty;
+    if (totalOwed <= 0) return false;
+
+    if (this.hasActiveAccountant()) {
+      return this.dispatchAccountantToPayTax();
+    }
+
+    if (this.gold < totalOwed) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.taxOffice.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Cần ${totalOwed} Vàng để nộp đủ Thuế!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const penaltyPart = this.pendingTaxPenalty;
+    this.gold -= totalOwed;
+    this.totalTaxPaid += totalOwed;
+    this.pendingTaxPrincipal = 0;
+    this.pendingTaxPenalty = 0;
+    this.taxNoticeDay = null;
+
+    this.recordFinance(
+      'expense',
+      'tax',
+      'Tiền nộp Thuế',
+      totalOwed,
+      `Ông chủ nộp thuế kinh doanh 10%${penaltyPart > 0 ? ` (gồm ${penaltyPart}V phạt quá hạn)` : ''}`,
+    );
+
+    this.taxOffice.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.taxOffice.group.position.clone().add(new THREE.Vector3(0, 5.0, 0)),
+      `Đã hoàn thành nghĩa vụ Thuế (-${totalOwed}V)!`,
+      'gold',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    this.emitTax();
+    this.emitInspector();
+    return true;
+  }
+
+  public payWageDebt(): boolean {
+    if (this.wageDebt <= 0) return false;
+    if (this.gold < this.wageDebt) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+        `Cần ${this.wageDebt} Vàng để trả nợ lương!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const paid = this.wageDebt;
+    this.gold -= paid;
+    this.wageDebt = 0;
+    this.setStrikeState(false);
+    this.recordFinance(
+      'expense',
+      'wages',
+      'Trả nợ lương',
+      paid,
+      `Giải quyết đình công Ngày ${this.gameDay}`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitFinance();
+    this.emitBank();
+    this.emitInspector();
+    this.spawnFloatingText(
+      this.barn.group.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+      `Đã trả nợ lương (-${paid}V) — Làm việc lại!`,
+      'seed',
+    );
+    return true;
+  }
+
+  // --- Bank Credit, Daily Interest, Strike Rescue & Asset Seizure ---
+  public getBankInterestRate(): number {
+    return this.hasActiveAccountant()
+      ? BANK_ACCOUNTANT_INTEREST_RATE
+      : BANK_BASE_INTEREST_RATE;
+  }
+
+  public getBankSummary(): BankSummary {
+    const principalDebt = this.bankLoans.reduce((s, l) => s + l.principal, 0);
+    const accruedInterest = this.bankLoans.reduce((s, l) => s + l.accruedInterest, 0);
+    const totalDebt = principalDebt + accruedInterest;
+    const availableCredit = this.bankDefaulted ? 0 : Math.max(0, BANK_MAX_CREDIT - totalDebt);
+    const maxDaysOverdue = this.bankLoans.reduce((m, l) => Math.max(m, l.daysElapsed), 0);
+    const hasAcc = this.hasActiveAccountant();
+
+    return {
+      creditLimit: BANK_MAX_CREDIT,
+      principalDebt,
+      accruedInterest,
+      totalDebt,
+      availableCredit,
+      interestRate: hasAcc ? BANK_ACCOUNTANT_INTEREST_RATE : BANK_BASE_INTEREST_RATE,
+      hasAccountant: hasAcc,
+      isDefaulted: this.bankDefaulted,
+      maxTermDays: BANK_LOAN_TERM_DAYS,
+      maxDaysOverdue,
+      loans: this.bankLoans.map((l) => ({ ...l })),
+      seizedAsset: this.seizedAsset ? { ...this.seizedAsset } : null,
+    };
+  }
+
+  private emitBank(): void {
+    this.callbacks.onBankChange?.(this.getBankSummary());
+  }
+
+  public borrowFromBank(amount: number): boolean {
+    if (amount <= 0) return false;
+    if (this.bankDefaulted) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        'Cấm vay thêm do nợ xấu! Hãy bán hàng trả hết nợ.',
+        'warn',
+      );
+      return false;
+    }
+
+    const summary = this.getBankSummary();
+    if (summary.totalDebt + amount > BANK_MAX_CREDIT) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Vượt hạn mức tín dụng tối đa ${BANK_MAX_CREDIT} Vàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold += amount;
+    this.bankLoans.push({
+      id: `loan-${this.nextLoanSeq++}`,
+      principal: amount,
+      accruedInterest: 0,
+      daysElapsed: 0,
+      createdDay: this.gameDay,
+    });
+
+    const ratePct = Math.round(this.getBankInterestRate() * 100);
+    this.recordFinance(
+      'income',
+      'bank_loan',
+      'Tiền vay Ngân Hàng',
+      amount,
+      `Hạn ${BANK_LOAN_TERM_DAYS} ngày · Lãi ${ratePct}%/ngày`,
+    );
+
+    this.bank.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+      `Vay Ngân hàng +${amount}V`,
+      'gold',
+    );
+
+    // Strike Rescue: automatically settle owed wages when borrowing
+    if (this.wageDebt > 0 || this.isOnStrike) {
+      const payWage = Math.min(this.gold, this.wageDebt);
+      if (payWage > 0) {
+        this.gold -= payWage;
+        this.wageDebt -= payWage;
+        this.recordFinance(
+          'expense',
+          'wages',
+          'Trả nợ lương (Giải cứu)',
+          payWage,
+          `Tự động thanh toán từ vốn vay Ngân hàng`,
+        );
+      }
+      if (this.wageDebt <= 0) {
+        this.wageDebt = 0;
+        this.setStrikeState(false);
+        this.spawnFloatingText(
+          this.barn.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+          `Giải cứu đình công (-${payWage}V) — Làm việc lại!`,
+          'seed',
+        );
+      } else {
+        this.spawnFloatingText(
+          this.barn.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+          `Đã trả ${payWage}V lương (còn nợ ${this.wageDebt}V)`,
+          'warn',
+        );
+      }
+    }
+
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    this.emitBank();
+    this.emitInspector();
+    return true;
+  }
+
+  public repayBankDebt(requestedAmount?: number): boolean {
+    const summary = this.getBankSummary();
+    if (summary.totalDebt <= 0) return false;
+    if (this.gold <= 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        'Không có Vàng để trả nợ!',
+        'warn',
+      );
+      return false;
+    }
+
+    const payTarget =
+      requestedAmount !== undefined
+        ? Math.min(requestedAmount, summary.totalDebt, this.gold)
+        : Math.min(summary.totalDebt, this.gold);
+    if (payTarget <= 0) return false;
+
+    let remaining = payTarget;
+    for (const loan of this.bankLoans) {
+      if (remaining <= 0) break;
+      if (loan.accruedInterest > 0) {
+        const payInt = Math.min(remaining, loan.accruedInterest);
+        loan.accruedInterest -= payInt;
+        remaining -= payInt;
+      }
+      if (remaining > 0 && loan.principal > 0) {
+        const payPrin = Math.min(remaining, loan.principal);
+        loan.principal -= payPrin;
+        remaining -= payPrin;
+      }
+    }
+
+    this.bankLoans = this.bankLoans.filter((l) => l.principal > 0 || l.accruedInterest > 0);
+    this.gold -= payTarget;
+
+    const paidAll = this.bankLoans.length === 0;
+    this.recordFinance(
+      'expense',
+      'bank_repay',
+      'Trả gốc & lãi Ngân Hàng',
+      payTarget,
+      paidAll ? 'Tất toán toàn bộ dư nợ' : 'Trả nợ trước hạn giảm lãi',
+    );
+
+    if (paidAll) {
+      this.bankDefaulted = false;
+      this.releaseSeizedAsset();
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Đã tất toán ${payTarget}V — Sạch nợ!`,
+        'seed',
+      );
+    } else {
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Đã trả ${payTarget}V nợ Ngân hàng`,
+        'gold',
+      );
+    }
+
+    this.bank.triggerPulse();
+    this.audio.playCoin();
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    this.emitBank();
+    this.emitInspector();
+    return true;
+  }
+
+  private processEndOfDayBankSettlement(): void {
+    if (this.bankLoans.length === 0) return;
+
+    const rate = this.getBankInterestRate();
+    for (const loan of this.bankLoans) {
+      loan.daysElapsed += 1;
+      const dailyInterest = Math.round(loan.principal * rate);
+      loan.accruedInterest += dailyInterest;
+    }
+
+    let collectedTotal = 0;
+    // 1. Collect accrued interest first across all active loans
+    for (const loan of this.bankLoans) {
+      if (this.gold <= 0) break;
+      if (loan.accruedInterest > 0) {
+        const payInt = Math.min(this.gold, loan.accruedInterest);
+        this.gold -= payInt;
+        loan.accruedInterest -= payInt;
+        collectedTotal += payInt;
+      }
+    }
+
+    // 2. Collect principal for matured loans (daysElapsed >= 3)
+    for (const loan of this.bankLoans) {
+      if (this.gold <= 0) break;
+      if (loan.daysElapsed >= BANK_LOAN_TERM_DAYS && loan.principal > 0) {
+        const payPrin = Math.min(this.gold, loan.principal);
+        this.gold -= payPrin;
+        loan.principal -= payPrin;
+        collectedTotal += payPrin;
+      }
+    }
+
+    this.bankLoans = this.bankLoans.filter((l) => l.principal > 0 || l.accruedInterest > 0);
+
+    if (collectedTotal > 0) {
+      this.recordFinance(
+        'expense',
+        'bank_repay',
+        'Trả gốc & lãi Ngân Hàng',
+        collectedTotal,
+        `Thu lãi/gốc cuối Ngày ${this.gameDay} (${Math.round(rate * 100)}%/ngày)`,
+      );
+    }
+
+    const hasOverdueUnpaid = this.bankLoans.some(
+      (l) => l.daysElapsed >= BANK_LOAN_TERM_DAYS && (l.principal > 0 || l.accruedInterest > 0),
+    );
+
+    if (hasOverdueUnpaid) {
+      this.bankDefaulted = true;
+      this.seizeValuableAsset();
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 5.2, 0)),
+        'QUÁ HẠN 3 NGÀY — NGÂN HÀNG TỊCH THU TÀI SẢN!',
+        'warn',
+      );
+    } else if (this.bankLoans.length === 0) {
+      this.bankDefaulted = false;
+      this.releaseSeizedAsset();
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Đã tự động tất toán nợ Ngân hàng (-${collectedTotal}V)`,
+        'gold',
+      );
+    } else if (collectedTotal > 0) {
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.bank.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Thu lãi Ngân hàng: -${collectedTotal}V`,
+        'gold',
+      );
+    }
+  }
+
+  private seizeValuableAsset(): void {
+    if (this.seizedAsset) return;
+
+    // Priority 1: Seal an active Livestock Pen with animals
+    const stockedPen = this.pens.find((p) => p.animalCount > 0 && !p.bankLocked);
+    if (stockedPen) {
+      stockedPen.setBankLocked(true);
+      if (stockedPen.assignedFarmerId) {
+        const f = this.farmers.find((item) => item.id === stockedPen.assignedFarmerId);
+        if (f) {
+          f.clearAssignment(this);
+          f.cancelAction();
+        }
+      }
+      this.seizedAsset = {
+        kind: 'pen',
+        targetId: stockedPen.id,
+        label: stockedPen.label,
+      };
+      this.spawnFloatingText(
+        stockedPen.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        `🔒 Ngân hàng niêm phong ${stockedPen.label}!`,
+        'warn',
+      );
+      return;
+    }
+
+    // Priority 2: Impound a Tractor, Wheelbarrow, Tiller or Truck
+    const targetVehicle =
+      this.vehicles.find((v) => !v.impounded && v.type === 'tractor') ??
+      this.vehicles.find((v) => !v.impounded && v.type !== 'truck') ??
+      this.vehicles.find((v) => !v.impounded);
+    if (targetVehicle) {
+      if (targetVehicle.driverId) {
+        const driver = this.farmers.find((f) => f.id === targetVehicle.driverId);
+        if (driver) {
+          driver.detachVehicle();
+          driver.cancelAction();
+          driver.clearAssignment(this);
+        }
+      }
+      targetVehicle.setImpounded(true, new THREE.Vector3(21.6, 0, -25.2));
+      this.seizedAsset = {
+        kind: 'vehicle',
+        targetId: targetVehicle.id,
+        label: targetVehicle.name,
+      };
+      this.spawnFloatingText(
+        targetVehicle.group.position.clone().add(new THREE.Vector3(0, 2.5, 0)),
+        `🔒 Ngân hàng tạm giữ ${targetVehicle.name}!`,
+        'warn',
+      );
+      this.emitSelection();
+      return;
+    }
+
+    // Fallback: Seal the first pen
+    const fallbackPen = this.pens[0];
+    if (fallbackPen) {
+      fallbackPen.setBankLocked(true);
+      this.seizedAsset = {
+        kind: 'pen',
+        targetId: fallbackPen.id,
+        label: fallbackPen.label,
+      };
+    }
+  }
+
+  private releaseSeizedAsset(): void {
+    if (!this.seizedAsset) return;
+    if (this.seizedAsset.kind === 'pen') {
+      const pen = this.findPenById(this.seizedAsset.targetId);
+      if (pen) {
+        pen.setBankLocked(false);
+        this.spawnFloatingText(
+          pen.position.clone().add(new THREE.Vector3(0, 3.4, 0)),
+          `Mở niêm phong ${pen.label}!`,
+          'seed',
+        );
+      }
+    } else if (this.seizedAsset.kind === 'vehicle') {
+      const vehicle = this.vehicles.find((v) => v.id === this.seizedAsset?.targetId);
+      if (vehicle) {
+        vehicle.setImpounded(false);
+        this.spawnFloatingText(
+          vehicle.group.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+          `Trả lại ${vehicle.name}!`,
+          'seed',
+        );
+      }
+    }
+    this.seizedAsset = null;
+  }
+
+  // --- WorldBridge API ---
+  public getNavigationGrid(): NavigationGrid {
+    return this.navGrid;
+  }
+
+  public getSeedCount(cropType: CropType): number {
+    return cropType === 'wheat' ? this.wheatSeeds : this.cornSeeds;
+  }
+
+  public getPreferredSeedType(): CropType | null {
+    if (this.getSeedCount(this.activeSeedType) > 0) return this.activeSeedType;
+    const other: CropType = this.activeSeedType === 'wheat' ? 'corn' : 'wheat';
+    if (this.getSeedCount(other) > 0) return other;
+    return null;
+  }
+
+  public setActiveSeedType(type: CropType): void {
+    this.activeSeedType = type;
+    this.emitResources();
+  }
+
+  public consumeSeed(cropType: CropType): boolean {
+    if (cropType === 'wheat') {
+      if (this.wheatSeeds <= 0) return false;
+      this.wheatSeeds -= 1;
+    } else {
+      if (this.cornSeeds <= 0) return false;
+      this.cornSeeds -= 1;
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return true;
+  }
+
+  public getWateringCansInUseCount(): number {
+    return this.farmers.filter((f) => f.hasWateringCan).length;
+  }
+
+  public tryCheckoutWateringCan(): boolean {
+    const available = this.wateringCansTotal - this.getWateringCansInUseCount();
+    if (available <= 0) return false;
+    this.emitResources();
+    return true;
+  }
+
+  public returnWateringCan(): void {
+    this.emitResources();
+  }
+
+  public consumeFertilizer(): boolean {
+    if (this.fertilizerBags <= 0) return false;
+    this.fertilizerBags -= 1;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return true;
+  }
+
+  public getFarmLevel(): number {
+    return getFarmLevelInfo(this.farmXp).level;
+  }
+
+  private buildCandidateOffer(profession: 'farmer' | 'worker', level: 1 | 2 | 3): UnitCandidateOffer {
+    const cfg = PROFESSION_CONFIG[profession];
+    const brokerageFee = Math.round(
+      cfg.brokerageFee * (1 + (level - 1) * UNIT_HIRE_BROKERAGE_STEP),
+    );
+    const dailyWage = Math.round(cfg.dailyWage * (1 + (level - 1) * UNIT_HIRE_WAGE_STEP));
+    return {
+      profession,
+      level,
+      brokerageFee,
+      dailyWage,
+      workSpeedPct: Math.round((1 + (level - 1) * 0.15) * 100),
+    };
+  }
+
+  private rollCandidate(profession: 'farmer' | 'worker', avoidLevel?: number): UnitCandidateOffer {
+    const pool: (1 | 2 | 3)[] = [1, 2, 3];
+    const filtered = avoidLevel && pool.length > 1 ? pool.filter((lv) => lv !== avoidLevel) : pool;
+    const chosen = filtered[Math.floor(Math.random() * filtered.length)] ?? 1;
+    return this.buildCandidateOffer(profession, chosen);
+  }
+
+  public rerollHireCandidates(): void {
+    this.hireCandidates = {
+      farmer: this.rollCandidate('farmer', this.hireCandidates?.farmer?.level),
+      worker: this.rollCandidate('worker', this.hireCandidates?.worker?.level),
+    };
+    this.audio.playSelect();
+    this.skipSaveOnUnload = false;
+    this.emitCandidates();
+  }
+
+  private emitCandidates(): void {
+    this.callbacks.onCandidatesChange?.({
+      farmer: { ...this.hireCandidates.farmer },
+      worker: { ...this.hireCandidates.worker },
+    });
+  }
+
+  private applyFarmProgressionLocks(): void {
+    const lv = this.getFarmLevel();
+    for (const pen of this.pens) {
+      pen.setProgressionLocked(lv < pen.requiredFarmLevel);
+    }
+    for (const pond of this.fishPonds) {
+      pond.setProgressionLocked(lv < FISH_POND_REQUIRED_LEVEL);
+    }
+    for (const proc of this.processors) {
+      proc.setProgressionLocked(lv < proc.requiredFarmLevel);
+    }
+    this.vetCenter?.setLockedRequiredLevel(lv < 3 ? 3 : null);
+    this.transportCompany?.setLockedRequiredLevel(lv < 4 ? 4 : null);
+    this.supermarket?.setLockedRequiredLevel(lv < 4 ? 4 : null);
+  }
+
+  private grantFarmXp(amount: number, worldPos?: THREE.Vector3): void {
+    if (amount <= 0) return;
+    const prevLevel = this.getFarmLevel();
+    this.farmXp += amount;
+    const nextInfo = getFarmLevelInfo(this.farmXp);
+    this.lastFarmLevel = nextInfo.level;
+
+    if (worldPos) {
+      this.spawnFloatingText(worldPos, `+${amount} EXP`, 'seed');
+    }
+
+    if (nextInfo.level > prevLevel) {
+      this.applyFarmProgressionLocks();
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 6.2, 0)),
+        `★ TRANG TRẠI LÊN CẤP ${nextInfo.level}: ${nextInfo.title}!`,
+        'gold',
+      );
+      if (nextInfo.level >= 4 && this.supermarketContracts.length === 0) {
+        this.initDayOneContracts();
+        this.emitContracts();
+      }
+    }
+  }
+
+  public depositCrops(wheat: number, corn: number): void {
+    this.wheatStored += wheat;
+    this.cornStored += corn;
+    let gainedXp =
+      wheat * BARN_EXP_VALUES.wheat + corn * BARN_EXP_VALUES.corn;
+    if (wheat > 0) {
+      const strawGain = Math.ceil(
+        (wheat / CROP_CONFIG.wheat.harvestYield) * CROP_CONFIG.wheat.strawYield,
+      );
+      this.strawStored += strawGain;
+      gainedXp += strawGain * BARN_EXP_VALUES.straw;
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        `+${strawGain} Rơm rạ`,
+        'rice',
+      );
+    }
+    const totalGrains = wheat + corn;
+    if (totalGrains > 0) {
+      const branGain = Math.ceil(totalGrains / 5);
+      this.chickenFeedBags += branGain;
+      gainedXp += branGain * BARN_EXP_VALUES.chickenFeed;
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 5.1, 0)),
+        `+${branGain} Cám (Phụ phẩm)`,
+        'corn',
+      );
+    }
+    this.grantFarmXp(
+      gainedXp,
+      this.barn.group.position.clone().add(new THREE.Vector3(0, 5.8, 0)),
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public sellAllAvailableCrops(
+    extraWheat = 0,
+    extraCorn = 0,
+  ): { totalGold: number; wheatSold: number; cornSold: number; eggsSold: number; milkSold: number } {
+    const wheatSold = this.wheatStored + extraWheat;
+    const cornSold = this.cornStored + extraCorn;
+    const eggsSold = this.eggsStored;
+    const milkSold = this.milkStored;
+    const flourSold = this.flourStored;
+    const breadSold = this.breadStored;
+    const cheeseSold = this.cheeseStored;
+    const pangasiusSold = this.pangasiusStored;
+    const carpSold = this.carpStored;
+
+    const totalGold =
+      wheatSold * CROP_CONFIG.wheat.sellPrice +
+      cornSold * CROP_CONFIG.corn.sellPrice +
+      eggsSold * LIVESTOCK_CONFIG.chicken_coop.productPrice +
+      milkSold * LIVESTOCK_CONFIG.cow_barn.productPrice +
+      flourSold * PROCESSING_RECIPES.flour.sellPrice +
+      breadSold * PROCESSING_RECIPES.bread.sellPrice +
+      cheeseSold * PROCESSING_RECIPES.cheese.sellPrice +
+      pangasiusSold * FISH_CONFIG.pangasius.marketPrice +
+      carpSold * FISH_CONFIG.carp.marketPrice;
+
+    if (totalGold > 0) {
+      this.gold += totalGold;
+      this.wheatStored = 0;
+      this.cornStored = 0;
+      this.eggsStored = 0;
+      this.milkStored = 0;
+      this.flourStored = 0;
+      this.breadStored = 0;
+      this.cheeseStored = 0;
+      this.pangasiusStored = 0;
+      this.carpStored = 0;
+      const noteParts: string[] = [];
+      if (wheatSold > 0) noteParts.push(`${wheatSold} Lúa`);
+      if (cornSold > 0) noteParts.push(`${cornSold} Ngô`);
+      if (eggsSold > 0) noteParts.push(`${eggsSold} Trứng`);
+      if (milkSold > 0) noteParts.push(`${milkSold} Sữa`);
+      if (flourSold > 0) noteParts.push(`${flourSold} Bột`);
+      if (breadSold > 0) noteParts.push(`${breadSold} Bánh mì`);
+      if (cheeseSold > 0) noteParts.push(`${cheeseSold} Phô mai`);
+      if (pangasiusSold > 0) noteParts.push(`${pangasiusSold} Cá Tra`);
+      if (carpSold > 0) noteParts.push(`${carpSold} Cá Chép`);
+
+      this.recordFinance(
+        'income',
+        'market_retail',
+        'Bán lẻ Chợ Quê',
+        totalGold,
+        noteParts.join(', '),
+      );
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+    }
+    return { totalGold, wheatSold, cornSold, eggsSold, milkSold };
+  }
+
+  public sellCarriedCrops(wheat: number, corn: number): { totalGold: number } {
+    const totalGold =
+      wheat * CROP_CONFIG.wheat.sellPrice + corn * CROP_CONFIG.corn.sellPrice;
+    if (totalGold > 0) {
+      this.gold += totalGold;
+      const parts: string[] = [];
+      if (wheat > 0) parts.push(`${wheat} Lúa`);
+      if (corn > 0) parts.push(`${corn} Ngô`);
+      this.recordFinance(
+        'income',
+        'market_retail',
+        'Bán lẻ Chợ Quê',
+        totalGold,
+        parts.join(', '),
+      );
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+    }
+    return { totalGold };
+  }
+
+  public sellCashProduceExcludingFeed(
+    extraWheat = 0,
+    extraCorn = 0,
+  ): { totalGold: number } {
+    const wheatSold = this.wheatStored + extraWheat;
+    const cornSold = extraCorn;
+    const eggsSold = this.eggsStored;
+    const milkSold = this.milkStored;
+    const flourSold = this.flourStored;
+    const breadSold = this.breadStored;
+    const cheeseSold = this.cheeseStored;
+    const pangasiusSold = this.pangasiusStored;
+    const carpSold = this.carpStored;
+
+    const totalGold =
+      wheatSold * CROP_CONFIG.wheat.sellPrice +
+      cornSold * CROP_CONFIG.corn.sellPrice +
+      eggsSold * LIVESTOCK_CONFIG.chicken_coop.productPrice +
+      milkSold * LIVESTOCK_CONFIG.cow_barn.productPrice +
+      flourSold * PROCESSING_RECIPES.flour.sellPrice +
+      breadSold * PROCESSING_RECIPES.bread.sellPrice +
+      cheeseSold * PROCESSING_RECIPES.cheese.sellPrice +
+      pangasiusSold * FISH_CONFIG.pangasius.marketPrice +
+      carpSold * FISH_CONFIG.carp.marketPrice;
+
+    if (totalGold > 0) {
+      this.gold += totalGold;
+      this.wheatStored = 0;
+      this.eggsStored = 0;
+      this.milkStored = 0;
+      this.flourStored = 0;
+      this.breadStored = 0;
+      this.cheeseStored = 0;
+      this.pangasiusStored = 0;
+      this.carpStored = 0;
+      const noteParts: string[] = [];
+      if (wheatSold > 0) noteParts.push(`${wheatSold} Lúa`);
+      if (cornSold > 0) noteParts.push(`${cornSold} Ngô`);
+      if (eggsSold > 0) noteParts.push(`${eggsSold} Trứng`);
+      if (milkSold > 0) noteParts.push(`${milkSold} Sữa`);
+      if (flourSold > 0) noteParts.push(`${flourSold} Bột`);
+      if (breadSold > 0) noteParts.push(`${breadSold} Bánh mì`);
+      if (cheeseSold > 0) noteParts.push(`${cheeseSold} Phô mai`);
+      if (pangasiusSold > 0) noteParts.push(`${pangasiusSold} Cá Tra`);
+      if (carpSold > 0) noteParts.push(`${carpSold} Cá Chép`);
+
+      this.recordFinance(
+        'income',
+        'market_retail',
+        'Bán lẻ Chợ Quê (Tài xế giao)',
+        totalGold,
+        noteParts.join(', '),
+      );
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+    }
+    return { totalGold };
+  }
+
+  public sellMarketItem(item: MarketSellItemKey, quantity: number): boolean {
+    const req = Math.floor(quantity);
+    if (req <= 0) return false;
+
+    let stock = 0;
+    let unitPrice = 0;
+    let label = '';
+
+    switch (item) {
+      case 'wheat':
+        stock = this.wheatStored;
+        unitPrice = CROP_CONFIG.wheat.sellPrice;
+        label = 'Lúa mì';
+        break;
+      case 'corn':
+        stock = this.cornStored;
+        unitPrice = CROP_CONFIG.corn.sellPrice;
+        label = 'Ngô';
+        break;
+      case 'eggs':
+        stock = this.eggsStored;
+        unitPrice = LIVESTOCK_CONFIG.chicken_coop.productPrice;
+        label = 'Vỉ trứng gà';
+        break;
+      case 'milk':
+        stock = this.milkStored;
+        unitPrice = LIVESTOCK_CONFIG.cow_barn.productPrice;
+        label = 'Thùng sữa bò';
+        break;
+      case 'straw':
+        stock = this.strawStored;
+        unitPrice = SUPPLY_PRICES.strawSell;
+        label = 'Bó rơm rạ';
+        break;
+      case 'chickenFeed':
+        stock = this.chickenFeedBags;
+        unitPrice = SUPPLY_PRICES.chickenFeedSell;
+        label = 'Bao cám';
+        break;
+      case 'flour':
+        stock = this.flourStored;
+        unitPrice = PROCESSING_RECIPES.flour.sellPrice;
+        label = 'Bao Bột mì';
+        break;
+      case 'bread':
+        stock = this.breadStored;
+        unitPrice = PROCESSING_RECIPES.bread.sellPrice;
+        label = 'Khay Bánh mì';
+        break;
+      case 'cheese':
+        stock = this.cheeseStored;
+        unitPrice = PROCESSING_RECIPES.cheese.sellPrice;
+        label = 'Bánh Phô mai';
+        break;
+      case 'pangasius':
+        stock = this.pangasiusStored;
+        unitPrice = FISH_CONFIG.pangasius.marketPrice;
+        label = 'Cá Tra';
+        break;
+      case 'carp':
+        stock = this.carpStored;
+        unitPrice = FISH_CONFIG.carp.marketPrice;
+        label = 'Cá Chép';
+        break;
+    }
+
+    const actualQty = Math.min(stock, req);
+    if (actualQty <= 0) return false;
+
+    switch (item) {
+      case 'wheat':
+        this.wheatStored -= actualQty;
+        break;
+      case 'corn':
+        this.cornStored -= actualQty;
+        break;
+      case 'eggs':
+        this.eggsStored -= actualQty;
+        break;
+      case 'milk':
+        this.milkStored -= actualQty;
+        break;
+      case 'straw':
+        this.strawStored -= actualQty;
+        break;
+      case 'chickenFeed':
+        this.chickenFeedBags -= actualQty;
+        break;
+      case 'flour':
+        this.flourStored -= actualQty;
+        break;
+      case 'bread':
+        this.breadStored -= actualQty;
+        break;
+      case 'cheese':
+        this.cheeseStored -= actualQty;
+        break;
+      case 'pangasius':
+        this.pangasiusStored -= actualQty;
+        break;
+      case 'carp':
+        this.carpStored -= actualQty;
+        break;
+    }
+
+    const totalGold = actualQty * unitPrice;
+    this.gold += totalGold;
+    this.recordFinance(
+      'income',
+      'market_retail',
+      'Bán lẻ Chợ Quê',
+      totalGold,
+      `Bán ${actualQty} ${label} (${unitPrice}V/đv)`,
+    );
+    this.market.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.market.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+      `+${totalGold}V (${actualQty} ${label})`,
+      'gold',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return true;
+  }
+
+  public findPlotById(id: string | null): FarmPlot | null {
+    if (!id) return null;
+    return this.plots.find((p) => p.id === id) ?? null;
+  }
+
+  public findRowPlotsForPlot(plot: FarmPlot): FarmPlot[] {
+    return this.plots
+      .filter((p) => !p.locked && Math.abs(p.position.z - plot.position.z) < 0.6)
+      .sort(
+        (a, b) =>
+          Math.abs(a.position.x - plot.position.x) - Math.abs(b.position.x - plot.position.x),
+      )
+      .slice(0, 3);
+  }
+
+  public findPenById(id: string | null): LivestockPen | null {
+    if (!id) return null;
+    return this.pens.find((p) => p.id === id) ?? null;
+  }
+
+  public findFishPondById(id: string | null): FishPond | null {
+    if (!id) return null;
+    return this.fishPonds.find((p) => p.id === id) ?? null;
+  }
+
+  public findProcessorById(id: string | null): ProcessingPlant | null {
+    if (!id) return null;
+    return this.processors.find((p) => p.id === id) ?? null;
+  }
+
+  public hasProcessingInputs(recipeId: ProcessingRecipeId): boolean {
+    const req = PROCESSING_RECIPES[recipeId].inputs;
+    return (
+      this.wheatStored >= req.wheat &&
+      this.flourStored >= req.flour &&
+      this.eggsStored >= req.eggs &&
+      this.milkStored >= req.milk
+    );
+  }
+
+  public consumeProcessingInputs(recipeId: ProcessingRecipeId): boolean {
+    if (!this.hasProcessingInputs(recipeId)) return false;
+    const req = PROCESSING_RECIPES[recipeId].inputs;
+    this.wheatStored -= req.wheat;
+    this.flourStored -= req.flour;
+    this.eggsStored -= req.eggs;
+    this.milkStored -= req.milk;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return true;
+  }
+
+  public depositProcessedProduct(recipeId: ProcessingRecipeId, amount: number): void {
+    let gainedXp = 0;
+    if (recipeId === 'flour') {
+      this.flourStored += amount;
+      this.chickenFeedBags += amount;
+      gainedXp =
+        amount * BARN_EXP_VALUES.flour + amount * BARN_EXP_VALUES.chickenFeed;
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 4.7, 0)),
+        `+${amount} Cám (Phụ phẩm xay)`,
+        'corn',
+      );
+    } else if (recipeId === 'bread') {
+      this.breadStored += amount;
+      gainedXp = amount * BARN_EXP_VALUES.bread;
+    } else if (recipeId === 'cheese') {
+      this.cheeseStored += amount;
+      gainedXp = amount * BARN_EXP_VALUES.cheese;
+    }
+    this.grantFarmXp(
+      gainedXp,
+      this.barn.group.position.clone().add(new THREE.Vector3(0, 5.4, 0)),
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public hasLivestockFeed(penType: PenType): boolean {
+    if (penType === 'chicken_coop') {
+      return this.chickenFeedBags > 0 || this.cornStored > 0;
+    }
+    return this.strawStored > 0;
+  }
+
+  public consumeLivestockFeed(penType: PenType): boolean {
+    if (penType === 'chicken_coop') {
+      if (this.chickenFeedBags > 0) {
+        this.chickenFeedBags -= 1;
+      } else if (this.cornStored > 0) {
+        this.cornStored -= 1;
+      } else {
+        return false;
+      }
+    } else {
+      if (this.strawStored <= 0) return false;
+      this.strawStored -= 1;
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return true;
+  }
+
+  public hasFishFeed(): boolean {
+    return this.chickenFeedBags > 0;
+  }
+
+  public consumeFishFeed(): boolean {
+    if (this.chickenFeedBags <= 0) return false;
+    this.chickenFeedBags -= 1;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return true;
+  }
+
+  public refundFishFeed(amount = 1): void {
+    this.chickenFeedBags += Math.max(1, amount);
+    this.emitResources();
+  }
+
+  public depositFish(species: FishSpecies, amount: number): void {
+    const qty = Math.max(0, Math.floor(amount));
+    if (qty <= 0) return;
+    if (species === 'pangasius') {
+      this.pangasiusStored += qty;
+    } else {
+      this.carpStored += qty;
+    }
+    this.grantFarmXp(
+      qty * FISH_EXP_PER_FISH,
+      this.barn.group.position.clone().add(new THREE.Vector3(0, 5.4, 0)),
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public depositOrganicFertilizer(amount: number): void {
+    this.fertilizerBags += amount;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public depositLivestockProduct(penType: PenType, amount: number): void {
+    if (penType === 'chicken_coop') {
+      this.eggsStored += amount;
+      this.grantFarmXp(
+        amount * BARN_EXP_VALUES.eggs,
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 5.4, 0)),
+      );
+    } else {
+      this.milkStored += amount;
+      this.grantFarmXp(
+        amount * BARN_EXP_VALUES.milk,
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 5.4, 0)),
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public findNearestFreeVehicle(fromPos: THREE.Vector3): Vehicle | null {
+    let bestWheelbarrow: Vehicle | null = null;
+    let bestWheelbarrowDist = Infinity;
+    let bestFallback: Vehicle | null = null;
+    let bestFallbackDist = Infinity;
+    for (const v of this.vehicles) {
+      if (v.driverId === null && !v.impounded) {
+        const d = v.group.position.distanceToSquared(fromPos);
+        if (v.type === 'wheelbarrow') {
+          if (d < bestWheelbarrowDist) {
+            bestWheelbarrowDist = d;
+            bestWheelbarrow = v;
+          }
+        } else if (d < bestFallbackDist) {
+          bestFallbackDist = d;
+          bestFallback = v;
+        }
+      }
+    }
+    return bestWheelbarrow ?? bestFallback;
+  }
+
+  public findNearestFreeTillerOrTractor(fromPos: THREE.Vector3): Vehicle | null {
+    let bestTiller: Vehicle | null = null;
+    let bestTillerDist = Infinity;
+    let bestTractor: Vehicle | null = null;
+    let bestTractorDist = Infinity;
+    for (const v of this.vehicles) {
+      if (v.driverId !== null || v.impounded) continue;
+      const d = v.group.position.distanceToSquared(fromPos);
+      if (v.type === 'tiller' && d < bestTillerDist) {
+        bestTillerDist = d;
+        bestTiller = v;
+      } else if (v.type === 'tractor' && d < bestTractorDist) {
+        bestTractorDist = d;
+        bestTractor = v;
+      }
+    }
+    return bestTiller ?? bestTractor;
+  }
+
+  public findNearestEmptyPlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null {
+    let best: FarmPlot | null = null;
+    let bestDist = Infinity;
+    for (const plot of this.plots) {
+      if (plot.locked || plot.id === excludePlotId) continue;
+      if (
+        (plot.state === 'UNPLOWED' || plot.state === 'PLOWED') &&
+        !plot.reservedBy &&
+        !plot.assignedFarmerId
+      ) {
+        const d = plot.position.distanceToSquared(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = plot;
+        }
+      }
+    }
+    return best;
+  }
+
+  public findNearestRipePlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null {
+    let best: FarmPlot | null = null;
+    let bestDist = Infinity;
+    for (const plot of this.plots) {
+      if (plot.locked || plot.id === excludePlotId) continue;
+      if (plot.state === 'ripe' && !plot.reservedBy) {
+        const d = plot.position.distanceToSquared(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = plot;
+        }
+      }
+    }
+    return best;
+  }
+
+  public getBarn(): Building {
+    return this.barn;
+  }
+
+  public getMarket(): Building {
+    return this.market;
+  }
+
+  public getLaborCenter(): Building {
+    return this.laborCenter;
+  }
+
+  public getAgriCenter(): Building {
+    return this.agriCenter;
+  }
+
+  public getTransportCompany(): Building {
+    return this.transportCompany;
+  }
+
+  public getSupermarket(): Building {
+    return this.supermarket;
+  }
+
+  public getGold(): number {
+    return this.gold;
+  }
+
+  public getReserveLimits(): ReserveLimits {
+    return { ...this.reserveLimits };
+  }
+
+  public setReserveLimit(item: MarketSellItemKey, value: number): void {
+    const clamped = Math.max(0, Math.min(999, Math.floor(Number.isFinite(value) ? value : 0)));
+    this.reserveLimits[item] = clamped;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public setManagerZone(farmerId: string, zone: ManagerZone): boolean {
+    const mgr = this.farmers.find((f) => f.id === farmerId && f.profession === 'manager');
+    if (!mgr) return false;
+    mgr.managerZone = zone;
+    mgr.managerPatrolIdx = 0;
+    if (mgr.taskState === 'managerPatrolling') {
+      mgr.commandManagerStartPatrol(this);
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      mgr.getHeadWorldPosition(),
+      `Quản lý -> ${MANAGER_ZONE_LABELS[zone]}`,
+      'farmer',
+    );
+    this.emitInspector();
+    return true;
+  }
+
+  public getBlockedSupplyDemands(zone?: ManagerZone): {
+    wheatSeeds: number;
+    cornSeeds: number;
+    fertilizerBags: number;
+    wateringCans: number;
+    wheelbarrows: number;
+    chickenFeedBags: number;
+    strawStored: number;
+  } {
+    const demands = {
+      wheatSeeds: 0,
+      cornSeeds: 0,
+      fertilizerBags: 0,
+      wateringCans: 0,
+      wheelbarrows: 0,
+      chickenFeedBags: 0,
+      strawStored: 0,
+    };
+
+    const activeManagerZones = new Set<ManagerZone>(
+      this.farmers
+        .filter((m) => m.profession === 'manager' && !m.isOnStrike && !m.isDismissing())
+        .map((m) => m.managerZone),
+    );
+    const shouldHandleZone = (targetZone: ManagerZone): boolean => {
+      if (!zone) return true;
+      if (zone === targetZone) return true;
+      // If no active manager is assigned to targetZone, any active manager backs it up
+      return !activeManagerZones.has(targetZone);
+    };
+
+    for (const f of this.farmers) {
+      if (f.isOnStrike) continue;
+      if (f.taskState === 'waitingSeed') {
+        if (shouldHandleZone('crops')) {
+          if (f.assignedCropType === 'corn') demands.cornSeeds += 1;
+          else demands.wheatSeeds += 1;
+        }
+      } else if (f.taskState === 'waitingFertilizer') {
+        if (shouldHandleZone('crops')) demands.fertilizerBags += 1;
+      } else if (f.taskState === 'waitingCan') {
+        if (shouldHandleZone('crops')) demands.wateringCans += 1;
+      } else if (f.taskState === 'waitingPenCan') {
+        if (shouldHandleZone('livestock')) demands.wateringCans += 1;
+      } else if (f.taskState === 'waitingVehicle') {
+        if (shouldHandleZone('crops')) demands.wheelbarrows += 1;
+      } else if (f.taskState === 'waitingPenFeed') {
+        if (shouldHandleZone('livestock')) {
+          const pen = f.assignedPenId ? this.findPenById(f.assignedPenId) : null;
+          if (pen?.type === 'chicken_coop') demands.chickenFeedBags += 1;
+          else if (pen?.type === 'cow_barn') demands.strawStored += 1;
+        }
+      } else if (f.taskState === 'waitingFishFeed') {
+        if (shouldHandleZone('aquaculture_factory')) demands.chickenFeedBags += 1;
+      }
+    }
+    return demands;
+  }
+
+  public getManagerInventorySnapshot(excludeManagerId?: string): {
+    wheatSeeds: number;
+    cornSeeds: number;
+    fertilizerBags: number;
+    wateringCansTotal: number;
+    wheelbarrowsTotal: number;
+    chickenFeedBags: number;
+    strawStored: number;
+    pendingWheatSeeds: number;
+    pendingCornSeeds: number;
+    pendingFertilizerBags: number;
+    pendingWateringCans: number;
+    pendingWheelbarrows: number;
+    pendingChickenFeedBags: number;
+    pendingStrawStored: number;
+  } {
+    const pending = this.serviceTruck.getPendingTotals();
+    let pendingWheatSeeds = pending.wheatSeeds;
+    let pendingCornSeeds = pending.cornSeeds;
+    let pendingFertilizerBags = pending.fertilizerBags;
+    let pendingWateringCans = pending.wateringCans;
+    let pendingWheelbarrows = 0;
+    let pendingChickenFeedBags = pending.chickenFeedBags;
+    let pendingStrawStored = pending.strawStored;
+
+    for (const f of this.farmers) {
+      if (f.profession !== 'manager' || f.id === excludeManagerId) continue;
+      if (f.managerPendingOrder) {
+        pendingWheatSeeds += f.managerPendingOrder.wheatSeeds ?? 0;
+        pendingCornSeeds += f.managerPendingOrder.cornSeeds ?? 0;
+        pendingFertilizerBags += f.managerPendingOrder.fertilizerBags ?? 0;
+        pendingWateringCans += f.managerPendingOrder.wateringCans ?? 0;
+        pendingChickenFeedBags += f.managerPendingOrder.chickenFeedBags ?? 0;
+        pendingStrawStored += f.managerPendingOrder.strawStored ?? 0;
+      }
+      pendingWheelbarrows += f.managerPendingWheelbarrows ?? 0;
+    }
+
+    return {
+      wheatSeeds: this.wheatSeeds,
+      cornSeeds: this.cornSeeds,
+      fertilizerBags: this.fertilizerBags,
+      wateringCansTotal: this.wateringCansTotal,
+      wheelbarrowsTotal: this.vehicles.filter((v) => v.type === 'wheelbarrow').length,
+      chickenFeedBags: this.chickenFeedBags,
+      strawStored: this.strawStored,
+      pendingWheatSeeds,
+      pendingCornSeeds,
+      pendingFertilizerBags,
+      pendingWateringCans,
+      pendingWheelbarrows,
+      pendingChickenFeedBags,
+      pendingStrawStored,
+    };
+  }
+
+  public getManagerPatrolPoints(zone?: ManagerZone): THREE.Vector3[] {
+    if (zone === 'crops') {
+      return [
+        new THREE.Vector3(-1.5, 0, 2.8),
+        new THREE.Vector3(7.5, 0, 2.8),
+        this.barn.interactPoint.clone(),
+      ];
+    }
+    if (zone === 'livestock') {
+      const pts: THREE.Vector3[] = [this.barn.interactPoint.clone()];
+      for (const pen of this.pens) {
+        pts.push(pen.gatePoint.clone());
+      }
+      if (pts.length === 1) {
+        pts.push(new THREE.Vector3(-22.0, 0, -2.0));
+      }
+      return pts;
+    }
+    if (zone === 'aquaculture_factory') {
+      const pts: THREE.Vector3[] = [
+        this.barn.interactPoint.clone(),
+        new THREE.Vector3(24.5, 0, -2.5),
+      ];
+      for (const pond of this.fishPonds) {
+        if (pond.isDug) pts.push(pond.interactPoint.clone());
+      }
+      if (pts.length === 2) {
+        pts.push(new THREE.Vector3(20.0, 0, 12.5));
+      }
+      return pts;
+    }
+
+    const pts: THREE.Vector3[] = [
+      new THREE.Vector3(0.5, 0, 2.8),
+      this.barn.interactPoint.clone(),
+      new THREE.Vector3(24.5, 0, -2.5),
+    ];
+    for (const pen of this.pens) {
+      pts.push(pen.gatePoint.clone());
+    }
+    for (const pond of this.fishPonds) {
+      if (pond.isDug) pts.push(pond.interactPoint.clone());
+    }
+    return pts;
+  }
+
+  public executeManagerMarketPurchase(
+    order: AgriSupplyOrder,
+    wheelbarrows: number,
+  ): { boughtItems: number; totalCost: number } {
+    const budget = Math.max(0, this.gold - 200);
+    if (budget <= 0) return { boughtItems: 0, totalCost: 0 };
+
+    let w = Math.max(0, Math.min(order.wheatSeeds ?? 0, 50 - this.wheatSeeds));
+    let c = Math.max(0, Math.min(order.cornSeeds ?? 0, 50 - this.cornSeeds));
+    let f = Math.max(0, Math.min(order.fertilizerBags ?? 0, 50 - this.fertilizerBags));
+    let can = Math.max(0, Math.min(order.wateringCans ?? 0, 5 - this.wateringCansTotal));
+    let feed = Math.max(0, Math.min(order.chickenFeedBags ?? 0, 50 - this.chickenFeedBags));
+    let straw = Math.max(0, Math.min(order.strawStored ?? 0, 50 - this.strawStored));
+    const currentWb = this.vehicles.filter((v) => v.type === 'wheelbarrow').length;
+    let wb = Math.max(0, Math.min(wheelbarrows, 5 - currentWb));
+
+    const calcCost = () =>
+      w * CROP_CONFIG.wheat.seedCost +
+      c * CROP_CONFIG.corn.seedCost +
+      f * SUPPLY_PRICES.fertilizer +
+      can * SUPPLY_PRICES.wateringCan +
+      feed * SUPPLY_PRICES.chickenFeed +
+      straw * SUPPLY_PRICES.straw +
+      wb * SUPPLY_PRICES.wheelbarrow;
+
+    while (calcCost() > budget) {
+      if (wb > 0) wb--;
+      else if (can > 0) can--;
+      else if (c > 0) c--;
+      else if (feed > 0) feed--;
+      else if (f > 0) f--;
+      else if (straw > 0) straw--;
+      else if (w > 0) w--;
+      else break;
+    }
+
+    const totalCost = calcCost();
+    const boughtItems = w + c + f + can + feed + straw + wb;
+    if (boughtItems <= 0 || this.gold - totalCost < 200) {
+      return { boughtItems: 0, totalCost: 0 };
+    }
+
+    this.gold -= totalCost;
+    this.wheatSeeds += w;
+    this.cornSeeds += c;
+    this.fertilizerBags += f;
+    this.wateringCansTotal += can;
+    this.chickenFeedBags += feed;
+    this.strawStored += straw;
+    for (let i = 0; i < wb; i++) {
+      const parkPos = this.computeNextVehicleParkSpot('wheelbarrow');
+      const v = new Wheelbarrow(`vehicle-${this.nextVehicleSeq++}`, parkPos, 0.2, false, 0);
+      this.vehicles.push(v);
+      this.scene.add(v.group);
+    }
+
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Quản lý bổ sung vật tư (Chợ)',
+      totalCost,
+      `Tự động mua ${boughtItems} vật tư (giữ quỹ lương ≥ 200V)`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitExpansion();
+    return { boughtItems, totalCost };
+  }
+
+  public executeManagerAgriWholesale(
+    order: AgriSupplyOrder,
+    wheelbarrows: number,
+  ): { orderedItems: number; totalCost: number } {
+    const budget = Math.max(0, this.gold - 200);
+    if (budget <= 0) return { orderedItems: 0, totalCost: 0 };
+
+    const pending = this.serviceTruck.getPendingTotals();
+    let w = Math.max(0, Math.min(order.wheatSeeds ?? 0, 50 - this.wheatSeeds - pending.wheatSeeds));
+    let c = Math.max(0, Math.min(order.cornSeeds ?? 0, 50 - this.cornSeeds - pending.cornSeeds));
+    let f = Math.max(0, Math.min(order.fertilizerBags ?? 0, 50 - this.fertilizerBags - pending.fertilizerBags));
+    let can = Math.max(0, Math.min(order.wateringCans ?? 0, 5 - this.wateringCansTotal - pending.wateringCans));
+    let feed = Math.max(0, Math.min(order.chickenFeedBags ?? 0, 50 - this.chickenFeedBags - pending.chickenFeedBags));
+    let straw = Math.max(0, Math.min(order.strawStored ?? 0, 50 - this.strawStored - pending.strawStored));
+    const currentWb = this.vehicles.filter((v) => v.type === 'wheelbarrow').length;
+    let wb = Math.max(0, Math.min(wheelbarrows, 5 - currentWb));
+
+    const wPrice = Math.round(CROP_CONFIG.wheat.seedCost * 0.8);
+    const cPrice = Math.round(CROP_CONFIG.corn.seedCost * 0.8);
+    const fPrice = Math.round(SUPPLY_PRICES.fertilizer * 0.8);
+    const canPrice = Math.round(SUPPLY_PRICES.wateringCan * 0.8);
+
+    const calcCost = () =>
+      w * wPrice +
+      c * cPrice +
+      f * fPrice +
+      can * canPrice +
+      Math.round(9.6 * feed) +
+      Math.round(6.4 * straw) +
+      wb * SUPPLY_PRICES.wheelbarrow;
+
+    while (calcCost() > budget) {
+      if (wb > 0) wb--;
+      else if (can > 0) can--;
+      else if (c > 0) c--;
+      else if (feed > 0) feed--;
+      else if (f > 0) f--;
+      else if (straw > 0) straw--;
+      else if (w > 0) w--;
+      else break;
+    }
+
+    const totalCost = calcCost();
+    const orderedItems = w + c + f + can + feed + straw + wb;
+    if (orderedItems <= 0 || this.gold - totalCost < 200) {
+      return { orderedItems: 0, totalCost: 0 };
+    }
+
+    this.gold -= totalCost;
+    const supplyOrder: AgriSupplyOrder = {
+      wheatSeeds: w,
+      cornSeeds: c,
+      fertilizerBags: f,
+      wateringCans: can,
+      chickenFeedBags: feed,
+      strawStored: straw,
+    };
+    const supplyCount = countSupplyOrderItems(supplyOrder);
+    if (supplyCount > 0) {
+      if (orderedItems >= 10) {
+        this.serviceTruck.dispatchOrder(supplyOrder, this.navGrid);
+      } else {
+        this.deliverServiceTruckCargo(supplyOrder);
+      }
+    }
+    for (let i = 0; i < wb; i++) {
+      const parkPos = this.computeNextVehicleParkSpot('wheelbarrow');
+      const v = new Wheelbarrow(`vehicle-${this.nextVehicleSeq++}`, parkPos, 0.2, false, 0);
+      this.vehicles.push(v);
+      this.scene.add(v.group);
+    }
+
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Quản lý đặt sỉ vật tư',
+      totalCost,
+      `Đặt ${orderedItems} vật tư tại Trung tâm Dịch vụ (-20%)`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitExpansion();
+    return { orderedItems, totalCost };
+  }
+
+  public refundSeed(cropType: CropType): void {
+    if (cropType === 'wheat') this.wheatSeeds += 1;
+    else this.cornSeeds += 1;
+    this.emitResources();
+  }
+
+  public refundFertilizer(amount = 1): void {
+    this.fertilizerBags += Math.max(1, amount);
+    this.emitResources();
+  }
+
+  public refundLivestockFeed(penType: PenType, amount = 1): void {
+    const qty = Math.max(1, amount);
+    if (penType === 'chicken_coop') this.chickenFeedBags += qty;
+    else this.strawStored += qty;
+    this.emitResources();
+  }
+
+  public refundProcessingInputs(recipeId: ProcessingRecipeId): void {
+    const req = PROCESSING_RECIPES[recipeId].inputs;
+    this.wheatStored += req.wheat;
+    this.flourStored += req.flour;
+    this.eggsStored += req.eggs;
+    this.milkStored += req.milk;
+    this.emitResources();
+  }
+
+  public onLeavingFarmerArrived(farmer: Farmer): void {
+    const idx = this.leavingFarmers.findIndex((f) => f.id === farmer.id);
+    if (idx !== -1) {
+      this.leavingFarmers.splice(idx, 1);
+    }
+    this.scene.remove(farmer.group);
+    this.laborCenter.triggerPulse();
+    this.spawnFloatingText(
+      this.laborCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+      `${farmer.name} đã rời trang trại`,
+      'farmer',
+    );
+    this.skipSaveOnUnload = false;
+  }
+
+  public getWaterPond(): WaterPond {
+    return this.waterPond;
+  }
+
+  public getRestArea(): RestArea {
+    return this.restArea;
+  }
+
+  public findTruckById(id: string | null): Truck | null {
+    if (!id) return null;
+    const found = this.vehicles.find((v) => v.id === id && v.type === 'truck');
+    return found instanceof Truck ? found : null;
+  }
+
+  public getBarnStockForTruckItem(item: TruckCargoKey): number {
+    switch (item) {
+      case 'wheat':
+        return this.wheatStored;
+      case 'corn':
+        return this.cornStored;
+      case 'eggs':
+        return this.eggsStored;
+      case 'milk':
+        return this.milkStored;
+      case 'flour':
+        return this.flourStored;
+      case 'bread':
+        return this.breadStored;
+      case 'cheese':
+        return this.cheeseStored;
+      case 'pangasius':
+        return this.pangasiusStored;
+      case 'carp':
+        return this.carpStored;
+    }
+  }
+
+  public consumeBarnStockForTruck(item: TruckCargoKey, qty: number): number {
+    const req = Math.max(0, Math.floor(qty));
+    if (req <= 0) return 0;
+    const avail = this.getBarnStockForTruckItem(item);
+    const actual = Math.min(avail, req);
+    if (actual <= 0) return 0;
+
+    switch (item) {
+      case 'wheat':
+        this.wheatStored -= actual;
+        break;
+      case 'corn':
+        this.cornStored -= actual;
+        break;
+      case 'eggs':
+        this.eggsStored -= actual;
+        break;
+      case 'milk':
+        this.milkStored -= actual;
+        break;
+      case 'flour':
+        this.flourStored -= actual;
+        break;
+      case 'bread':
+        this.breadStored -= actual;
+        break;
+      case 'cheese':
+        this.cheeseStored -= actual;
+        break;
+      case 'pangasius':
+        this.pangasiusStored -= actual;
+        break;
+      case 'carp':
+        this.carpStored -= actual;
+        break;
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitExpansion();
+    return actual;
+  }
+
+  public refundBarnStockFromTruck(item: TruckCargoKey, qty: number): void {
+    const add = Math.max(0, Math.floor(qty));
+    if (add <= 0) return;
+    switch (item) {
+      case 'wheat':
+        this.wheatStored += add;
+        break;
+      case 'corn':
+        this.cornStored += add;
+        break;
+      case 'eggs':
+        this.eggsStored += add;
+        break;
+      case 'milk':
+        this.milkStored += add;
+        break;
+      case 'flour':
+        this.flourStored += add;
+        break;
+      case 'bread':
+        this.breadStored += add;
+        break;
+      case 'cheese':
+        this.cheeseStored += add;
+        break;
+      case 'pangasius':
+        this.pangasiusStored += add;
+        break;
+      case 'carp':
+        this.carpStored += add;
+        break;
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitExpansion();
+  }
+
+  private getBarnStockForMarketItem(item: MarketSellItemKey): number {
+    switch (item) {
+      case 'wheat':
+        return this.wheatStored;
+      case 'corn':
+        return this.cornStored;
+      case 'straw':
+        return this.strawStored;
+      case 'chickenFeed':
+        return this.chickenFeedBags;
+      case 'eggs':
+        return this.eggsStored;
+      case 'milk':
+        return this.milkStored;
+      case 'flour':
+        return this.flourStored;
+      case 'bread':
+        return this.breadStored;
+      case 'cheese':
+        return this.cheeseStored;
+      case 'pangasius':
+        return this.pangasiusStored;
+      case 'carp':
+        return this.carpStored;
+    }
+  }
+
+  private deductBarnStockForMarketItem(item: MarketSellItemKey, qty: number): number {
+    const avail = this.getBarnStockForMarketItem(item);
+    const take = Math.min(avail, Math.max(0, Math.floor(qty)));
+    if (take <= 0) return 0;
+    switch (item) {
+      case 'wheat':
+        this.wheatStored -= take;
+        break;
+      case 'corn':
+        this.cornStored -= take;
+        break;
+      case 'straw':
+        this.strawStored -= take;
+        break;
+      case 'chickenFeed':
+        this.chickenFeedBags -= take;
+        break;
+      case 'eggs':
+        this.eggsStored -= take;
+        break;
+      case 'milk':
+        this.milkStored -= take;
+        break;
+      case 'flour':
+        this.flourStored -= take;
+        break;
+      case 'bread':
+        this.breadStored -= take;
+        break;
+      case 'cheese':
+        this.cheeseStored -= take;
+        break;
+      case 'pangasius':
+        this.pangasiusStored -= take;
+        break;
+      case 'carp':
+        this.carpStored -= take;
+        break;
+    }
+    return take;
+  }
+
+  private addBarnStockForMarketItem(item: MarketSellItemKey, qty: number): void {
+    const add = Math.max(0, Math.floor(qty));
+    if (add <= 0) return;
+    switch (item) {
+      case 'wheat':
+        this.wheatStored += add;
+        break;
+      case 'corn':
+        this.cornStored += add;
+        break;
+      case 'straw':
+        this.strawStored += add;
+        break;
+      case 'chickenFeed':
+        this.chickenFeedBags += add;
+        break;
+      case 'eggs':
+        this.eggsStored += add;
+        break;
+      case 'milk':
+        this.milkStored += add;
+        break;
+      case 'flour':
+        this.flourStored += add;
+        break;
+      case 'bread':
+        this.breadStored += add;
+        break;
+      case 'cheese':
+        this.cheeseStored += add;
+        break;
+      case 'pangasius':
+        this.pangasiusStored += add;
+        break;
+      case 'carp':
+        this.carpStored += add;
+        break;
+    }
+  }
+
+  private getMarketItemMeta(item: MarketSellItemKey): { label: string; unitPrice: number } {
+    switch (item) {
+      case 'wheat':
+        return { label: 'Lúa mì', unitPrice: CROP_CONFIG.wheat.sellPrice };
+      case 'corn':
+        return { label: 'Ngô', unitPrice: CROP_CONFIG.corn.sellPrice };
+      case 'straw':
+        return { label: 'Rơm rạ', unitPrice: SUPPLY_PRICES.strawSell };
+      case 'chickenFeed':
+        return { label: 'Cám', unitPrice: SUPPLY_PRICES.chickenFeedSell };
+      case 'eggs':
+        return { label: 'Trứng gà', unitPrice: LIVESTOCK_CONFIG.chicken_coop.productPrice };
+      case 'milk':
+        return { label: 'Sữa bò', unitPrice: LIVESTOCK_CONFIG.cow_barn.productPrice };
+      case 'flour':
+        return { label: 'Bột mì', unitPrice: PROCESSING_RECIPES.flour.sellPrice };
+      case 'bread':
+        return { label: 'Bánh mì', unitPrice: PROCESSING_RECIPES.bread.sellPrice };
+      case 'cheese':
+        return { label: 'Phô mai', unitPrice: PROCESSING_RECIPES.cheese.sellPrice };
+      case 'pangasius':
+        return { label: 'Cá Tra', unitPrice: FISH_CONFIG.pangasius.marketPrice };
+      case 'carp':
+        return { label: 'Cá Chép', unitPrice: FISH_CONFIG.carp.marketPrice };
+    }
+  }
+
+  private getContractReservedAmounts(): Partial<Record<TruckCargoKey, number>> {
+    const reserved: Partial<Record<TruckCargoKey, number>> = {};
+    const trucks = this.vehicles.filter((v): v is Truck => v instanceof Truck && !v.impounded);
+    for (const c of this.supermarketContracts) {
+      if (c.completed || !c.acceptedBySales) continue;
+      for (const req of c.requirements) {
+        const rem = Math.max(0, req.required - req.delivered);
+        if (rem > 0) {
+          reserved[req.item] = (reserved[req.item] ?? 0) + rem;
+        }
+      }
+    }
+    for (const t of trucks) {
+      for (const def of TRUCK_CARGO_ITEMS) {
+        const prepared = (t.truckCargo[def.key] ?? 0) + (t.pendingLoadOrder[def.key] ?? 0);
+        if (prepared > 0 && (reserved[def.key] ?? 0) > 0) {
+          reserved[def.key] = Math.max(0, (reserved[def.key] ?? 0) - prepared);
+        }
+      }
+    }
+    return reserved;
+  }
+
+  public claimSalesMarketSurplus(maxBatch = 10): Partial<Record<MarketSellItemKey, number>> | null {
+    const priorityOrder: MarketSellItemKey[] = [
+      'cheese',
+      'bread',
+      'carp',
+      'pangasius',
+      'milk',
+      'flour',
+      'corn',
+      'eggs',
+      'wheat',
+      'chickenFeed',
+      'straw',
+    ];
+    const contractReserved = this.getContractReservedAmounts();
+    const bundle: Partial<Record<MarketSellItemKey, number>> = {};
+    let remainingBudget = Math.max(1, Math.floor(maxBatch));
+
+    for (const item of priorityOrder) {
+      if (remainingBudget <= 0) break;
+      const stock = this.getBarnStockForMarketItem(item);
+      const keepMin = this.reserveLimits[item] ?? 0;
+      const contractHold =
+        item === 'straw' || item === 'chickenFeed'
+          ? 0
+          : (contractReserved[item as TruckCargoKey] ?? 0);
+      const surplus = Math.max(0, stock - keepMin - contractHold);
+      if (surplus <= 0) continue;
+
+      const take = this.deductBarnStockForMarketItem(item, Math.min(surplus, remainingBudget));
+      if (take > 0) {
+        bundle[item] = take;
+        remainingBudget -= take;
+      }
+    }
+
+    const totalCount = Object.values(bundle).reduce((sum, n) => sum + (n ?? 0), 0);
+    if (totalCount <= 0) return null;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return bundle;
+  }
+
+  public sellSalesBundleAtMarket(
+    bundle: Partial<Record<MarketSellItemKey, number>>,
+  ): { totalGold: number; itemCount: number } {
+    let totalGold = 0;
+    let itemCount = 0;
+    const notes: string[] = [];
+
+    for (const [k, rawQty] of Object.entries(bundle) as Array<[MarketSellItemKey, number]>) {
+      const qty = Math.max(0, Math.floor(rawQty ?? 0));
+      if (qty <= 0) continue;
+      const meta = this.getMarketItemMeta(k);
+      totalGold += qty * meta.unitPrice;
+      itemCount += qty;
+      notes.push(`${qty} ${meta.label}`);
+    }
+
+    if (totalGold > 0) {
+      this.gold += totalGold;
+      this.recordFinance(
+        'income',
+        'market_retail',
+        'Bán lẻ Chợ Quê (NV Bán hàng)',
+        totalGold,
+        notes.join(', '),
+      );
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+    }
+    return { totalGold, itemCount };
+  }
+
+  public refundSalesBundleToBarn(bundle: Partial<Record<MarketSellItemKey, number>>): void {
+    let changed = false;
+    for (const [k, rawQty] of Object.entries(bundle) as Array<[MarketSellItemKey, number]>) {
+      const qty = Math.max(0, Math.floor(rawQty ?? 0));
+      if (qty > 0) {
+        this.addBarnStockForMarketItem(k, qty);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+    }
+  }
+
+  public tryCoordinateSalesContract(salesUnit: Farmer): {
+    status: 'none' | 'waiting' | 'coordinating' | 'dispatched';
+    contractCode?: string;
+  } {
+    if (this.getFarmLevel() < 4) return { status: 'none' };
+
+    const activeTrucks = this.vehicles.filter(
+      (v): v is Truck => v instanceof Truck && !v.impounded,
+    );
+    const activeDrivers = this.farmers.filter(
+      (f) => f.profession === 'driver' && !f.isOnStrike && !f.isDismissing(),
+    );
+    if (activeTrucks.length === 0 || activeDrivers.length === 0) {
+      return { status: 'none' };
+    }
+
+    const pickTruck = (): Truck =>
+      activeTrucks.find((t) => t.driverId !== null) ?? activeTrucks[0];
+    const truck = pickTruck();
+
+    let contract: SupermarketContract | undefined =
+      (salesUnit.salesActiveContractId
+        ? this.supermarketContracts.find(
+            (c) => c.id === salesUnit.salesActiveContractId && !c.completed,
+          )
+        : undefined) ??
+      this.supermarketContracts.find((c) => c.acceptedBySales && !c.completed);
+
+    if (!contract) {
+      // Find a fresh contract whose remaining needs can be satisfied strictly from surplus above reserveLimits
+      contract = this.supermarketContracts.find((c) => {
+        if (c.completed || c.acceptedBySales) return false;
+        let totalRem = 0;
+        for (const req of c.requirements) {
+          const rem = Math.max(0, req.required - req.delivered);
+          if (rem <= 0) continue;
+          totalRem += rem;
+          const onTruck = truck.truckCargo[req.item] ?? 0;
+          const pendingOnTruck = truck.pendingLoadOrder[req.item] ?? 0;
+          const needFromBarn = Math.max(0, rem - onTruck - pendingOnTruck);
+          const surplus = Math.max(
+            0,
+            this.getBarnStockForTruckItem(req.item) - (this.reserveLimits[req.item] ?? 0),
+          );
+          if (surplus < needFromBarn) return false;
+        }
+        return totalRem > 0 && totalRem <= truck.capacity;
+      });
+
+      if (!contract) {
+        salesUnit.salesActiveContractId = null;
+        return { status: 'none' };
+      }
+
+      contract.acceptedBySales = true;
+      salesUnit.salesActiveContractId = contract.id;
+      this.emitContracts();
+      this.spawnFloatingText(
+        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 5.2, 0)),
+        `NV Bán hàng đã chốt ${contract.code}!`,
+        'gold',
+      );
+    } else {
+      salesUnit.salesActiveContractId = contract.id;
+    }
+
+    const driver = truck.driverId
+      ? this.farmers.find((f) => f.id === truck.driverId && !f.isOnStrike) ?? null
+      : null;
+
+    if (!driver) {
+      this.boardIdleDriverOnTruck(truck.id);
+      return { status: 'waiting', contractCode: contract.code };
+    }
+
+    if (driver.taskState === 'drivingTruck') {
+      return { status: 'dispatched', contractCode: contract.code };
+    }
+
+    // Determine remaining cargo still needed on truck for this contract
+    const missingOrder: Partial<Record<TruckCargoKey, number>> = {};
+    let totalMissing = 0;
+    let totalPending = 0;
+    for (const req of contract.requirements) {
+      const rem = Math.max(0, req.required - req.delivered);
+      const onTruck = truck.truckCargo[req.item] ?? 0;
+      const pending = truck.pendingLoadOrder[req.item] ?? 0;
+      totalPending += pending;
+      const need = Math.max(0, rem - onTruck - pending);
+      if (need > 0) {
+        missingOrder[req.item] = need;
+        totalMissing += need;
+      }
+    }
+
+    // All required items are already loaded onto truck!
+    if (totalMissing === 0 && totalPending === 0) {
+      if (truck.isAtUnloadingZone()) {
+        this.fulfillContractsFromTruck(truck);
+        if (contract.completed) {
+          salesUnit.salesActiveContractId = null;
+          return { status: 'none' };
+        }
+      }
+      this.driveTruckToTarget(truck.id, 'supermarket', true);
+      return { status: 'dispatched', contractCode: contract.code };
+    }
+
+    // Otherwise ensure truck is at loading bay and cargo gets loaded
+    if (!truck.isAtLoadingBay()) {
+      this.driveTruckToTarget(truck.id, 'loading_bay', true);
+      return { status: 'coordinating', contractCode: contract.code };
+    }
+
+    if (totalMissing > 0) {
+      this.confirmTruckLoadOrder(truck.id, missingOrder, {
+        respectReserve: true,
+        silent: true,
+      });
+    }
+
+    if (truck.hasPendingLoadOrder() && truck.canLoad()) {
+      this.dispatchIdleLoadersForTruck(truck);
+      const someoneAlreadyLoading = this.farmers.some(
+        (f) => f.targetLoadingTruckId === truck.id,
+      );
+      if (
+        !someoneAlreadyLoading &&
+        truck.hasPendingLoadOrder() &&
+        !salesUnit.attachedVehicle &&
+        !salesUnit.isOnStrike
+      ) {
+        salesUnit.commandLoadTruckCrate(truck, this);
+      }
+    }
+
+    return { status: 'coordinating', contractCode: contract.code };
+  }
+
+  // --- Supermarket B2B Contracts & Wholesale Logistics ---
+  private initDayOneContracts(): void {
+    this.nextContractSeq = 1;
+    this.supermarketContracts = this.generateSupermarketContractsForDay(1);
+  }
+
+  private generateSupermarketContractsForDay(day: number): SupermarketContract[] {
+    const cycle = Math.floor((day - 1) / 2);
+    const templates: Array<{
+      title: string;
+      bonusGold: number;
+      durationDays: number;
+      reqs: Array<{ item: TruckCargoKey; required: number }>;
+    }> = [
+      {
+        title: 'Đơn Tiệm Bánh Sáng',
+        bonusGold: 250,
+        durationDays: 2,
+        reqs: [
+          { item: 'bread', required: 6 },
+          { item: 'eggs', required: 4 },
+        ],
+      },
+      {
+        title: 'Đơn Quầy Bơ Sữa Cao Cấp',
+        bonusGold: 450,
+        durationDays: 3,
+        reqs: [
+          { item: 'cheese', required: 4 },
+          { item: 'milk', required: 5 },
+        ],
+      },
+      {
+        title: 'Đơn Lương Thực Đại Lý',
+        bonusGold: 320,
+        durationDays: 2,
+        reqs: [
+          { item: 'flour', required: 5 },
+          { item: 'wheat', required: 8 },
+        ],
+      },
+      {
+        title: 'Đơn Tiệc Nông Sản Cuối Tuần',
+        bonusGold: 420,
+        durationDays: 3,
+        reqs: [
+          { item: 'bread', required: 4 },
+          { item: 'corn', required: 6 },
+          { item: 'milk', required: 4 },
+        ],
+      },
+    ];
+
+    if (this.getFarmLevel() >= FISH_POND_REQUIRED_LEVEL) {
+      templates.push(
+        {
+          title: 'Đơn Thủy Sản Tươi Sống',
+          bonusGold: 460,
+          durationDays: 3,
+          reqs: [
+            { item: 'pangasius', required: 6 },
+            { item: 'carp', required: 4 },
+          ],
+        },
+        {
+          title: 'Đơn Nhà Hàng Cá Sông',
+          bonusGold: 520,
+          durationDays: 3,
+          reqs: [
+            { item: 'carp', required: 5 },
+            { item: 'bread', required: 4 },
+          ],
+        },
+      );
+    }
+
+    const first = templates[(cycle * 2) % templates.length];
+    const second = templates[(cycle * 2 + 1) % templates.length];
+    return [first, second].map((tpl) => {
+      const seq = this.nextContractSeq++;
+      const requirements: SupermarketContractRequirement[] = tpl.reqs.map((r) => ({
+        item: r.item,
+        required: r.required,
+        delivered: 0,
+      }));
+      return {
+        id: `contract-${seq}`,
+        code: `HĐ-${String(seq).padStart(2, '0')}`,
+        title: tpl.title,
+        requirements,
+        bonusGold: tpl.bonusGold,
+        durationDays: tpl.durationDays,
+        daysRemaining: tpl.durationDays,
+        issuedDay: day,
+        completed: false,
+      };
+    });
+  }
+
+  private advanceSupermarketContractsForNewDay(nextDay: number): void {
+    if (this.getFarmLevel() < 4) return;
+    const updated: SupermarketContract[] = [];
+    for (const c of this.supermarketContracts) {
+      if (c.completed) continue;
+      const rem = c.daysRemaining - 1;
+      if (rem > 0) {
+        updated.push({ ...c, daysRemaining: rem });
+      }
+    }
+    this.supermarketContracts = updated;
+
+    // Issue 2 fresh B2B contracts every 2 game days (Day 1, 3, 5, ...)
+    if (nextDay % 2 === 1) {
+      const fresh = this.generateSupermarketContractsForDay(nextDay);
+      this.supermarketContracts = [...this.supermarketContracts, ...fresh];
+      this.spawnFloatingText(
+        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 5.2, 0)),
+        'Siêu Thị vừa phát hành 2 Hợp đồng cung ứng mới!',
+        'gold',
+      );
+    }
+  }
+
+  private emitContracts(): void {
+    this.callbacks.onContractsChange?.(
+      this.supermarketContracts.map((c) => ({
+        ...c,
+        requirements: c.requirements.map((r) => ({ ...r })),
+      })),
+    );
+  }
+
+  public selectTruckById(truckId: string | null): void {
+    this.selectedTruckId = truckId;
+    this.callbacks.onTruckSelect?.(truckId);
+  }
+
+  public onTruckArrivedAtLoadingBay(truck: Truck): void {
+    const isSilent = this.silentTruckIds.delete(truck.id);
+    this.barn.triggerPulse();
+    if (!isSilent) {
+      this.selectTruckById(truck.id);
+      this.audio.playSelect();
+      this.spawnFloatingText(
+        truck.group.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        'Xe Tải tới Bãi bốc hàng — Chọn hàng chất lên xe!',
+        'seed',
+      );
+      this.openShop('truck_loading');
+    }
+    this.emitExpansion();
+  }
+
+  public onTruckArrivedAtSupermarket(truck: Truck): void {
+    const isSilent = this.silentTruckIds.delete(truck.id);
+    this.supermarket.triggerPulse();
+    const completedCount = this.fulfillContractsFromTruck(truck);
+    if (completedCount === 0 && !isSilent) {
+      this.audio.playSelect();
+      this.spawnFloatingText(
+        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        'Xe Tải tới Bến Siêu Thị (+30% giá sỉ)!',
+        'gold',
+      );
+    }
+    this.emitExpansion();
+    this.emitContracts();
+    this.emitResources();
+    if (!isSilent) {
+      this.selectTruckById(truck.id);
+      this.openShop('supermarket');
+    } else if (truck.getTotalCargo() === 0 && !truck.hasPendingLoadOrder()) {
+      this.driveTruckToTarget(truck.id, 'park', true);
+    }
+  }
+
+  public repaintTruck(truckId: string, paintHex: string): boolean {
+    const truck = this.findTruckById(truckId);
+    if (!truck) return false;
+    if (truck.isRented) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        truck.group.position.clone().add(new THREE.Vector3(0, 2.6, 0)),
+        'Chỉ xe mua đứt mới được sơn đổi màu!',
+        'warn',
+      );
+      return false;
+    }
+    truck.setPaintColor(paintHex);
+    this.audio.playPlant();
+    this.skipSaveOnUnload = false;
+    this.emitExpansion();
+    return true;
+  }
+
+  public boardIdleDriverOnTruck(truckId: string): boolean {
+    const truck = this.findTruckById(truckId);
+    if (!truck) return false;
+    if (truck.driverId) {
+      this.audio.playSelect();
+      return true;
+    }
+    const driver =
+      this.farmers.find(
+        (f) => f.profession === 'driver' && !f.isOnStrike && !f.attachedVehicle,
+      ) ?? this.farmers.find((f) => f.profession === 'driver' && !f.isOnStrike);
+    if (!driver) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.transportCompany.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        'Cần tuyển Tài xế xe tải (55V) tại Trung tâm Lao động!',
+        'warn',
+      );
+      return false;
+    }
+    driver.commandBoardVehicle(truck, this);
+    this.audio.playCommand();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public driveTruckToTarget(
+    truckId: string,
+    target: 'loading_bay' | 'supermarket' | 'park',
+    silent = false,
+  ): boolean {
+    if (this.getFarmLevel() < 4) {
+      if (!silent) this.audio.playWarn();
+      return false;
+    }
+    const truck = this.findTruckById(truckId);
+    if (!truck) return false;
+    if (truck.impounded) {
+      if (!silent) this.audio.playWarn();
+      return false;
+    }
+    if (!truck.driverId) {
+      if (!silent) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          truck.group.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
+          'Chưa có Tài xế ngồi cabin! Hãy chọn Tài xế rồi chuột phải vào Xe Tải.',
+          'warn',
+        );
+      }
+      return false;
+    }
+    const driver = this.farmers.find((f) => f.id === truck.driverId);
+    if (!driver) return false;
+    if (driver.isOnStrike) {
+      if (!silent) {
+        this.audio.playWarn();
+        this.spawnFloatingText(driver.getHeadWorldPosition(), 'Tài xế đang đình công!', 'warn');
+      }
+      return false;
+    }
+
+    if (silent) {
+      this.silentTruckIds.add(truck.id);
+    } else {
+      this.silentTruckIds.delete(truck.id);
+    }
+
+    const dest =
+      target === 'loading_bay'
+        ? new THREE.Vector3(12.5, 0, -0.5)
+        : target === 'supermarket'
+          ? new THREE.Vector3(68.0, 0, -0.5)
+          : truck.parkPosition.clone();
+
+    driver.commandDriveTruckTo(dest, target, this);
+    if (!silent) this.audio.playCommand();
+    this.emitInspector();
+    return true;
+  }
+
+  public confirmTruckLoadOrder(
+    truckId: string,
+    order: Partial<Record<TruckCargoKey, number>>,
+    options?: { respectReserve?: boolean; silent?: boolean },
+  ): boolean {
+    const truck = this.findTruckById(truckId);
+    if (!truck || !truck.isAtLoadingBay()) {
+      if (!options?.silent) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          this.barn.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+          'Hãy lái Xe Tải vào Bãi Bốc Hàng trước!',
+          'warn',
+        );
+      }
+      return false;
+    }
+
+    // Clamp each item by actual Barn stock (minus reserveLimits when Sales automates)
+    const sanitized: Partial<Record<TruckCargoKey, number>> = {};
+    let totalRequested = 0;
+    for (const def of TRUCK_CARGO_ITEMS) {
+      const want = Math.max(0, Math.floor(order[def.key] ?? 0));
+      const keepMin = options?.respectReserve ? (this.reserveLimits[def.key] ?? 0) : 0;
+      const inBarn = Math.max(0, this.getBarnStockForTruckItem(def.key) - keepMin);
+      const count = Math.min(want, inBarn);
+      if (count > 0) {
+        sanitized[def.key] = count;
+        totalRequested += count;
+      }
+    }
+
+    if (totalRequested <= 0) {
+      if (!options?.silent) this.audio.playWarn();
+      return false;
+    }
+
+    const queued = truck.queueLoadOrder(sanitized);
+    if (queued <= 0) {
+      if (!options?.silent) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          truck.group.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
+          'Thùng Xe Tải đã đầy tối đa 20 đơn vị!',
+          'warn',
+        );
+      }
+      return false;
+    }
+
+    const dispatched = this.dispatchIdleLoadersForTruck(truck);
+    if (!options?.silent) {
+      this.audio.playCommand();
+      this.spawnFloatingText(
+        truck.group.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        dispatched > 0
+          ? `Đặt lệnh bốc ${queued} kiện (${dispatched} nhân sự đang ra kho bưng hàng)`
+          : `Đã đặt lệnh bốc ${queued} kiện — Chờ Nông dân / Công nhân rảnh bưng lên xe`,
+        'seed',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  private dispatchIdleLoadersForTruck(truck: Truck): number {
+    if (!truck.isAtLoadingBay() || !truck.hasPendingLoadOrder() || !truck.canLoad()) {
+      return 0;
+    }
+    const pureIdle = this.farmers.filter(
+      (f) =>
+        !f.isOnStrike &&
+        !f.attachedVehicle &&
+        f.taskState === 'idle' &&
+        !f.assignedPlotId &&
+        !f.assignedPenId &&
+        !f.assignedProcessorId &&
+        (f.profession === 'farmer' || f.profession === 'worker'),
+    );
+    const waitingWorkers = this.farmers.filter(
+      (f) =>
+        !f.isOnStrike &&
+        !f.attachedVehicle &&
+        f.profession === 'worker' &&
+        f.taskState === 'waitingProcInputs',
+    );
+
+    let count = 0;
+    for (const worker of [...pureIdle, ...waitingWorkers]) {
+      if (!truck.hasPendingLoadOrder() || !truck.canLoad()) break;
+      if (worker.commandLoadTruckCrate(truck, this)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private dispatchPendingTruckLoads(): void {
+    for (const v of this.vehicles) {
+      if (v instanceof Truck && v.isAtLoadingBay() && v.hasPendingLoadOrder() && v.canLoad()) {
+        const dispatched = this.dispatchIdleLoadersForTruck(v);
+        if (dispatched > 0) {
+          this.emitExpansion();
+          this.emitInspector();
+        }
+      }
+    }
+  }
+
+  public unloadTruckItemToBarn(truckId: string, item: TruckCargoKey, qty: number): boolean {
+    const truck = this.findTruckById(truckId);
+    if (!truck || !truck.isAtLoadingBay()) return false;
+    const removed = truck.unloadTruckItem(item, qty);
+    if (removed <= 0) return false;
+    this.refundBarnStockFromTruck(item, removed);
+    this.audio.playSelect();
+    this.emitExpansion();
+    return true;
+  }
+
+  public fulfillContractsFromTruck(truck: Truck): number {
+    if (!truck.isAtUnloadingZone()) return 0;
+
+    let completedContracts = 0;
+    let totalDeliveredGold = 0;
+    let totalBonusGold = 0;
+
+    for (const contract of this.supermarketContracts) {
+      if (contract.completed) continue;
+      for (const req of contract.requirements) {
+        const needed = req.required - req.delivered;
+        if (needed <= 0) continue;
+        const onTruck = truck.truckCargo[req.item] ?? 0;
+        if (onTruck <= 0) continue;
+
+        const take = truck.unloadTruckItem(req.item, Math.min(needed, onTruck));
+        if (take > 0) {
+          req.delivered += take;
+          const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
+          const unitPrice = def?.supermarketPrice ?? 20;
+          totalDeliveredGold += take * unitPrice;
+        }
+      }
+
+      const allDone = contract.requirements.every((r) => r.delivered >= r.required);
+      if (allDone) {
+        contract.completed = true;
+        completedContracts++;
+        totalBonusGold += contract.bonusGold;
+        this.recordFinance(
+          'income',
+          'supermarket_wholesale',
+          'Bán sỉ & Hợp đồng Siêu Thị',
+          contract.bonusGold,
+          `Thưởng hoàn thành ${contract.code} (${contract.title})`,
+        );
+      }
+    }
+
+    if (totalDeliveredGold > 0) {
+      this.gold += totalDeliveredGold;
+      this.recordFinance(
+        'income',
+        'supermarket_wholesale',
+        'Bán sỉ & Hợp đồng Siêu Thị',
+        totalDeliveredGold,
+        `Giao hàng theo hợp đồng B2B (+30%)`,
+      );
+    }
+
+    if (totalBonusGold > 0) {
+      this.gold += totalBonusGold;
+      this.supermarket.triggerPulse();
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 5.2, 0)),
+        `HOÀN THÀNH HỢP ĐỒNG! +${totalDeliveredGold + totalBonusGold}V (Thưởng +${totalBonusGold}V)`,
+        'gold',
+      );
+    } else if (totalDeliveredGold > 0) {
+      this.supermarket.triggerPulse();
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Giao hợp đồng +${totalDeliveredGold}V`,
+        'gold',
+      );
+    }
+
+    if (totalDeliveredGold > 0 || totalBonusGold > 0) {
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+      this.emitContracts();
+      this.emitExpansion();
+    }
+    return completedContracts;
+  }
+
+  public sellTruckWholesaleItem(truckId: string, item: TruckCargoKey, qty: number): boolean {
+    const truck = this.findTruckById(truckId);
+    if (!truck || !truck.isAtUnloadingZone()) {
+      this.audio.playWarn();
+      return false;
+    }
+    const sold = truck.unloadTruckItem(item, qty);
+    if (sold <= 0) return false;
+    const def = TRUCK_CARGO_ITEMS.find((d) => d.key === item);
+    const unitPrice = def?.supermarketPrice ?? 20;
+    const revenue = sold * unitPrice;
+    this.gold += revenue;
+    this.recordFinance(
+      'income',
+      'supermarket_wholesale',
+      'Bán sỉ & Hợp đồng Siêu Thị',
+      revenue,
+      `Bán sỉ ${sold} ${def?.label ?? item} (${unitPrice}V/đv)`,
+    );
+    this.supermarket.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.supermarket.group.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+      `+${revenue}V (${sold} ${def?.label ?? item} · Siêu Thị)`,
+      'gold',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitExpansion();
+    return true;
+  }
+
+  public sellAllTruckWholesale(truckId: string): boolean {
+    const truck = this.findTruckById(truckId);
+    if (!truck || !truck.isAtUnloadingZone()) {
+      this.audio.playWarn();
+      return false;
+    }
+
+    this.fulfillContractsFromTruck(truck);
+    const remaining = truck.unloadAllTruckCargo();
+    let totalGold = 0;
+    const parts: string[] = [];
+    for (const def of TRUCK_CARGO_ITEMS) {
+      const q = remaining[def.key] ?? 0;
+      if (q > 0) {
+        totalGold += q * def.supermarketPrice;
+        parts.push(`${q} ${def.label}`);
+      }
+    }
+
+    if (totalGold > 0) {
+      this.gold += totalGold;
+      this.recordFinance(
+        'income',
+        'supermarket_wholesale',
+        'Bán sỉ & Hợp đồng Siêu Thị',
+        totalGold,
+        parts.join(', '),
+      );
+      this.supermarket.triggerPulse();
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        `Bán sỉ Siêu Thị +${totalGold}V!`,
+        'gold',
+      );
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+      this.emitExpansion();
+      return true;
+    }
+    return false;
+  }
+
+  public hasActiveAccountant(): boolean {
+    return this.farmers.some((f) => f.profession === 'accountant' && !f.isOnStrike);
+  }
+
+  public openShop(shop: ServiceModalType): void {
+    this.callbacks.onOpenShop(shop);
+  }
+
+  public openLandExpansionModal(lotId: string): void {
+    this.callbacks.onOpenLandModal?.(lotId);
+    this.callbacks.onOpenShop('land_expansion');
+  }
+
+  public openPlannedPlotModal(plotId: string): void {
+    this.callbacks.onOpenLandModal?.(plotId);
+    this.callbacks.onOpenShop('land_expansion');
+  }
+
+  public openLivestockLotModal(lotId: string): void {
+    this.callbacks.onOpenLivestockLotModal?.(lotId);
+    this.callbacks.onOpenShop('livestock_lot');
+  }
+
+  public openFishPondModal(pondId: string): void {
+    const pond = this.findFishPondById(pondId);
+    if (pond) {
+      this.setSelectedFishPond(pond);
+      this.emitInspector();
+    }
+    this.callbacks.onOpenFishPondModal?.(pondId);
+    this.callbacks.onOpenShop('fish_pond');
+  }
+
+  public spawnFloatingText(worldPos: THREE.Vector3, text: string, tone: FloatingTextTone): void {
+    this.callbacks.onFloatingText(worldPos, text, tone);
+  }
+
+  public playSound(sound: 'plant' | 'harvest' | 'coin' | 'warn' | 'till' | 'hoe'): void {
+    if (sound === 'plant') this.audio.playPlant();
+    else if (sound === 'harvest') this.audio.playHarvest();
+    else if (sound === 'coin') this.audio.playCoin();
+    else if (sound === 'warn') this.audio.playWarn();
+    else if (sound === 'till') this.audio.playTillEnginePulse();
+    else if (sound === 'hoe') this.audio.playHoeStrike();
+  }
+
+  // --- Assignment & Direct Command Actions ---
+  public assignPlotTask(plotId: string, farmerId: string, cropType: CropType): boolean {
+    const plot = this.findPlotById(plotId);
+    const farmer = this.farmers.find((f) => f.id === farmerId);
+    if (!plot || !farmer) return false;
+    if (farmer.isOnStrike) {
+      this.audio.playWarn();
+      this.spawnFloatingText(farmer.getHeadWorldPosition(), 'Đang đình công — Cần trả nợ lương!', 'warn');
+      return false;
+    }
+
+    if (plot.assignedFarmerId && plot.assignedFarmerId !== farmer.id) {
+      const prev = this.farmers.find((f) => f.id === plot.assignedFarmerId);
+      if (prev) {
+        prev.clearAssignment(this);
+        prev.cancelAction();
+      }
+    }
+
+    farmer.assignToPlot(plot, cropType, this);
+    this.audio.playCommand();
+    this.spawnFloatingText(
+      plot.position.clone().add(new THREE.Vector3(0, 2.1, 0)),
+      `${farmer.name} -> ${CROP_CONFIG[cropType].label}`,
+      'farmer',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitInspector();
+    return true;
+  }
+
+  public clearPlotAssignment(plotId: string): void {
+    const plot = this.findPlotById(plotId);
+    if (!plot) return;
+    if (plot.assignedFarmerId) {
+      const f = this.farmers.find((item) => item.id === plot.assignedFarmerId);
+      if (f) {
+        f.clearAssignment(this);
+        f.cancelAction();
+      }
+    }
+    plot.assignedFarmerId = null;
+    this.emitInspector();
+  }
+
+  public selectPlotById(plotId: string): void {
+    const plot = plotId ? this.findPlotById(plotId) : null;
+    this.setSelectedPlot(plot);
+    this.emitInspector();
+  }
+
+  public assignPenTask(penId: string, farmerId: string): boolean {
+    const pen = this.findPenById(penId);
+    const farmer = this.farmers.find((f) => f.id === farmerId);
+    if (!pen || !farmer) return false;
+    if (pen.progressionLocked) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pen.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `${pen.label} mở khóa ở Trang trại Lv.${pen.requiredFarmLevel}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (pen.bankLocked) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pen.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `${pen.label} đang bị Ngân Hàng niêm phong!`,
+        'warn',
+      );
+      return false;
+    }
+    if (farmer.isOnStrike) {
+      this.audio.playWarn();
+      this.spawnFloatingText(farmer.getHeadWorldPosition(), 'Đang đình công — Cần trả nợ lương!', 'warn');
+      return false;
+    }
+
+    if (pen.assignedFarmerId && pen.assignedFarmerId !== farmer.id) {
+      const prev = this.farmers.find((f) => f.id === pen.assignedFarmerId);
+      if (prev) {
+        prev.clearAssignment(this);
+        prev.cancelAction();
+      }
+    }
+
+    farmer.assignToPen(pen, this);
+    this.audio.playCommand();
+    this.spawnFloatingText(
+      pen.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `${farmer.name} -> ${pen.label}`,
+      'farmer',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitInspector();
+    return true;
+  }
+
+  public clearPenAssignment(penId: string): void {
+    const pen = this.findPenById(penId);
+    if (!pen) return;
+    if (pen.assignedFarmerId) {
+      const f = this.farmers.find((item) => item.id === pen.assignedFarmerId);
+      if (f) {
+        f.clearAssignment(this);
+        f.cancelAction();
+      }
+    }
+    pen.assignedFarmerId = null;
+    this.emitInspector();
+  }
+
+  public selectPenById(penId: string): void {
+    const pen = penId ? this.findPenById(penId) : null;
+    this.setSelectedPen(pen);
+    this.emitInspector();
+  }
+
+  public assignProcessorTask(
+    processorId: string,
+    workerId: string,
+    recipeId?: ProcessingRecipeId,
+  ): boolean {
+    const proc = this.findProcessorById(processorId);
+    const worker = this.farmers.find((f) => f.id === workerId);
+    if (!proc || !worker) return false;
+    if (proc.progressionLocked) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        proc.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        `Khu Chế Biến mở khóa ở Trang trại Lv.${proc.requiredFarmLevel} (800 EXP)!`,
+        'warn',
+      );
+      return false;
+    }
+    if (worker.isOnStrike) {
+      this.audio.playWarn();
+      this.spawnFloatingText(worker.getHeadWorldPosition(), 'Đang đình công — Cần trả nợ lương!', 'warn');
+      return false;
+    }
+    if (worker.profession !== 'worker') {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        worker.getHeadWorldPosition(),
+        'Chỉ Công nhân xưởng mới vận hành được máy!',
+        'warn',
+      );
+      return false;
+    }
+
+    if (recipeId) {
+      proc.setRecipe(recipeId);
+    }
+
+    if (!proc.hasWorker(worker.id) && proc.isFull()) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        proc.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        `Xưởng đã đạt tối đa ${MAX_WORKERS_PER_PLANT}/${MAX_WORKERS_PER_PLANT} Công nhân!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const ok = worker.assignToProcessor(proc, this);
+    if (!ok) return false;
+
+    this.audio.playCommand();
+    this.spawnFloatingText(
+      proc.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+      `${worker.name} -> ${proc.label} (${proc.assignedWorkerIds.length}/${MAX_WORKERS_PER_PLANT})`,
+      'farmer',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitInspector();
+    return true;
+  }
+
+  public setProcessorRecipe(processorId: string, recipeId: ProcessingRecipeId): void {
+    const proc = this.findProcessorById(processorId);
+    if (!proc || proc.progressionLocked) return;
+    proc.setRecipe(recipeId);
+    for (const wid of proc.assignedWorkerIds) {
+      const worker = this.farmers.find((f) => f.id === wid);
+      if (worker && worker.taskState === 'waitingProcInputs') {
+        worker.advanceProcessorPipeline(proc, this);
+      }
+    }
+    this.skipSaveOnUnload = false;
+    this.emitInspector();
+  }
+
+  public clearProcessorAssignment(processorId: string, workerId?: string): void {
+    const proc = this.findProcessorById(processorId);
+    if (!proc) return;
+    const idsToRemove = workerId ? [workerId] : [...proc.assignedWorkerIds];
+    for (const wid of idsToRemove) {
+      const w = this.farmers.find((item) => item.id === wid);
+      if (w) {
+        w.clearAssignment(this);
+        w.cancelAction();
+      } else {
+        proc.removeWorker(wid);
+      }
+    }
+    if (proc.assignedWorkerIds.length === 0) {
+      proc.setWorkerWaitingInputs(false);
+    }
+    this.skipSaveOnUnload = false;
+    this.emitInspector();
+  }
+
+  public selectProcessorById(processorId: string): void {
+    const proc = processorId ? this.findProcessorById(processorId) : null;
+    this.setSelectedProcessor(proc);
+    this.emitInspector();
+  }
+
+  public commandTractorPlowSelected(plotId?: string): void {
+    const driver = this.selectedUnits.find(
+      (u): u is Farmer => u instanceof Farmer && u.attachedVehicle?.type === 'tractor',
+    );
+    if (!driver) return;
+    if (driver.isOnStrike) {
+      this.audio.playWarn();
+      this.spawnFloatingText(driver.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+      return;
+    }
+    const requestedPlot = plotId ? this.findPlotById(plotId) : null;
+    const targetPlot =
+      (requestedPlot && !requestedPlot.locked ? requestedPlot : null) ??
+      this.findNearestEmptyPlot(driver.getPosition()) ??
+      this.plots.find((p) => !p.locked) ??
+      null;
+    if (!targetPlot) return;
+    const rowPlots = this.findRowPlotsForPlot(targetPlot).filter(
+      (p) => !p.locked && (p.state === 'UNPLOWED' || p.state === 'PLOWED'),
+    );
+    if (rowPlots.length === 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(driver.getHeadWorldPosition(), 'Dãy ruộng đã có cây trồng!', 'warn');
+      return;
+    }
+    driver.commandTractorPlowRow(rowPlots, this.activeSeedType, this);
+    this.audio.playCommand();
+    this.emitInspector();
+  }
+
+  public commandSelectedDriverHaul(): void {
+    const driver =
+      this.selectedUnits.find((u): u is Farmer => u instanceof Farmer && u.profession === 'driver') ??
+      this.farmers.find((f) => f.profession === 'driver' && !f.isOnStrike);
+    if (!driver) {
+      this.audio.playWarn();
+      return;
+    }
+    if (driver.isOnStrike) {
+      this.audio.playWarn();
+      this.spawnFloatingText(driver.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+      return;
+    }
+    driver.commandAutoHaulToMarket(this);
+    this.audio.playCommand();
+    this.emitInspector();
+  }
+
+  // --- Barn & Labor Center Staff Hiring ---
+  public hireFarmer(): boolean {
+    return this.hireStaff('farmer', 'barn');
+  }
+
+  public hireStaff(
+    profession: ProfessionType,
+    source: 'barn' | 'labor_center' = 'labor_center',
+  ): boolean {
+    const cfg = PROFESSION_CONFIG[profession];
+    const building = source === 'barn' ? this.barn : this.laborCenter;
+    const farmLv = this.getFarmLevel();
+
+    if (profession === 'manager' && farmLv < 2) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Quản lý trang trại mở khóa ở Trang trại Lv.2 (100 EXP)!',
+        'warn',
+      );
+      return false;
+    }
+    if (profession === 'sales' && farmLv < 3) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Nhân viên bán hàng mở khóa ở Trang trại Lv.3 (350 EXP)!',
+        'warn',
+      );
+      return false;
+    }
+    if ((profession === 'worker' || profession === 'driver') && farmLv < 4) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `${cfg.label} mở khóa ở Trang trại Lv.4 (800 EXP)!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const offer =
+      profession === 'farmer' || profession === 'worker'
+        ? this.hireCandidates[profession]
+        : null;
+    const cost = offer ? offer.brokerageFee : cfg.brokerageFee;
+    const dailyWage = offer ? offer.dailyWage : cfg.dailyWage;
+    const initialLevel = offer ? offer.level : 1;
+
+    const currentManagers = this.farmers.filter((f) => f.profession === 'manager');
+    if (profession === 'manager' && currentManagers.length >= MANAGER_MAX_COUNT) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Trang trại chỉ tuyển tối đa ${MANAGER_MAX_COUNT} Quản lý!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const currentSales = this.farmers.filter((f) => f.profession === 'sales');
+    if (profession === 'sales' && currentSales.length >= SALES_MAX_COUNT) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Trang trại chỉ tuyển tối đa ${SALES_MAX_COUNT} Nhân viên bán hàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${cost} Vàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    this.recordFinance(
+      'expense',
+      'wages',
+      'Tuyển nhân sự',
+      cost,
+      `Tuyển ${cfg.label}${isLeveledProfession(profession) ? ` Lv.${initialLevel}` : ''} (${dailyWage}V/ngày)`,
+    );
+
+    const seq = this.nextFarmerSeq++;
+    const offsetAngle = (this.farmers.length * 0.9) % (Math.PI * 2);
+    const spawnPos = building.interactPoint
+      .clone()
+      .add(new THREE.Vector3(Math.cos(offsetAngle) * 1.4, 0, Math.sin(offsetAngle) * 1.4));
+    const displayName = `${cfg.label} #${seq}`;
+    const staff = new Farmer(
+      `farmer-${seq}`,
+      spawnPos,
+      displayName,
+      profession,
+      initialLevel,
+      getUnitXpForLevel(initialLevel),
+      dailyWage,
+    );
+    staff.navGrid = this.navGrid;
+
+    if (profession === 'manager') {
+      // Assign least-covered zone automatically
+      let bestZone: ManagerZone = MANAGER_ZONE_ORDER[0];
+      let bestCount = Infinity;
+      for (const z of MANAGER_ZONE_ORDER) {
+        const cnt = currentManagers.filter((m) => m.managerZone === z).length;
+        if (cnt < bestCount) {
+          bestCount = cnt;
+          bestZone = z;
+        }
+      }
+      staff.managerZone = bestZone;
+    }
+
+    staff.setOnStrike(this.isOnStrike);
+    this.farmers.push(staff);
+    this.units.push(staff);
+    this.scene.add(staff.group);
+
+    if (profession === 'farmer' || profession === 'worker') {
+      this.hireCandidates[profession] = this.rollCandidate(profession);
+      this.emitCandidates();
+    }
+
+    if (!this.isOnStrike && profession === 'accountant') {
+      staff.commandGoToAccountantDesk(this);
+    } else if (!this.isOnStrike && profession === 'manager') {
+      staff.commandManagerStartPatrol(this);
+    } else if (!this.isOnStrike && profession === 'sales') {
+      staff.commandSalesStartWork(this);
+    }
+
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitFinance();
+    this.emitBank();
+    this.emitInspector();
+    this.spawnFloatingText(
+      spawnPos.clone().add(new THREE.Vector3(0, 2.5, 0)),
+      `+1 ${cfg.label}${
+        profession === 'manager'
+          ? ` (${MANAGER_ZONE_LABELS[staff.managerZone]})`
+          : isLeveledProfession(profession)
+            ? ` Lv.${initialLevel}`
+            : ''
+      } (-${cost}V)`,
+      'farmer',
+    );
+    return true;
+  }
+
+  // --- HR Management: Focus Camera & Employee Dismissal ---
+  public focusFarmer(farmerId: string): boolean {
+    const farmer = this.farmers.find((f) => f.id === farmerId);
+    if (!farmer) return false;
+    const pos = farmer.getPosition();
+    this.camTargetDesired.set(pos.x, 0, pos.z);
+    this.clampCameraTarget();
+    this.camDistDesired = Math.min(this.camDistDesired, 24);
+    this.setSelectedPlot(null);
+    this.setSelectedPen(null);
+    this.setSelectedProcessor(null);
+    this.setSelection([farmer]);
+    this.audio.playSelect();
+    return true;
+  }
+
+  public getProratedDismissalWage(farmerId: string): number {
+    const farmer = this.farmers.find((f) => f.id === farmerId);
+    if (!farmer) return 0;
+    const ratio = THREE.MathUtils.clamp(this.dayElapsed / DAY_DURATION, 0, 1);
+    return Math.round(farmer.dailyWage * ratio);
+  }
+
+  public dismissFarmer(farmerId: string): boolean {
+    const idx = this.farmers.findIndex((f) => f.id === farmerId);
+    if (idx === -1) return false;
+    const farmer = this.farmers[idx];
+
+    if (this.isOnStrike || this.wageDebt > 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        farmer.getHeadWorldPosition(),
+        `Đang nợ lương ${this.wageDebt}V — Trả đủ nợ trước khi thanh lý!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const severance = this.getProratedDismissalWage(farmerId);
+    if (this.gold < severance) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        farmer.getHeadWorldPosition(),
+        `Cần ${severance} Vàng trả lương dở dang!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= severance;
+    if (severance > 0) {
+      this.recordFinance(
+        'expense',
+        'wages',
+        'Thanh lý nhân sự',
+        severance,
+        `Thanh lý ${farmer.name} (Lương dở dang Ngày ${this.gameDay})`,
+      );
+    }
+
+    // Immediately remove from active payroll, roster, and selection
+    this.farmers.splice(idx, 1);
+    const unitIdx = this.units.findIndex((u) => u.id === farmer.id);
+    if (unitIdx !== -1) this.units.splice(unitIdx, 1);
+    const nextSel = this.selectedUnits.filter((u) => u.id !== farmer.id);
+    if (nextSel.length !== this.selectedUnits.length) {
+      this.setSelection(nextSel);
+    }
+
+    this.leavingFarmers.push(farmer);
+    farmer.beginDismissal(this);
+
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      farmer.getHeadWorldPosition(),
+      severance > 0 ? `Thanh lý ${farmer.name} (-${severance}V)` : `Thanh lý ${farmer.name}`,
+      'warn',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitBank();
+    this.emitExpansion();
+    this.emitSelection();
+    this.emitInspector();
+    return true;
+  }
+
+  // --- Vehicle Purchase & Rental ---
+  private computeNextVehicleParkSpot(type: VehicleType = 'wheelbarrow'): THREE.Vector3 {
+    if (type === 'truck') {
+      const truckIdx = this.vehicles.filter((v) => v.type === 'truck').length;
+      return new THREE.Vector3(49.0 + (truckIdx % 3) * 3.0, 0, 2.6);
+    }
+    const smallIdx = this.vehicles.filter((v) => v.type !== 'truck').length;
+    return new THREE.Vector3(
+      12.2 + (smallIdx % 3) * 2.2,
+      0,
+      -3.4 - Math.floor(smallIdx / 3) * 2.4,
+    );
+  }
+
+  public buyWheelbarrow(): boolean {
+    return this.acquireVehicle('wheelbarrow', 'buy', 'barn');
+  }
+
+  public acquireVehicle(
+    type: VehicleType,
+    mode: 'buy' | 'rent',
+    source: 'barn' | 'agri_center' | 'transport_company' = 'agri_center',
+  ): boolean {
+    const anchor =
+      source === 'barn'
+        ? this.barn
+        : source === 'transport_company'
+          ? this.transportCompany
+          : this.agriCenter;
+    if (type === 'truck' && this.getFarmLevel() < 4) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        'Công ty Vận Tải mở khóa ở Trang trại Lv.4 (800 EXP)!',
+        'warn',
+      );
+      return false;
+    }
+    const rawCost =
+      type === 'truck'
+        ? mode === 'buy'
+          ? SUPPLY_PRICES.truck
+          : SUPPLY_PRICES.truckRentDaily
+        : type === 'tractor'
+          ? mode === 'buy'
+            ? SUPPLY_PRICES.tractor
+            : SUPPLY_PRICES.tractorRentDaily
+          : type === 'tiller'
+            ? mode === 'buy'
+              ? SUPPLY_PRICES.tiller
+              : SUPPLY_PRICES.tillerRentDaily
+            : mode === 'buy'
+              ? SUPPLY_PRICES.wheelbarrow
+              : SUPPLY_PRICES.wheelbarrowRentDaily;
+    const discount =
+      mode === 'rent' && this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const upfrontCost = Math.round(rawCost * discount);
+    const dailyRent =
+      mode === 'rent'
+        ? type === 'truck'
+          ? SUPPLY_PRICES.truckRentDaily
+          : type === 'tractor'
+            ? SUPPLY_PRICES.tractorRentDaily
+            : type === 'tiller'
+              ? SUPPLY_PRICES.tillerRentDaily
+              : SUPPLY_PRICES.wheelbarrowRentDaily
+        : 0;
+
+    if (this.gold < upfrontCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${upfrontCost} Vàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= upfrontCost;
+    const parkPos = this.computeNextVehicleParkSpot(type);
+    const id = `vehicle-${this.nextVehicleSeq++}`;
+    const vehicle =
+      type === 'truck'
+        ? new Truck(id, parkPos, Math.PI, mode === 'rent', dailyRent)
+        : type === 'tractor'
+          ? new MiniTractor(id, parkPos, 0.2, mode === 'rent', dailyRent)
+          : type === 'tiller'
+            ? new HandTiller(id, parkPos, 0.2, mode === 'rent', dailyRent)
+            : new Wheelbarrow(id, parkPos, 0.2, mode === 'rent', dailyRent);
+
+    this.vehicles.push(vehicle);
+    this.scene.add(vehicle.group);
+    if (vehicle instanceof Truck) {
+      this.selectTruckById(vehicle.id);
+    }
+
+    this.recordFinance(
+      'expense',
+      mode === 'buy' ? 'supplies_livestock' : 'vehicle_rent',
+      mode === 'buy' ? 'Mua máy móc / Xe' : 'Chi phí thuê máy móc/xe cộ',
+      upfrontCost,
+      `${vehicle.name}${mode === 'rent' ? ` (${dailyRent}V/ngày)` : ''}`,
+    );
+
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.spawnFloatingText(
+      parkPos.clone().add(new THREE.Vector3(0, 2.4, 0)),
+      `+1 ${vehicle.name} (-${upfrontCost}V)`,
+      'farmer',
+    );
+    return true;
+  }
+
+  public returnRentedVehicle(vehicleId: string): boolean {
+    const idx = this.vehicles.findIndex((v) => v.id === vehicleId && v.isRented);
+    if (idx === -1) return false;
+    const vehicle = this.vehicles[idx];
+    if (vehicle.impounded) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        vehicle.group.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        'Máy đang bị Ngân Hàng tạm giữ — Trả nợ trước!',
+        'warn',
+      );
+      return false;
+    }
+
+    if (vehicle instanceof Truck) {
+      const cargoMap = vehicle.unloadAllTruckCargo();
+      for (const def of TRUCK_CARGO_ITEMS) {
+        const qty = cargoMap[def.key] ?? 0;
+        if (qty > 0) this.refundBarnStockFromTruck(def.key, qty);
+      }
+      if (this.selectedTruckId === vehicle.id) {
+        this.selectTruckById(null);
+      }
+    } else {
+      const cargo = vehicle.unloadAll();
+      if (cargo.wheat > 0 || cargo.corn > 0) {
+        this.depositCrops(cargo.wheat, cargo.corn);
+      }
+    }
+
+    if (vehicle.driverId) {
+      const driver = this.farmers.find((f) => f.id === vehicle.driverId);
+      if (driver) {
+        driver.detachVehicle();
+        driver.taskState = 'idle';
+        driver.activity = 'idle';
+      }
+    }
+
+    this.scene.remove(vehicle.group);
+    this.vehicles.splice(idx, 1);
+
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      (vehicle.type === 'truck' ? this.transportCompany : this.agriCenter).group.position
+        .clone()
+        .add(new THREE.Vector3(0, 4.0, 0)),
+      `Đã trả ${vehicle.name} (Ngưng phí ngày mai)`,
+      'seed',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitSelection();
+    this.emitInspector();
+    return true;
+  }
+
+  // --- Land Planning: Single FarmPlots, 6 West LivestockLots & Lv.1-4 Pens, 2 South FishPonds ---
+  private buildLivestockLotSummaries(): LivestockLotSummary[] {
+    return this.livestockLots.map((lot) => ({
+      id: lot.id,
+      label: lot.label,
+      status: lot.status,
+      rentDaily: LIVESTOCK_LOT_RENT_DAILY,
+      buyPrice: LIVESTOCK_LOT_BUY_PRICE,
+      penId: lot.pen?.id ?? null,
+      penType: lot.pen?.type ?? null,
+      penLevel: lot.pen?.level ?? null,
+      animalCount: lot.pen?.animalCount ?? 0,
+      maxAnimals: lot.pen?.getMaxAnimals() ?? 0,
+    }));
+  }
+
+  private buildFishPondSummary(pond: FishPond): FishPondSummary {
+    const assigned = pond.assignedFarmerId
+      ? this.farmers.find((f) => f.id === pond.assignedFarmerId) ?? null
+      : null;
+    return {
+      id: pond.id,
+      label: pond.label,
+      status: pond.status,
+      isDug: pond.isDug,
+      progressionLocked: pond.progressionLocked,
+      requiredFarmLevel: FISH_POND_REQUIRED_LEVEL,
+      rentDaily: FISH_LOT_RENT_DAILY,
+      buyPrice: FISH_LOT_BUY_PRICE,
+      digCost: FISH_POND_DIG_COST,
+      species: pond.species,
+      fishCount: pond.fishCount,
+      maxFish: MAX_FISH_PER_POND,
+      needsFeed: pond.needsFeed,
+      readyToHarvest: pond.readyToHarvest,
+      growthTimer: pond.growthTimer,
+      growDuration: FISH_CONFIG[pond.species].growDuration,
+      assignedFarmerId: pond.assignedFarmerId,
+      assignedFarmerName: assigned?.name ?? null,
+      statusText: pond.getStatusText(),
+    };
+  }
+
+  private emitExpansion(): void {
+    if (!this.callbacks.onExpansionChange) return;
+    const vehicles: VehicleSummary[] = this.vehicles.map((v) => {
+      const driver = v.driverId ? this.farmers.find((f) => f.id === v.driverId) : null;
+      const summary: VehicleSummary = {
+        id: v.id,
+        type: v.type,
+        name: v.name,
+        capacity: v.capacity,
+        isRented: v.isRented,
+        dailyRent: v.dailyRent,
+        impounded: v.impounded,
+        driverId: v.driverId,
+        driverName: driver?.name ?? null,
+      };
+      if (v instanceof Truck) {
+        summary.paintColor = v.paintColor;
+        summary.totalCargo = v.getTotalCargo();
+        summary.pendingLoadTotal = v.getPendingLoadTotal();
+        summary.atLoadingBay = v.isAtLoadingBay();
+        summary.atUnloadingZone = v.isAtUnloadingZone();
+        summary.truckCargo = { ...v.truckCargo };
+        summary.pendingLoadOrder = { ...v.pendingLoadOrder };
+      }
+      return summary;
+    });
+    this.callbacks.onExpansionChange(
+      [],
+      vehicles,
+      this.buildLivestockLotSummaries(),
+      this.fishPonds.map((p) => this.buildFishPondSummary(p)),
+    );
+  }
+
+  public getUnlockedPlotCount(): number {
+    return this.plots.filter((p) => !p.locked).length;
+  }
+
+  public rentSinglePlot(plotId: string): boolean {
+    const plot = this.findPlotById(plotId);
+    if (!plot || plot.ownershipStatus !== 'locked') return false;
+
+    const lv = this.getFarmLevel();
+    const maxPlots = getMaxFarmPlotsForLevel(lv);
+    if (this.getUnlockedPlotCount() >= maxPlots) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        `Trang trại Lv.${lv} chỉ sở hữu tối đa ${maxPlots} ô đất!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const cost = Math.round(PLOT_RENT_DAILY * factor);
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        `Cần ${cost} Vàng để thuê ${plot.label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    plot.setOwnershipStatus('rented');
+    this.recordFinance(
+      'expense',
+      'land_rent',
+      'Tiền thuê đất',
+      cost,
+      `Thuê ${plot.label} (${PLOT_RENT_DAILY}V/ngày)`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+      `Thuê ${plot.label} (-${cost}V)`,
+      'seed',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitInspector();
+    return true;
+  }
+
+  public buySinglePlot(plotId: string): boolean {
+    const plot = this.findPlotById(plotId);
+    if (!plot || plot.ownershipStatus === 'owned') return false;
+
+    const lv = this.getFarmLevel();
+    const maxPlots = getMaxFarmPlotsForLevel(lv);
+    if (plot.ownershipStatus === 'locked' && this.getUnlockedPlotCount() >= maxPlots) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        `Trang trại Lv.${lv} chỉ sở hữu tối đa ${maxPlots} ô đất!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const cost = PLOT_BUY_PRICE;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        `Cần ${cost.toLocaleString()} Vàng để mua đứt ${plot.label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    plot.setOwnershipStatus('owned');
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Mua đất mở rộng',
+      cost,
+      `Mua vĩnh viễn ${plot.label}`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      plot.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+      `Sở hữu vĩnh viễn ${plot.label}!`,
+      'gold',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitInspector();
+    return true;
+  }
+
+  public releaseRentedPlot(plotId: string): boolean {
+    const plot = this.findPlotById(plotId);
+    if (!plot || plot.isStarter || plot.ownershipStatus !== 'rented') return false;
+
+    if (plot.assignedFarmerId) {
+      const f = this.farmers.find((item) => item.id === plot.assignedFarmerId);
+      if (f) {
+        f.clearAssignment(this);
+        f.cancelAction();
+      }
+    }
+    if (this.selectedPlot?.id === plot.id) {
+      this.setSelectedPlot(null);
+    }
+    plot.reset();
+    plot.setOwnershipStatus('locked');
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      plot.position.clone().add(new THREE.Vector3(0, 2.0, 0)),
+      `Đã trả ${plot.label} (Ngưng phí thuê)`,
+      'warn',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitInspector();
+    return true;
+  }
+
+  public rentLivestockLot(lotId: string): boolean {
+    const lot = this.livestockLots.find((l) => l.id === lotId);
+    if (!lot || lot.status !== 'locked') return false;
+
+    const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const cost = Math.round(LIVESTOCK_LOT_RENT_DAILY * factor);
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Cần ${cost} Vàng để thuê ${lot.label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    lot.setStatus('rented');
+    this.syncAllLotsNavGrid();
+    this.recordFinance(
+      'expense',
+      'land_rent',
+      'Tiền thuê đất',
+      cost,
+      `Thuê ${lot.label} (${LIVESTOCK_LOT_RENT_DAILY}V/ngày)`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `Đã thuê ${lot.label}! Chọn xây Chuồng Gà / Bò`,
+      'seed',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public buyLivestockLot(lotId: string): boolean {
+    const lot = this.livestockLots.find((l) => l.id === lotId);
+    if (!lot || lot.status === 'owned') return false;
+
+    const cost = LIVESTOCK_LOT_BUY_PRICE;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Cần ${cost.toLocaleString()} Vàng để mua đứt ${lot.label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    lot.setStatus('owned');
+    this.syncAllLotsNavGrid();
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Mua đất mở rộng',
+      cost,
+      `Mua vĩnh viễn ${lot.label}`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `Sở hữu vĩnh viễn ${lot.label}!`,
+      'gold',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public releaseLivestockLot(lotId: string): boolean {
+    const lot = this.livestockLots.find((l) => l.id === lotId);
+    if (!lot || lot.status !== 'rented') return false;
+
+    if (lot.pen) {
+      if (lot.pen.bankLocked) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+          `${lot.pen.label} đang bị Ngân hàng niêm phong!`,
+          'warn',
+        );
+        return false;
+      }
+      if (lot.pen.animalCount > 0) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+          `Chuồng vẫn đang nuôi ${lot.pen.animalCount} con!`,
+          'warn',
+        );
+        return false;
+      }
+      if (lot.pen.assignedFarmerId) {
+        const f = this.farmers.find((item) => item.id === lot.pen!.assignedFarmerId);
+        if (f) {
+          f.clearAssignment(this);
+          f.cancelAction();
+        }
+      }
+      if (this.selectedPen?.id === lot.pen.id) {
+        this.setSelectedPen(null);
+      }
+      const oldPen = lot.pen;
+      lot.detachPen();
+      this.scene.remove(oldPen.group);
+      oldPen.dispose();
+    }
+
+    lot.setStatus('locked');
+    this.syncAllLotsNavGrid();
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      lot.center.clone().add(new THREE.Vector3(0, 2.6, 0)),
+      `Đã trả ${lot.label} (Ngưng phí thuê)`,
+      'warn',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public buildPenOnLivestockLot(lotId: string, penType: PenType): boolean {
+    const lot = this.livestockLots.find((l) => l.id === lotId);
+    if (!lot || lot.status === 'locked' || lot.pen) return false;
+
+    const reqLv = PEN_REQUIRED_FARM_LEVEL[penType];
+    if (this.getFarmLevel() < reqLv) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `${LIVESTOCK_CONFIG[penType].label} mở khóa ở Trang trại Lv.${reqLv}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const cost = PEN_BUILD_COST[penType];
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        lot.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Cần ${cost} Vàng để xây ${LIVESTOCK_CONFIG[penType].label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    const lotIdx = lot.id.split('-').pop() ?? String(this.nextPenSeq);
+    const penId = `pen-${this.nextPenSeq++}`;
+    const customLabel = `${LIVESTOCK_CONFIG[penType].label} #${lotIdx}`;
+    const pen = new LivestockPen(penId, penType, lot.center, {
+      lotId: lot.id,
+      gateSide: lot.gateSide,
+      level: 1,
+      customLabel,
+    });
+    pen.setProgressionLocked(this.getFarmLevel() < pen.requiredFarmLevel);
+    this.scene.add(pen.group);
+    lot.attachPen(pen);
+    this.syncAllLotsNavGrid();
+    this.setSelectedPen(pen);
+
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Xây chuồng chăn nuôi',
+      cost,
+      `Xây ${customLabel} (Cấp 1 · Tối đa 5 con)`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      lot.center.clone().add(new THREE.Vector3(0, 3.0, 0)),
+      `Đã xây ${customLabel} (-${cost}V)!`,
+      'seed',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public upgradeLivestockPen(penId: string): boolean {
+    const pen = this.findPenById(penId);
+    if (!pen) return false;
+    if (pen.bankLocked) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pen.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
+        `${pen.label} đang bị Ngân hàng niêm phong!`,
+        'warn',
+      );
+      return false;
+    }
+    const nextCost = pen.getNextUpgradeCost();
+    if (!pen.canUpgrade() || nextCost === null) return false;
+
+    if (this.gold < nextCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pen.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
+        `Cần ${nextCost} Vàng để nâng cấp ${pen.label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= nextCost;
+    const upgraded = pen.upgradeLevel();
+    if (!upgraded) return false;
+
+    const nextMax = pen.getMaxAnimals();
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Nâng cấp chuồng trại',
+      nextCost,
+      `Nâng cấp ${pen.label} lên Cấp ${pen.level} (Tối đa ${nextMax} con)`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      pen.position.clone().add(new THREE.Vector3(0, 3.4, 0)),
+      `${pen.label} lên Cấp ${pen.level} (Max ${nextMax} con)!`,
+      'gold',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public rentFishPondLot(pondId: string): boolean {
+    const pond = this.findFishPondById(pondId);
+    if (!pond || pond.status !== 'locked') return false;
+    if (this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Ao nuôi cá mở khóa ở Trang trại Cấp ${FISH_POND_REQUIRED_LEVEL}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const cost = Math.round(FISH_LOT_RENT_DAILY * factor);
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Cần ${cost} Vàng để thuê ${pond.label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    pond.setStatus('rented');
+    this.syncAllLotsNavGrid();
+    this.recordFinance(
+      'expense',
+      'land_rent',
+      'Tiền thuê đất',
+      cost,
+      `Thuê ${pond.label} (${FISH_LOT_RENT_DAILY}V/ngày)`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `Thuê ${pond.label} (-${cost}V) — Sẵn sàng Đào Ao!`,
+      'water',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public buyFishPondLot(pondId: string): boolean {
+    const pond = this.findFishPondById(pondId);
+    if (!pond || pond.status === 'owned') return false;
+    if (this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Ao nuôi cá mở khóa ở Trang trại Cấp ${FISH_POND_REQUIRED_LEVEL}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const cost = FISH_LOT_BUY_PRICE;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Cần ${cost.toLocaleString()} Vàng để mua đứt ${pond.label}!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    pond.setStatus('owned');
+    this.syncAllLotsNavGrid();
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Mua đất mở rộng',
+      cost,
+      `Mua vĩnh viễn ${pond.label}`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `Sở hữu vĩnh viễn ${pond.label}!`,
+      'gold',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public releaseFishPondLot(pondId: string): boolean {
+    const pond = this.findFishPondById(pondId);
+    if (!pond || pond.status !== 'rented') return false;
+    if (pond.fishCount > 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Hãy thu hoạch hết ${pond.fishCount} con cá trước khi trả lô!`,
+        'warn',
+      );
+      return false;
+    }
+    if (pond.assignedFarmerId) {
+      const f = this.farmers.find((item) => item.id === pond.assignedFarmerId);
+      if (f) {
+        f.clearAssignment(this);
+        f.cancelAction();
+      }
+    }
+    pond.setStatus('locked');
+    this.syncAllLotsNavGrid();
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 2.6, 0)),
+      `Đã trả ${pond.label} (Ngưng phí thuê)`,
+      'warn',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public digFishPond(pondId: string): boolean {
+    const pond = this.findFishPondById(pondId);
+    if (!pond || pond.status === 'locked' || pond.isDug) return false;
+    if (this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) {
+      this.audio.playWarn();
+      return false;
+    }
+    if (this.gold < FISH_POND_DIG_COST) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Cần ${FISH_POND_DIG_COST} Vàng để Đào Ao Cá!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= FISH_POND_DIG_COST;
+    pond.digPond();
+    this.syncAllLotsNavGrid();
+    this.setSelectedFishPond(pond);
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Đào ao nuôi cá',
+      FISH_POND_DIG_COST,
+      `Đào ${pond.label}`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 3.0, 0)),
+      `Đã đào ${pond.label}! Thả cá giống ngay`,
+      'water',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public changeFishPondSpecies(pondId: string, species: FishSpecies): boolean {
+    const pond = this.findFishPondById(pondId);
+    if (!pond) return false;
+    if (!pond.setSpecies(species)) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        'Hãy thu hoạch hết cá cũ trước khi đổi giống cá!',
+        'warn',
+      );
+      return false;
+    }
+    this.audio.playSelect();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public buyFishFry(pondId: string, species: FishSpecies, quantity = 1): boolean {
+    const pond = this.findFishPondById(pondId);
+    if (!pond || pond.progressionLocked || pond.status === 'locked' || !pond.isDug) {
+      this.audio.playWarn();
+      return false;
+    }
+    if (pond.fishCount > 0 && pond.species !== species) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Ao đang nuôi ${FISH_CONFIG[pond.species].label} — Thu hoạch hết trước khi đổi loại!`,
+        'warn',
+      );
+      return false;
+    }
+    if (pond.fishCount === 0) {
+      pond.setSpecies(species);
+    }
+
+    const room = MAX_FISH_PER_POND - pond.fishCount;
+    const actualQty = Math.min(quantity, room);
+    if (actualQty <= 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `${pond.label} đã đầy (${MAX_FISH_PER_POND} con)!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const cfg = FISH_CONFIG[species];
+    const totalCost = cfg.fryCost * actualQty;
+    if (this.gold < totalCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        `Cần ${totalCost} Vàng mua cá giống!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= totalCost;
+    pond.addFish(actualQty);
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Mua cá giống',
+      totalCost,
+      `+${actualQty} ${cfg.label} giống vào ${pond.label}`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `+${actualQty} ${cfg.label} (-${totalCost}V)`,
+      'water',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public assignFishPondTask(pondId: string, farmerId: string): boolean {
+    const pond = this.findFishPondById(pondId);
+    const farmer = this.farmers.find((f) => f.id === farmerId);
+    if (!pond || !farmer || !pond.isDug || pond.progressionLocked) return false;
+    if (farmer.isOnStrike) {
+      this.audio.playWarn();
+      this.spawnFloatingText(farmer.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+      return false;
+    }
+    if (farmer.profession !== 'farmer') {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        farmer.getHeadWorldPosition(),
+        'Chỉ Nông dân mới phụ trách Ao nuôi cá!',
+        'warn',
+      );
+      return false;
+    }
+
+    if (pond.assignedFarmerId && pond.assignedFarmerId !== farmer.id) {
+      const prev = this.farmers.find((f) => f.id === pond.assignedFarmerId);
+      if (prev) {
+        prev.clearAssignment(this);
+        prev.cancelAction();
+      }
+    }
+
+    const ok = farmer.assignToFishPond(pond, this);
+    if (!ok) return false;
+    this.audio.playCommand();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `${farmer.name} -> ${pond.label}`,
+      'water',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public clearFishPondAssignment(pondId: string): void {
+    const pond = this.findFishPondById(pondId);
+    if (!pond) return;
+    if (pond.assignedFarmerId) {
+      const f = this.farmers.find((item) => item.id === pond.assignedFarmerId);
+      if (f) {
+        f.clearAssignment(this);
+        f.cancelAction();
+      }
+    }
+    pond.assignedFarmerId = null;
+    this.emitExpansion();
+    this.emitInspector();
+  }
+
+  public selectFishPondById(pondId: string): void {
+    const pond = pondId ? this.findFishPondById(pondId) : null;
+    this.setSelectedFishPond(pond);
+    this.emitInspector();
+  }
+
+  // --- Market & Wholesale Agri-Center Actions (with Green Service Truck Delivery >= 10) ---
+  private deliverServiceTruckCargo(order: AgriSupplyOrder): void {
+    const parts: string[] = [];
+    if (order.wheatSeeds) {
+      this.wheatSeeds += order.wheatSeeds;
+      parts.push(`+${order.wheatSeeds} Hạt Lúa`);
+    }
+    if (order.cornSeeds) {
+      this.cornSeeds += order.cornSeeds;
+      parts.push(`+${order.cornSeeds} Hạt Ngô`);
+    }
+    if (order.fertilizerBags) {
+      this.fertilizerBags += order.fertilizerBags;
+      parts.push(`+${order.fertilizerBags} Phân bón`);
+    }
+    if (order.wateringCans) {
+      this.wateringCansTotal += order.wateringCans;
+      parts.push(`+${order.wateringCans} Bình tưới`);
+    }
+    if (order.chickenFeedBags) {
+      this.chickenFeedBags += order.chickenFeedBags;
+      parts.push(`+${order.chickenFeedBags} Cám gà`);
+    }
+    if (order.strawStored) {
+      this.strawStored += order.strawStored;
+      parts.push(`+${order.strawStored} Bó rơm`);
+    }
+    if (parts.length > 0) {
+      this.barn.triggerPulse();
+      this.audio.playHarvest();
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Xe dịch vụ giao kho: ${parts.join(', ')}`,
+        'seed',
+      );
+      this.skipSaveOnUnload = false;
+      this.emitResources();
+    }
+  }
+
+  public submitAgriWholesaleCart(order: AgriSupplyOrder): boolean {
+    const clean: AgriSupplyOrder = {
+      wheatSeeds: Math.max(0, Math.floor(order.wheatSeeds ?? 0)),
+      cornSeeds: Math.max(0, Math.floor(order.cornSeeds ?? 0)),
+      fertilizerBags: Math.max(0, Math.floor(order.fertilizerBags ?? 0)),
+      wateringCans: Math.max(0, Math.floor(order.wateringCans ?? 0)),
+      chickenFeedBags: Math.max(0, Math.floor(order.chickenFeedBags ?? 0)),
+      strawStored: Math.max(0, Math.floor(order.strawStored ?? 0)),
+    };
+    const totalQty = countSupplyOrderItems(clean);
+    if (totalQty <= 0) {
+      this.audio.playWarn();
+      return false;
+    }
+
+    const totalCost =
+      (clean.wheatSeeds ?? 0) * Math.round(CROP_CONFIG.wheat.seedCost * 0.8) +
+      (clean.cornSeeds ?? 0) * Math.round(CROP_CONFIG.corn.seedCost * 0.8) +
+      (clean.fertilizerBags ?? 0) * Math.round(SUPPLY_PRICES.fertilizer * 0.8) +
+      (clean.wateringCans ?? 0) * Math.round(SUPPLY_PRICES.wateringCan * 0.8) +
+      Math.round(9.6 * (clean.chickenFeedBags ?? 0)) +
+      Math.round(6.4 * (clean.strawStored ?? 0));
+
+    if (this.gold < totalCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.agriCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${totalCost} Vàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= totalCost;
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      totalQty >= 10 ? 'Mua sỉ vật tư (Xe giao hàng)' : 'Mua sỉ vật tư',
+      totalCost,
+      `Đặt ${totalQty} vật tư tại Trung tâm Dịch vụ`,
+    );
+
+    if (totalQty >= 10) {
+      this.serviceTruck.dispatchOrder(clean, this.navGrid);
+      this.spawnFloatingText(
+        this.agriCenter.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        `Xe dịch vụ xuất phát giao ${totalQty} vật tư (-${totalCost}V)!`,
+        'seed',
+      );
+    } else {
+      this.deliverServiceTruckCargo(clean);
+    }
+
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
+  public buySeeds(cropType: CropType, quantity = 1, wholesale = false): boolean {
+    const baseUnit = CROP_CONFIG[cropType].seedCost;
+    const unitCost = wholesale ? Math.round(baseUnit * 0.8) : baseUnit;
+    const totalCost = unitCost * quantity;
+    const anchor = wholesale ? this.agriCenter : this.market;
+
+    if (this.gold < totalCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Không đủ vàng!',
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= totalCost;
+    this.activeSeedType = cropType;
+    if (wholesale && quantity >= 10) {
+      this.serviceTruck.dispatchOrder(
+        cropType === 'wheat' ? { wheatSeeds: quantity } : { cornSeeds: quantity },
+        this.navGrid,
+      );
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua sỉ hạt giống (Xe giao hàng)',
+        totalCost,
+        `Đặt giao ${quantity} Hạt ${CROP_CONFIG[cropType].label}`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Xe dịch vụ giao ${quantity} Hạt ${CROP_CONFIG[cropType].label} (-${totalCost}V)`,
+        'seed',
+      );
+    } else {
+      if (cropType === 'wheat') this.wheatSeeds += quantity;
+      else this.cornSeeds += quantity;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        wholesale ? 'Mua sỉ hạt giống' : 'Mua hạt giống',
+        totalCost,
+        `+${quantity} Hạt ${CROP_CONFIG[cropType].label}`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `+${quantity} Hạt ${CROP_CONFIG[cropType].label} (-${totalCost}V)`,
+        'seed',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
+  public buyWateringCan(wholesale = false, quantity = 1): boolean {
+    const unitCost = wholesale ? Math.round(SUPPLY_PRICES.wateringCan * 0.8) : SUPPLY_PRICES.wateringCan;
+    const cost = unitCost * quantity;
+    const anchor = wholesale ? this.agriCenter : this.market;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${cost} Vàng!`,
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= cost;
+    if (wholesale && quantity >= 10) {
+      this.serviceTruck.dispatchOrder({ wateringCans: quantity }, this.navGrid);
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua sỉ vật tư (Xe giao hàng)',
+        cost,
+        `Đặt giao ${quantity} Bình tưới`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Xe dịch vụ giao ${quantity} Bình tưới (-${cost}V)`,
+        'water',
+      );
+    } else {
+      this.wateringCansTotal += quantity;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua vật tư',
+        cost,
+        `+${quantity} Bình tưới nước`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `+${quantity} Bình tưới (-${cost}V)`,
+        'water',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
+  public buyFertilizer(quantity = 1, wholesale = false): boolean {
+    const unit = wholesale ? Math.round(SUPPLY_PRICES.fertilizer * 0.8) : SUPPLY_PRICES.fertilizer;
+    const cost = unit * quantity;
+    const anchor = wholesale ? this.agriCenter : this.market;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Không đủ vàng!',
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= cost;
+    if (wholesale && quantity >= 10) {
+      this.serviceTruck.dispatchOrder({ fertilizerBags: quantity }, this.navGrid);
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua sỉ phân bón (Xe giao hàng)',
+        cost,
+        `Đặt giao ${quantity} Bao phân bón`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Xe dịch vụ giao ${quantity} Phân bón (-${cost}V)`,
+        'seed',
+      );
+    } else {
+      this.fertilizerBags += quantity;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        wholesale ? 'Mua sỉ phân bón' : 'Mua phân bón',
+        cost,
+        `+${quantity} Bao phân bón`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `+${quantity} Bao phân bón (-${cost}V)`,
+        'seed',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
+  public buyAnimal(
+    penType: PenType,
+    source: 'barn' | 'market' | 'agri_center' = 'barn',
+    quantity = 1,
+    targetPenId?: string,
+  ): boolean {
+    const cfg = LIVESTOCK_CONFIG[penType];
+    const reqLv = PEN_REQUIRED_FARM_LEVEL[penType];
+    const anchor =
+      source === 'market' ? this.market : source === 'agri_center' ? this.agriCenter : this.barn;
+
+    if (this.getFarmLevel() < reqLv) {
+      this.audio.playWarn();
+      const reqXp = reqLv === 2 ? 100 : 350;
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `${cfg.label} mở khóa ở Trang trại Lv.${reqLv} (${reqXp} EXP)!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const matchingPens = this.pens.filter((p) => p.type === penType);
+    const pen =
+      (targetPenId ? this.pens.find((p) => p.id === targetPenId && p.type === penType) : null) ??
+      matchingPens.find((p) => !p.bankLocked && p.animalCount < p.getMaxAnimals()) ??
+      matchingPens[0] ??
+      null;
+
+    if (!pen) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Chưa xây ${cfg.label}! Hãy thuê Lô Chăn Nuôi phía Tây để xây chuồng trước.`,
+        'warn',
+      );
+      return false;
+    }
+    if (pen.progressionLocked) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `${pen.label} mở khóa ở Trang trại Lv.${pen.requiredFarmLevel}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (pen.bankLocked) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `${pen.label} đang bị Ngân Hàng niêm phong!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const maxCap = pen.getMaxAnimals();
+    const availableSpace = maxCap - pen.animalCount;
+    const actualQty = Math.min(quantity, availableSpace);
+    if (actualQty <= 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `${pen.label} đã đầy (${maxCap} con — Có thể nâng cấp chuồng)!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const unitCost =
+      source === 'agri_center' ? Math.round(cfg.animalPrice * 0.8) : cfg.animalPrice;
+    const totalCost = unitCost * actualQty;
+    if (this.gold < totalCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${totalCost} Vàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= totalCost;
+    for (let i = 0; i < actualQty; i++) {
+      pen.addAnimal();
+    }
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      source === 'agri_center' ? 'Mua sỉ con giống' : 'Mua con giống',
+      totalCost,
+      `+${actualQty} ${cfg.animalName} (${pen.label})`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitExpansion();
+    this.emitInspector();
+    this.spawnFloatingText(
+      pen.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `+${actualQty} ${cfg.animalName} (-${totalCost}V)`,
+      'farmer',
+    );
+    return true;
+  }
+
+  public buyChickenFeed(quantity = 1, wholesale = false): boolean {
+    const unit = wholesale ? 9.6 : SUPPLY_PRICES.chickenFeed;
+    const cost = Math.round(unit * quantity);
+    const anchor = wholesale ? this.agriCenter : this.market;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Không đủ vàng!',
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= cost;
+    if (wholesale && quantity >= 10) {
+      this.serviceTruck.dispatchOrder({ chickenFeedBags: quantity }, this.navGrid);
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua sỉ thức ăn (Xe giao hàng)',
+        cost,
+        `Đặt giao ${quantity} Bao cám gà`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Xe dịch vụ giao ${quantity} Bao cám gà (-${cost}V)`,
+        'corn',
+      );
+    } else {
+      this.chickenFeedBags += quantity;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua thức ăn',
+        cost,
+        `+${quantity} Bao cám gà`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `+${quantity} Bao cám gà (-${cost}V)`,
+        'corn',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
+  public buyStraw(quantity = 1, wholesale = false): boolean {
+    const unit = wholesale ? 6.4 : SUPPLY_PRICES.straw;
+    const cost = Math.round(unit * quantity);
+    const anchor = wholesale ? this.agriCenter : this.market;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Không đủ vàng!',
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= cost;
+    if (wholesale && quantity >= 10) {
+      this.serviceTruck.dispatchOrder({ strawStored: quantity }, this.navGrid);
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua sỉ thức ăn (Xe giao hàng)',
+        cost,
+        `Đặt giao ${quantity} Bó rơm khô`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Xe dịch vụ giao ${quantity} Bó rơm (-${cost}V)`,
+        'rice',
+      );
+    } else {
+      this.strawStored += quantity;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua thức ăn',
+        cost,
+        `+${quantity} Bó rơm khô`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `+${quantity} Bó rơm khô (-${cost}V)`,
+        'rice',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
+  // --- Veterinary Center Action ---
+  public getVetFee(): number {
+    return this.hasActiveAccountant()
+      ? Math.round(VET_BASE_FEE * (1 - ACCOUNTANT_DISCOUNT_RATE))
+      : VET_BASE_FEE;
+  }
+
+  public callVeterinarian(penId: string): boolean {
+    if (this.getFarmLevel() < 3) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.vetCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Trung tâm Thú y mở khóa ở Trang trại Lv.3 (350 EXP)!',
+        'warn',
+      );
+      return false;
+    }
+    const pen = this.findPenById(penId);
+    if (!pen || pen.animalCount <= 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.vetCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Chuồng chưa có vật nuôi!',
+        'warn',
+      );
+      return false;
+    }
+
+    const fee = this.getVetFee();
+    if (this.gold < fee) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.vetCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${fee} Vàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= fee;
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Dịch vụ Thú y',
+      fee,
+      `Khám & tiêm phòng ${pen.label}`,
+    );
+    this.veterinarian.dispatchToPen(pen, this.vetCenter, this);
+    this.vetCenter.triggerPulse();
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.spawnFloatingText(
+      this.vetCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+      `Bác sĩ tới ${pen.label} (-${fee}V)`,
+      'water',
+    );
+    return true;
+  }
+
+  public sellStoredFromMarketUI(): void {
+    const res = this.sellAllAvailableCrops(0, 0);
+    if (res.totalGold > 0) {
+      this.market.triggerPulse();
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.market.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+        `+${res.totalGold} Vàng`,
+        'gold',
+      );
+    } else {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.market.group.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        'Kho chưa có nông sản!',
+        'warn',
+      );
+    }
+  }
+
+  public detachSelectedVehicles(): void {
+    let detached = false;
+    for (const u of this.selectedUnits) {
+      if (u instanceof Farmer && u.attachedVehicle) {
+        u.detachVehicle();
+        u.activity = 'idle';
+        detached = true;
+      }
+    }
+    if (detached) {
+      this.audio.playSelect();
+      this.emitSelection();
+      this.emitInspector();
+    }
+  }
+
+  public setMuted(muted: boolean): void {
+    this.audio.muted = muted;
+  }
+
+  public focusFarm(): void {
+    this.camTargetDesired.set(2.0, 0, -0.5);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 29;
+  }
+
+  public focusMarket(): void {
+    this.camTargetDesired.set(32.5, 0, 4.5);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 28;
+  }
+
+  public focusServices(): void {
+    this.camTargetDesired.set(16.0, 0, -21.0);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 44;
+  }
+
+  public focusBank(): void {
+    this.camTargetDesired.set(24.0, 0, -25.0);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 26;
+  }
+
+  public focusTaxOffice(): void {
+    this.camTargetDesired.set(35.0, 0, -25.0);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 26;
+  }
+
+  public focusProcessing(): void {
+    this.camTargetDesired.set(20.5, 0, -5.2);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 28;
+  }
+
+  public focusExpansionLots(): void {
+    this.camTargetDesired.set(-28.0, 0, 0.0);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 36;
+  }
+
+  public focusFishPonds(): void {
+    this.camTargetDesired.set(21.0, 0, 14.0);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 32;
+  }
+
+  public focusTransport(): void {
+    this.camTargetDesired.set(50.0, 0, 2.0);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 30;
+  }
+
+  public focusSupermarket(): void {
+    this.camTargetDesired.set(71.0, 0, -0.5);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 32;
+  }
+
+  // --- SaveManager v17 Integration ---
+  public saveGame(): void {
+    const payload: SavedGameState = {
+      version: 17,
+      savedAt: Date.now(),
+      farmXp: this.farmXp,
+      reserveLimits: { ...this.reserveLimits },
+      hireCandidates: {
+        farmer: { ...this.hireCandidates.farmer },
+        worker: { ...this.hireCandidates.worker },
+      },
+      gold: this.gold,
+      wheatSeeds: this.wheatSeeds,
+      cornSeeds: this.cornSeeds,
+      wateringCansTotal: this.wateringCansTotal,
+      fertilizerBags: this.fertilizerBags,
+      strawStored: this.strawStored,
+      chickenFeedBags: this.chickenFeedBags,
+      wheatStored: this.wheatStored,
+      cornStored: this.cornStored,
+      eggsStored: this.eggsStored,
+      milkStored: this.milkStored,
+      flourStored: this.flourStored,
+      breadStored: this.breadStored,
+      cheeseStored: this.cheeseStored,
+      pangasiusStored: this.pangasiusStored,
+      carpStored: this.carpStored,
+      activeSeedType: this.activeSeedType,
+      nextFarmerSeq: this.nextFarmerSeq,
+      nextVehicleSeq: this.nextVehicleSeq,
+      gameDay: this.gameDay,
+      dayElapsed: Number(this.dayElapsed.toFixed(2)),
+      wageDebt: this.wageDebt,
+      isOnStrike: this.isOnStrike,
+      totalRevenue: this.totalRevenue,
+      totalExpenses: this.totalExpenses,
+      dailyLedgers: Array.from(this.dailyLedgers.values()).map((d) => ({
+        ...d,
+        income: { ...d.income },
+        expense: { ...d.expense },
+      })),
+      transactions: this.transactions.slice(0, 80),
+      taxableRevenuePeriod: this.taxableRevenuePeriod,
+      pendingTaxPrincipal: this.pendingTaxPrincipal,
+      pendingTaxPenalty: this.pendingTaxPenalty,
+      taxNoticeDay: this.taxNoticeDay,
+      totalTaxPaid: this.totalTaxPaid,
+      bankLoans: this.bankLoans.map((l) => ({ ...l })),
+      bankDefaulted: this.bankDefaulted,
+      seizedAsset: this.seizedAsset ? { ...this.seizedAsset } : null,
+      nextLoanSeq: this.nextLoanSeq,
+      livestockLots: this.livestockLots.map((l) => l.serialize()),
+      fishPonds: this.fishPonds.map((p) => p.serialize()),
+      boss: {
+        x: Number(this.boss.group.position.x.toFixed(3)),
+        z: Number(this.boss.group.position.z.toFixed(3)),
+        rotationY: Number(this.boss.group.rotation.y.toFixed(3)),
+      },
+      farmers: this.farmers.map((f) => ({
+        id: f.id,
+        profession: f.profession ?? 'farmer',
+        name: f.name,
+        level: f.level,
+        unitXp: f.unitXp,
+        dailyWage: f.dailyWage,
+        x: Number(f.group.position.x.toFixed(3)),
+        z: Number(f.group.position.z.toFixed(3)),
+        rotationY: Number(f.group.rotation.y.toFixed(3)),
+        carryingWheat: f.carryingCrop === 'wheat' ? 1 : 0,
+        carryingCorn: f.carryingCrop === 'corn' ? 1 : 0,
+        vehicleId: f.attachedVehicle ? f.attachedVehicle.id : null,
+        assignedPlot: f.assignedPlot,
+        assignedPlotId: f.assignedPlotId,
+        assignedPenId: f.assignedPenId,
+        assignedProcessorId: f.assignedProcessorId,
+        assignedFishPondId: f.assignedFishPondId,
+        assignedCropType: f.assignedCropType,
+        taskState: f.taskState,
+        restTimer: Number(f.getRestTimer().toFixed(2)),
+        hasWateringCan: f.hasWateringCan,
+        canFilled: f.canFilled,
+        carryingFertilizer: f.carryingFertilizer,
+        holdingShovel: f.holdingShovel,
+        carryingWaste: f.carryingWaste,
+        carryingEggs: f.carryingEggs,
+        carryingMilk: f.carryingMilk,
+        carryingFishSpecies: f.carryingFishSpecies,
+        carryingFishCount: f.carryingFishCount,
+        carryingProcInput: f.carryingProcInput,
+        carryingProcOutput: f.carryingProcOutput,
+        managerZone: f.managerZone,
+        managerPatrolIdx: f.managerPatrolIdx,
+        managerPendingOrder: f.managerPendingOrder ? { ...f.managerPendingOrder } : null,
+        managerPendingWheelbarrows: f.managerPendingWheelbarrows,
+        salesCarryBundle: f.salesCarryBundle ? { ...f.salesCarryBundle } : null,
+        salesActiveContractId: f.salesActiveContractId,
+      })),
+      leavingFarmers: this.leavingFarmers.map((lf) => lf.serializeLeaving()),
+      vehicles: this.vehicles.map((v) => v.serialize()),
+      plots: this.plots.map((p) => p.serialize()),
+      pens: this.pens.map((p) => p.serialize()),
+      processors: this.processors.map((p) => p.serialize()),
+      supermarketContracts: this.supermarketContracts.map((c) => ({
+        ...c,
+        requirements: c.requirements.map((r) => ({ ...r })),
+      })),
+      nextContractSeq: this.nextContractSeq,
+      serviceTruck: this.serviceTruck.serialize(),
+    };
+
+    if (this.saveManager.save(payload)) {
+      this.skipSaveOnUnload = false;
+      this.callbacks.onAutoSave?.(payload.savedAt);
+    }
+  }
+
+  public loadGame(): boolean {
+    const data = this.saveManager.load();
+    if (!data) return false;
+
+    this.gold = Math.max(0, Math.floor(data.gold ?? 60));
+    this.wheatSeeds = Math.max(0, Math.floor(data.wheatSeeds ?? 5));
+    this.cornSeeds = Math.max(0, Math.floor(data.cornSeeds ?? 0));
+    this.wateringCansTotal = Math.max(1, Math.floor(data.wateringCansTotal ?? 2));
+    this.fertilizerBags = Math.max(0, Math.floor(data.fertilizerBags ?? 10));
+    this.strawStored = Math.max(0, Math.floor(data.strawStored ?? 0));
+    this.chickenFeedBags = Math.max(0, Math.floor(data.chickenFeedBags ?? 0));
+    this.wheatStored = Math.max(0, Math.floor(data.wheatStored ?? 0));
+    this.cornStored = Math.max(0, Math.floor(data.cornStored ?? 0));
+    this.eggsStored = Math.max(0, Math.floor(data.eggsStored ?? 0));
+    this.milkStored = Math.max(0, Math.floor(data.milkStored ?? 0));
+    this.flourStored = Math.max(0, Math.floor(data.flourStored ?? 0));
+    this.breadStored = Math.max(0, Math.floor(data.breadStored ?? 0));
+    this.cheeseStored = Math.max(0, Math.floor(data.cheeseStored ?? 0));
+    this.pangasiusStored = Math.max(0, Math.floor(data.pangasiusStored ?? 0));
+    this.carpStored = Math.max(0, Math.floor(data.carpStored ?? 0));
+    this.reserveLimits = { ...DEFAULT_RESERVE_LIMITS };
+    if (data.reserveLimits) {
+      for (const key of Object.keys(DEFAULT_RESERVE_LIMITS) as MarketSellItemKey[]) {
+        const val = data.reserveLimits[key];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          this.reserveLimits[key] = Math.max(0, Math.min(999, Math.floor(val)));
+        }
+      }
+    }
+    this.silentTruckIds.clear();
+    this.activeSeedType = data.activeSeedType === 'corn' ? 'corn' : 'wheat';
+    this.nextFarmerSeq = Math.max(2, Math.floor(data.nextFarmerSeq ?? 2));
+    this.nextVehicleSeq = Math.max(3, Math.floor(data.nextVehicleSeq ?? 3));
+
+    this.gameDay = Math.max(1, Math.floor(data.gameDay ?? 1));
+    this.dayElapsed = Math.max(0, Math.min(DAY_DURATION - 0.1, data.dayElapsed ?? 0));
+    this.wageDebt = Math.max(0, Math.floor(data.wageDebt ?? 0));
+    this.isOnStrike = Boolean(data.isOnStrike && this.wageDebt > 0);
+    this.totalRevenue = Math.max(0, Math.floor(data.totalRevenue ?? 0));
+    this.totalExpenses = Math.max(0, Math.floor(data.totalExpenses ?? 0));
+    this.transactions = Array.isArray(data.transactions)
+      ? data.transactions.map((t) => ({
+          ...t,
+          categoryKey: t.categoryKey ?? this.inferLegacyCategoryKey(t.type, t.category),
+        }))
+      : [];
+    this.financeSeq =
+      this.transactions.reduce((maxId, t) => Math.max(maxId, t.id), 0) + 1;
+
+    this.dailyLedgers.clear();
+    if (Array.isArray(data.dailyLedgers) && data.dailyLedgers.length > 0) {
+      for (const d of data.dailyLedgers) {
+        const rec = this.createEmptyDailyLedger(Math.max(1, Math.floor(d.day ?? 1)));
+        rec.income.market_retail = Math.max(0, Math.floor(d.income?.market_retail ?? 0));
+        rec.income.supermarket_wholesale = Math.max(0, Math.floor(d.income?.supermarket_wholesale ?? 0));
+        rec.income.bank_loan = Math.max(0, Math.floor(d.income?.bank_loan ?? 0));
+        rec.expense.wages = Math.max(0, Math.floor(d.expense?.wages ?? 0));
+        rec.expense.vehicle_rent = Math.max(0, Math.floor(d.expense?.vehicle_rent ?? 0));
+        rec.expense.land_rent = Math.max(0, Math.floor(d.expense?.land_rent ?? 0));
+        rec.expense.tax = Math.max(0, Math.floor(d.expense?.tax ?? 0));
+        rec.expense.supplies_livestock = Math.max(0, Math.floor(d.expense?.supplies_livestock ?? 0));
+        rec.expense.bank_repay = Math.max(0, Math.floor(d.expense?.bank_repay ?? 0));
+        rec.totalRevenue =
+          rec.income.market_retail + rec.income.supermarket_wholesale + rec.income.bank_loan;
+        rec.totalExpenses =
+          rec.expense.wages +
+          rec.expense.vehicle_rent +
+          rec.expense.land_rent +
+          rec.expense.tax +
+          rec.expense.supplies_livestock +
+          rec.expense.bank_repay;
+        rec.netProfit = rec.totalRevenue - rec.totalExpenses;
+        this.dailyLedgers.set(rec.day, rec);
+      }
+    } else {
+      for (const tx of this.transactions) {
+        const key = tx.categoryKey ?? this.inferLegacyCategoryKey(tx.type, tx.category);
+        const rec = this.getOrCreateDailyLedger(Math.max(1, Math.floor(tx.day ?? 1)));
+        if (tx.type === 'income') {
+          rec.totalRevenue += tx.amount;
+          rec.income[key as FinanceIncomeCategory] += tx.amount;
+        } else {
+          rec.totalExpenses += tx.amount;
+          rec.expense[key as FinanceExpenseCategory] += tx.amount;
+        }
+        rec.netProfit = rec.totalRevenue - rec.totalExpenses;
+      }
+      // Reconcile older truncated v5..v13 saves so category sums match totalRevenue / totalExpenses
+      let sumRev = 0;
+      let sumExp = 0;
+      for (const rec of this.dailyLedgers.values()) {
+        sumRev += rec.totalRevenue;
+        sumExp += rec.totalExpenses;
+      }
+      if (this.totalRevenue > sumRev) {
+        const diff = this.totalRevenue - sumRev;
+        const d1 = this.getOrCreateDailyLedger(1);
+        d1.income.market_retail += diff;
+        d1.totalRevenue += diff;
+        d1.netProfit = d1.totalRevenue - d1.totalExpenses;
+      }
+      if (this.totalExpenses > sumExp) {
+        const diff = this.totalExpenses - sumExp;
+        const d1 = this.getOrCreateDailyLedger(1);
+        d1.expense.supplies_livestock += diff;
+        d1.totalExpenses += diff;
+        d1.netProfit = d1.totalRevenue - d1.totalExpenses;
+      }
+    }
+
+    this.taxableRevenuePeriod = Math.max(0, Math.floor(data.taxableRevenuePeriod ?? 0));
+    this.pendingTaxPrincipal = Math.max(0, Math.floor(data.pendingTaxPrincipal ?? 0));
+    this.pendingTaxPenalty = Math.max(0, Math.floor(data.pendingTaxPenalty ?? 0));
+    this.taxNoticeDay = data.taxNoticeDay ?? null;
+    this.totalTaxPaid = Math.max(0, Math.floor(data.totalTaxPaid ?? 0));
+
+    this.bankLoans = Array.isArray(data.bankLoans)
+      ? data.bankLoans.map((l) => ({
+          id: l.id,
+          principal: Math.max(0, Math.floor(l.principal ?? 0)),
+          accruedInterest: Math.max(0, Math.floor(l.accruedInterest ?? 0)),
+          daysElapsed: Math.max(0, Math.floor(l.daysElapsed ?? 0)),
+          createdDay: Math.max(1, Math.floor(l.createdDay ?? 1)),
+        }))
+      : [];
+    this.bankDefaulted = Boolean(data.bankDefaulted && this.bankLoans.length > 0);
+    this.seizedAsset = data.seizedAsset ? { ...data.seizedAsset } : null;
+    this.nextLoanSeq = Math.max(1, Math.floor(data.nextLoanSeq ?? this.bankLoans.length + 1));
+
+    if (data.boss) {
+      this.boss.cancelAction();
+      this.boss.group.position.set(data.boss.x ?? 4.5, 0, data.boss.z ?? 2.2);
+      this.boss.group.rotation.y = data.boss.rotationY ?? 0;
+    }
+
+    for (const oldV of this.vehicles) {
+      this.scene.remove(oldV.group);
+    }
+    this.vehicles = [];
+    if (Array.isArray(data.vehicles)) {
+      for (const vData of data.vehicles) {
+        const legacyWasOnBay =
+          (!data.version || data.version < 11) &&
+          vData.type !== 'truck' &&
+          Math.abs((vData.parkZ ?? -1.0) - -1.0) < 0.3 &&
+          (vData.parkX ?? 11.8) >= 10 &&
+          (vData.parkX ?? 11.8) <= 15;
+        const pos = new THREE.Vector3(
+          vData.x ?? 12.2,
+          0,
+          legacyWasOnBay ? -3.4 : (vData.z ?? -3.4),
+        );
+        const isRented = Boolean(vData.isRented);
+        const syncedDailyRent = isRented ? VEHICLE_CONFIG[vData.type].rentDaily : 0;
+        const vehicle =
+          vData.type === 'truck'
+            ? new Truck(
+                vData.id,
+                pos,
+                vData.rotationY ?? Math.PI,
+                isRented,
+                syncedDailyRent,
+                vData.paintColor ?? '#2563eb',
+              )
+            : vData.type === 'tractor'
+              ? new MiniTractor(
+                  vData.id,
+                  pos,
+                  vData.rotationY ?? 0.2,
+                  isRented,
+                  syncedDailyRent,
+                )
+              : vData.type === 'tiller'
+                ? new HandTiller(
+                    vData.id,
+                    pos,
+                    vData.rotationY ?? 0.2,
+                    isRented,
+                    syncedDailyRent,
+                  )
+                : new Wheelbarrow(
+                    vData.id,
+                    pos,
+                    vData.rotationY ?? 0.2,
+                    isRented,
+                    syncedDailyRent,
+                  );
+        vehicle.parkPosition.set(
+          vData.parkX ?? 12.2,
+          0,
+          legacyWasOnBay ? -3.4 : (vData.parkZ ?? -3.4),
+        );
+        vehicle.parkRotationY = vData.parkRotationY ?? (vData.type === 'truck' ? Math.PI : 0.2);
+        if (vehicle instanceof Truck) {
+          vehicle.restoreTruckState(
+            vData.truckCargo,
+            vData.pendingLoadOrder,
+            vData.paintColor,
+          );
+        } else {
+          vehicle.restoreCargo(vData.cargoWheat ?? 0, vData.cargoCorn ?? 0);
+        }
+        if (vData.impounded) {
+          vehicle.setImpounded(true, new THREE.Vector3(vData.x ?? 21.6, 0, vData.z ?? -25.2));
+        }
+        this.vehicles.push(vehicle);
+        this.scene.add(vehicle.group);
+      }
+    }
+
+    const maxSavedVehicleId = this.vehicles.reduce(
+      (maxId, v) => Math.max(maxId, Number(v.id.split('-')[1] ?? 0) || 0),
+      0,
+    );
+    this.nextVehicleSeq = Math.max(this.nextVehicleSeq, maxSavedVehicleId + 1, 3);
+
+    // Ensure upgraded v5..v9 saves receive the starter Hand Tiller if they have no tilling machine yet
+    if (
+      (!data.version || data.version < 10) &&
+      !this.vehicles.some((v) => v.type === 'tiller' || v.type === 'tractor')
+    ) {
+      const legacyStarterTiller = new HandTiller(
+        `vehicle-${this.nextVehicleSeq++}`,
+        this.computeNextVehicleParkSpot('tiller'),
+        0.2,
+      );
+      this.vehicles.push(legacyStarterTiller);
+      this.scene.add(legacyStarterTiller.group);
+    }
+
+    if (Array.isArray(data.supermarketContracts) && data.supermarketContracts.length > 0) {
+      this.supermarketContracts = data.supermarketContracts.map((c) => ({
+        ...c,
+        requirements: c.requirements.map((r) => ({ ...r })),
+      }));
+      const maxContractId = this.supermarketContracts.reduce(
+        (maxId, c) => Math.max(maxId, Number(c.id.split('-')[1] ?? 0) || 0),
+        0,
+      );
+      this.nextContractSeq = Math.max(data.nextContractSeq ?? 1, maxContractId + 1);
+    } else {
+      this.initDayOneContracts();
+    }
+
+    // Clean existing dynamic LivestockPens before restoring lots/pens
+    for (const lot of this.livestockLots) {
+      if (lot.pen) {
+        const oldPen = lot.pen;
+        lot.detachPen();
+        this.scene.remove(oldPen.group);
+        oldPen.dispose();
+      }
+      lot.setStatus('locked');
+    }
+
+    const isLegacySave = !data.version || data.version < 16;
+
+    for (const plot of this.plots) {
+      plot.reset();
+      plot.setOwnershipStatus(plot.isStarter ? 'owned' : 'locked');
+    }
+    for (const pData of data.plots) {
+      const plot = this.plots.find((p) => p.id === pData.id);
+      if (!plot) continue;
+      if (isLegacySave) {
+        const hadCropProgress =
+          pData.state !== 'UNPLOWED' || Boolean(pData.assignedFarmerId);
+        plot.restore({
+          ...pData,
+          ownershipStatus: plot.isStarter || hadCropProgress ? 'owned' : 'locked',
+        });
+      } else {
+        plot.restore(pData);
+      }
+    }
+
+    if (Array.isArray(data.livestockLots)) {
+      for (const lotData of data.livestockLots) {
+        const lot = this.livestockLots.find((l) => l.id === lotData.id);
+        if (lot) lot.setStatus(lotData.status ?? 'locked');
+      }
+    }
+
+    this.nextPenSeq = 1;
+    if (Array.isArray(data.pens)) {
+      for (const penData of data.pens) {
+        let targetLotId = penData.lotId;
+        if (isLegacySave) {
+          const hadActivity =
+            (penData.animalCount ?? 0) > 0 || Boolean(penData.assignedFarmerId);
+          if (!hadActivity) continue;
+          targetLotId =
+            penData.type === 'chicken_coop' ? 'lot-livestock-1' : 'lot-livestock-2';
+        }
+        const lot = this.livestockLots.find((l) => l.id === targetLotId);
+        if (!lot) continue;
+        if (lot.status === 'locked') {
+          lot.setStatus('owned');
+        }
+        const lotIdx = lot.id.split('-').pop() ?? String(this.nextPenSeq);
+        const customLabel = `${LIVESTOCK_CONFIG[penData.type].label} #${lotIdx}`;
+        const pen = new LivestockPen(penData.id, penData.type, lot.center, {
+          lotId: lot.id,
+          gateSide: penData.gateSide ?? lot.gateSide,
+          level: (penData.level ?? 1) as PenLevel,
+          customLabel,
+        });
+        pen.restore(penData as SavedPenData);
+        this.scene.add(pen.group);
+        lot.attachPen(pen);
+        const numMatch = Number(penData.id.split('-')[1] ?? 0);
+        if (!Number.isNaN(numMatch)) {
+          this.nextPenSeq = Math.max(this.nextPenSeq, numMatch + 1);
+        }
+      }
+    }
+
+    for (const pond of this.fishPonds) {
+      pond.reset();
+    }
+    if (Array.isArray(data.fishPonds)) {
+      for (const pondData of data.fishPonds) {
+        const pond = this.fishPonds.find((p) => p.id === pondData.id);
+        if (pond) pond.restore(pondData);
+      }
+    }
+
+    this.syncAllLotsNavGrid();
+
+    for (const proc of this.processors) {
+      proc.reset();
+    }
+    let legacyFoodTargetId = 'proc-bakery';
+    if (Array.isArray(data.processors)) {
+      for (const procData of data.processors) {
+        if (procData.id === 'proc-food-factory' || procData.type === 'food_factory') {
+          legacyFoodTargetId =
+            procData.activeRecipe === 'cheese' ? 'proc-cheese-factory' : 'proc-bakery';
+          const targetProc = this.processors.find((p) => p.id === legacyFoodTargetId);
+          if (targetProc) {
+            targetProc.restore({
+              ...procData,
+              id: legacyFoodTargetId,
+              type: targetProc.type,
+            });
+          }
+          continue;
+        }
+        const proc = this.processors.find((p) => p.id === procData.id);
+        if (proc) proc.restore(procData);
+      }
+    }
+
+    this.serviceTruck.restore(data.serviceTruck, this.navGrid);
+
+    this.restArea.releaseAllSeats();
+    for (const oldFarmer of this.farmers) {
+      this.scene.remove(oldFarmer.group);
+    }
+    for (const oldLeaving of this.leavingFarmers) {
+      this.scene.remove(oldLeaving.group);
+    }
+    this.farmers = [];
+    this.leavingFarmers = [];
+    this.units = [this.boss, this.veterinarian];
+
+    const savedFarmers =
+      data.farmers.length > 0
+        ? data.farmers
+        : [
+            {
+              id: 'farmer-1',
+              profession: 'farmer' as ProfessionType,
+              name: 'Nông Dân #1',
+              x: 0.8,
+              z: 3.8,
+              rotationY: 0,
+              carryingWheat: 0,
+              carryingCorn: 0,
+              vehicleId: null,
+              assignedPlot: null,
+              assignedPlotId: null,
+              assignedPenId: null,
+              assignedCropType: 'wheat' as CropType,
+              taskState: 'idle',
+              restTimer: 0,
+              hasWateringCan: false,
+              canFilled: false,
+              carryingFertilizer: false,
+            },
+          ];
+
+    savedFarmers.forEach((fData, idx) => {
+      const prof: ProfessionType = fData.profession ?? 'farmer';
+      const seqNum = fData.id.split('-')[1] ?? String(idx + 1);
+      const displayName = fData.name ?? `${PROFESSION_CONFIG[prof].label} #${seqNum}`;
+      const farmer = new Farmer(
+        fData.id,
+        new THREE.Vector3(fData.x, 0, fData.z),
+        displayName,
+        prof,
+        fData.level ?? 1,
+        fData.unitXp ?? getUnitXpForLevel(fData.level ?? 1),
+        fData.dailyWage,
+      );
+      farmer.navGrid = this.navGrid;
+      farmer.group.rotation.y = fData.rotationY ?? 0;
+      const matchedVehicle = fData.vehicleId
+        ? this.vehicles.find((v) => v.id === fData.vehicleId) ?? null
+        : null;
+      const migratedProcId =
+        fData.assignedProcessorId === 'proc-food-factory'
+          ? legacyFoodTargetId
+          : (fData.assignedProcessorId ?? null);
+      farmer.restoreState(
+        fData.carryingWheat ?? 0,
+        fData.carryingCorn ?? 0,
+        matchedVehicle,
+        fData.assignedPlotId ?? null,
+        fData.assignedPenId ?? null,
+        fData.assignedCropType === 'corn' ? 'corn' : 'wheat',
+        Boolean(fData.hasWateringCan),
+        Boolean(fData.canFilled),
+        Boolean(fData.carryingFertilizer),
+        Boolean(fData.holdingShovel),
+        Boolean(fData.carryingWaste),
+        fData.carryingEggs ?? 0,
+        fData.carryingMilk ?? 0,
+        this,
+        migratedProcId,
+        fData.carryingProcInput ?? null,
+        fData.carryingProcOutput ?? null,
+        fData.assignedPlot ??
+          fData.assignedPlotId ??
+          fData.assignedPenId ??
+          fData.assignedFishPondId ??
+          null,
+        fData.taskState ?? 'idle',
+        fData.restTimer ?? 0,
+        fData.managerPatrolIdx ?? 0,
+        fData.managerPendingOrder ?? null,
+        fData.managerPendingWheelbarrows ?? 0,
+        fData.level,
+        fData.unitXp,
+        fData.dailyWage,
+        fData.assignedFishPondId ?? null,
+        fData.carryingFishSpecies ?? null,
+        fData.carryingFishCount ?? 0,
+        fData.managerZone ?? MANAGER_ZONE_ORDER[idx % MANAGER_ZONE_ORDER.length],
+        fData.salesCarryBundle ?? null,
+        fData.salesActiveContractId ?? null,
+      );
+      farmer.setOnStrike(this.isOnStrike);
+      this.farmers.push(farmer);
+      this.units.push(farmer);
+      this.scene.add(farmer.group);
+    });
+
+    if (Array.isArray(data.leavingFarmers)) {
+      for (const lfData of data.leavingFarmers) {
+        const lf = new Farmer(
+          lfData.id,
+          new THREE.Vector3(lfData.x, 0, lfData.z),
+          lfData.name,
+          lfData.profession ?? 'farmer',
+        );
+        lf.navGrid = this.navGrid;
+        lf.group.rotation.y = lfData.rotationY ?? 0;
+        lf.restoreLeavingState(lfData, this);
+        this.leavingFarmers.push(lf);
+        this.scene.add(lf.group);
+      }
+    }
+
+    if (typeof data.farmXp === 'number') {
+      this.farmXp = Math.max(0, Math.floor(data.farmXp));
+    } else {
+      // Infer initial Farm EXP for legacy v5..v14 saves so unlocked structures stay accessible
+      const hasLv4Feature =
+        this.farmers.some(
+          (f) => f.profession === 'worker' || f.profession === 'driver',
+        ) ||
+        this.vehicles.some((v) => v.type === 'truck') ||
+        this.processors.some((p) => p.machineState !== 'idle' || p.assignedWorkerIds.length > 0) ||
+        this.flourStored > 0 ||
+        this.breadStored > 0 ||
+        this.cheeseStored > 0;
+      const hasLv3Feature =
+        (this.pens.find((p) => p.type === 'cow_barn')?.animalCount ?? 0) > 0 ||
+        this.milkStored > 0;
+      const hasLv2Feature =
+        (this.pens.find((p) => p.type === 'chicken_coop')?.animalCount ?? 0) > 0 ||
+        this.eggsStored > 0 ||
+        this.farmers.some((f) => f.profession === 'manager');
+      this.farmXp = hasLv4Feature ? 800 : hasLv3Feature ? 350 : hasLv2Feature ? 100 : 0;
+    }
+    this.lastFarmLevel = this.getFarmLevel();
+
+    const savedFarmerOffer = data.hireCandidates?.farmer;
+    const savedWorkerOffer = data.hireCandidates?.worker;
+    this.hireCandidates = {
+      farmer:
+        savedFarmerOffer && (savedFarmerOffer.level === 1 || savedFarmerOffer.level === 2 || savedFarmerOffer.level === 3)
+          ? this.buildCandidateOffer('farmer', savedFarmerOffer.level)
+          : this.rollCandidate('farmer'),
+      worker:
+        savedWorkerOffer && (savedWorkerOffer.level === 1 || savedWorkerOffer.level === 2 || savedWorkerOffer.level === 3)
+          ? this.buildCandidateOffer('worker', savedWorkerOffer.level)
+          : this.rollCandidate('worker'),
+    };
+    this.applyFarmProgressionLocks();
+    this.emitCandidates();
+
+    this.callbacks.onAutoSave?.(data.savedAt ?? null);
+    return true;
+  }
+
+  public resetSave(): void {
+    this.saveManager.clear();
+    this.autoSaveTimer = 0;
+    this.gold = 60;
+    this.wheatSeeds = 5;
+    this.cornSeeds = 0;
+    this.wateringCansTotal = 2;
+    this.fertilizerBags = 10;
+    this.strawStored = 0;
+    this.chickenFeedBags = 0;
+    this.wheatStored = 0;
+    this.cornStored = 0;
+    this.eggsStored = 0;
+    this.milkStored = 0;
+    this.flourStored = 0;
+    this.breadStored = 0;
+    this.cheeseStored = 0;
+    this.pangasiusStored = 0;
+    this.carpStored = 0;
+    this.reserveLimits = { ...DEFAULT_RESERVE_LIMITS };
+    this.silentTruckIds.clear();
+    this.activeSeedType = 'wheat';
+    this.nextFarmerSeq = 2;
+    this.nextVehicleSeq = 3;
+    this.nextPenSeq = 1;
+
+    this.gameDay = 1;
+    this.dayElapsed = 0;
+    this.wageDebt = 0;
+    this.isOnStrike = false;
+    this.totalRevenue = 0;
+    this.totalExpenses = 0;
+    this.dailyLedgers.clear();
+    this.transactions = [];
+    this.financeSeq = 1;
+    this.taxableRevenuePeriod = 0;
+    this.pendingTaxPrincipal = 0;
+    this.pendingTaxPenalty = 0;
+    this.taxNoticeDay = null;
+    this.totalTaxPaid = 0;
+    this.bankLoans = [];
+    this.bankDefaulted = false;
+    this.seizedAsset = null;
+    this.nextLoanSeq = 1;
+
+    this.setSelection([]);
+    this.setSelectedPlot(null);
+    this.setSelectedPen(null);
+    this.setSelectedProcessor(null);
+    this.setSelectedFishPond(null);
+    this.callbacks.onCloseShops();
+
+    this.boss.cancelAction();
+    this.boss.group.position.set(4.5, 0, 2.2);
+    this.boss.group.rotation.y = 0;
+    this.veterinarian.resetToClinic(this.vetCenter.interactPoint);
+
+    for (const v of this.vehicles) {
+      this.scene.remove(v.group);
+    }
+    this.vehicles = [];
+    this.selectTruckById(null);
+    const starterWheelbarrow = new Wheelbarrow(
+      'vehicle-1',
+      new THREE.Vector3(12.2, 0, -3.4),
+      0.2,
+    );
+    this.vehicles.push(starterWheelbarrow);
+    this.scene.add(starterWheelbarrow.group);
+
+    const starterTiller = new HandTiller(
+      'vehicle-2',
+      new THREE.Vector3(14.5, 0, -3.4),
+      0.2,
+    );
+    this.vehicles.push(starterTiller);
+    this.scene.add(starterTiller.group);
+
+    this.restArea.releaseAllSeats();
+    for (const oldFarmer of this.farmers) {
+      this.scene.remove(oldFarmer.group);
+    }
+    for (const oldLeaving of this.leavingFarmers) {
+      this.scene.remove(oldLeaving.group);
+    }
+    this.farmers = [];
+    this.leavingFarmers = [];
+    this.units = [this.boss, this.veterinarian];
+
+    const starterFarmer = new Farmer(
+      'farmer-1',
+      new THREE.Vector3(0.8, 0, 3.8),
+      'Nông Dân #1',
+      'farmer',
+    );
+    starterFarmer.navGrid = this.navGrid;
+    this.farmers.push(starterFarmer);
+    this.units.push(starterFarmer);
+    this.scene.add(starterFarmer.group);
+
+    for (const plot of this.plots) {
+      plot.reset();
+      plot.setOwnershipStatus(plot.isStarter ? 'owned' : 'locked');
+    }
+    for (const lot of this.livestockLots) {
+      if (lot.pen) {
+        const oldPen = lot.pen;
+        lot.detachPen();
+        this.scene.remove(oldPen.group);
+        oldPen.dispose();
+      }
+      lot.setStatus('locked');
+    }
+    for (const pond of this.fishPonds) {
+      pond.reset();
+    }
+    this.syncAllLotsNavGrid();
+    for (const proc of this.processors) {
+      proc.reset();
+    }
+    this.serviceTruck.reset();
+    this.initDayOneContracts();
+    this.farmXp = 0;
+    this.lastFarmLevel = 1;
+    this.hireCandidates = {
+      farmer: this.rollCandidate('farmer'),
+      worker: this.rollCandidate('worker'),
+    };
+    this.applyFarmProgressionLocks();
+
+    this.focusFarm();
+    this.emitResources();
+    this.emitCandidates();
+    this.emitFinance();
+    this.emitTax();
+    this.emitBank();
+    this.emitExpansion();
+    this.emitContracts();
+    this.skipSaveOnUnload = true;
+    this.emitSelection();
+    this.emitInspector();
+    this.callbacks.onAutoSave?.(null);
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      this.barn.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+      'Đã đặt lại từ đầu!',
+      'warn',
+    );
+  }
+
+  public projectToScreen(worldPos: THREE.Vector3): { x: number; y: number } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _projVec.copy(worldPos).project(this.camera);
+    return {
+      x: ((_projVec.x + 1) / 2) * rect.width,
+      y: ((-_projVec.y + 1) / 2) * rect.height,
+    };
+  }
+
+  private emitResources(): void {
+    const cansInUse = this.getWateringCansInUseCount();
+    const cansAvail = Math.max(0, this.wateringCansTotal - cansInUse);
+    const chickenCount = this.pens
+      .filter((p) => p.type === 'chicken_coop')
+      .reduce((sum, p) => sum + p.animalCount, 0);
+    const cowCount = this.pens
+      .filter((p) => p.type === 'cow_barn')
+      .reduce((sum, p) => sum + p.animalCount, 0);
+    const fishCount = this.fishPonds.reduce((sum, p) => sum + p.fishCount, 0);
+
+    const staffCounts: Record<ProfessionType, number> = {
+      farmer: 0,
+      worker: 0,
+      driver: 0,
+      accountant: 0,
+      manager: 0,
+      sales: 0,
+    };
+    for (const f of this.farmers) {
+      const prof = f.profession ?? 'farmer';
+      staffCounts[prof] += 1;
+    }
+
+    const wheelbarrows = this.vehicles.filter((v) => v.type === 'wheelbarrow');
+    const wheelbarrowsOwned = wheelbarrows.filter((v) => !v.isRented).length;
+    const wheelbarrowsRented = wheelbarrows.filter((v) => v.isRented).length;
+    const wheelbarrowsInUse = wheelbarrows.filter((v) => v.driverId !== null).length;
+    const wheelbarrowsIdle = Math.max(0, wheelbarrows.length - wheelbarrowsInUse);
+
+    const tillers = this.vehicles.filter((v) => v.type === 'tiller');
+    const tillersOwned = tillers.filter((v) => !v.isRented).length;
+    const tillersRented = tillers.filter((v) => v.isRented).length;
+    const tillersInUse = tillers.filter((v) => v.driverId !== null).length;
+    const tillersIdle = Math.max(0, tillers.length - tillersInUse);
+
+    const tractors = this.vehicles.filter((v) => v.type === 'tractor');
+    const tractorsOwned = tractors.filter((v) => !v.isRented).length;
+    const tractorsRented = tractors.filter((v) => v.isRented).length;
+    const tractorsInUse = tractors.filter((v) => v.driverId !== null).length;
+    const tractorsIdle = Math.max(0, tractors.length - tractorsInUse);
+
+    const payroll = this.computePayrollBreakdown();
+    const vetNeededCount = this.pens.filter((p) => p.animalCount > 0 && p.needsVet).length;
+    const bankSummary = this.getBankSummary();
+    const taxSummary = this.getTaxSummary();
+    const farmLvInfo = getFarmLevelInfo(this.farmXp);
+    const unlockedPlotCount = this.getUnlockedPlotCount();
+    const maxPlotsForLevel = getMaxFarmPlotsForLevel(farmLvInfo.level);
+    const unlockedLivestockLotCount = this.livestockLots.filter((l) => l.status !== 'locked').length;
+    const unlockedFishLotCount = this.fishPonds.filter((p) => p.status !== 'locked').length;
+
+    this.callbacks.onStateChange({
+      gold: this.gold,
+      wheatSeeds: this.wheatSeeds,
+      cornSeeds: this.cornSeeds,
+      wateringCansTotal: this.wateringCansTotal,
+      wateringCansAvailable: cansAvail,
+      wateringCansInUse: cansInUse,
+      fertilizerBags: this.fertilizerBags,
+      strawStored: this.strawStored,
+      chickenFeedBags: this.chickenFeedBags,
+      wheatStored: this.wheatStored,
+      cornStored: this.cornStored,
+      eggsStored: this.eggsStored,
+      milkStored: this.milkStored,
+      flourStored: this.flourStored,
+      breadStored: this.breadStored,
+      cheeseStored: this.cheeseStored,
+      pangasiusStored: this.pangasiusStored,
+      carpStored: this.carpStored,
+      chickenCount,
+      cowCount,
+      fishCount,
+      farmerCount: this.farmers.length,
+      staffCounts,
+      vehicleCount: this.vehicles.length,
+      wheelbarrowsOwned,
+      wheelbarrowsRented,
+      wheelbarrowsInUse,
+      wheelbarrowsIdle,
+      tillerCount: tillers.length,
+      tillersOwned,
+      tillersRented,
+      tillersInUse,
+      tillersIdle,
+      tractorCount: tractors.length,
+      tractorsOwned,
+      tractorsRented,
+      tractorsInUse,
+      tractorsIdle,
+      truckCount: this.vehicles.filter((v) => v.type === 'truck').length,
+      serviceTruckBusy: this.serviceTruck.isBusy(),
+      serviceTruckStatus: this.serviceTruck.getStatusText(),
+      activeSeedType: this.activeSeedType,
+      gameDay: this.gameDay,
+      dayElapsed: this.dayElapsed,
+      clockText: this.formatClockText(),
+      dailyWagesRaw: payroll.rawWages,
+      dailyWagesNet: payroll.netWages,
+      dailyVehicleRent: payroll.netRent,
+      dailyLandRent: payroll.netLandRent,
+      unlockedLandCount: unlockedPlotCount + unlockedLivestockLotCount + unlockedFishLotCount,
+      unlockedPlotCount,
+      maxPlotsForLevel,
+      unlockedLivestockLotCount,
+      unlockedFishLotCount,
+      wageDebt: this.wageDebt,
+      isOnStrike: this.isOnStrike,
+      hasAccountant: payroll.hasAccountant,
+      vetNeededCount,
+      bankDebt: bankSummary.totalDebt,
+      bankDefaulted: bankSummary.isDefaulted,
+      bankMaxDaysElapsed: bankSummary.maxDaysOverdue,
+      taxableRevenuePeriod: taxSummary.taxableRevenuePeriod,
+      estimatedNextTax: taxSummary.estimatedNextTax,
+      taxOwed: taxSummary.totalTaxOwed,
+      taxPenalty: taxSummary.pendingTaxPenalty,
+      taxOverdue: taxSummary.isOverdue,
+      daysUntilNextTax: taxSummary.daysRemainingInCycle,
+      farmXp: this.farmXp,
+      farmLevel: farmLvInfo.level,
+      farmLevelTitle: farmLvInfo.title,
+      farmLevelPrevXp: farmLvInfo.prevThreshold,
+      farmNextLevelXp: farmLvInfo.nextThreshold,
+      farmLevelProgressPct: farmLvInfo.progressPct,
+      farmNextUnlockText: farmLvInfo.nextUnlockText,
+      reserveLimits: { ...this.reserveLimits },
+    });
+  }
+
+  private emitFinance(): void {
+    if (!this.callbacks.onFinanceChange) return;
+    const payroll = this.computePayrollBreakdown();
+    const categoryBreakdown: FinanceCategoryBreakdown = {
+      income: {
+        market_retail: 0,
+        supermarket_wholesale: 0,
+        bank_loan: 0,
+      },
+      expense: {
+        wages: 0,
+        vehicle_rent: 0,
+        land_rent: 0,
+        tax: 0,
+        supplies_livestock: 0,
+        bank_repay: 0,
+      },
+    };
+    const sortedLedgers = Array.from(this.dailyLedgers.values())
+      .map((d) => {
+        categoryBreakdown.income.market_retail += d.income.market_retail;
+        categoryBreakdown.income.supermarket_wholesale += d.income.supermarket_wholesale;
+        categoryBreakdown.income.bank_loan += d.income.bank_loan;
+        categoryBreakdown.expense.wages += d.expense.wages;
+        categoryBreakdown.expense.vehicle_rent += d.expense.vehicle_rent;
+        categoryBreakdown.expense.land_rent += d.expense.land_rent;
+        categoryBreakdown.expense.tax += d.expense.tax;
+        categoryBreakdown.expense.supplies_livestock += d.expense.supplies_livestock;
+        categoryBreakdown.expense.bank_repay += d.expense.bank_repay;
+        return {
+          ...d,
+          income: { ...d.income },
+          expense: { ...d.expense },
+        };
+      })
+      .sort((a, b) => b.day - a.day);
+
+    this.callbacks.onFinanceChange({
+      hasAccountant: this.farmers.some((f) => f.profession === 'accountant'),
+      discountActive: payroll.hasAccountant,
+      totalRevenue: this.totalRevenue,
+      totalExpenses: this.totalExpenses,
+      netProfit: this.totalRevenue - this.totalExpenses,
+      categoryBreakdown,
+      dailyLedgers: sortedLedgers,
+      projectedDailyWages: payroll.rawWages,
+      projectedDiscountedWages: payroll.netWages,
+      projectedVehicleRent: payroll.netRent,
+      projectedLandRent: payroll.netLandRent,
+      wageDebt: this.wageDebt,
+      transactions: [...this.transactions],
+    });
+  }
+
+  private emitSelection(): void {
+    const hasBoss = this.selectedUnits.some((u) => u.role === 'boss');
+    const farmerCount = this.selectedUnits.filter((u) => u.role === 'farmer').length;
+    const attached = this.selectedUnits.find(
+      (u): u is Farmer => u instanceof Farmer && u.attachedVehicle !== null,
+    );
+    this.callbacks.onSelectionChange(
+      this.selectedUnits.map((u) => u.id),
+      hasBoss,
+      farmerCount,
+      Boolean(attached),
+      attached?.attachedVehicle?.type ?? null,
+    );
+  }
+
+  private buildFarmerSummary(f: Farmer): FarmerSummary {
+    const prof = f.profession ?? 'farmer';
+    let assignmentText = 'Chưa phân công';
+    if (f.assignedPlotId) {
+      const plot = this.findPlotById(f.assignedPlotId);
+      assignmentText = `${plot?.label ?? 'Ruộng'} - ${CROP_CONFIG[f.assignedCropType].label}`;
+    } else if (f.assignedPenId) {
+      const pen = this.findPenById(f.assignedPenId);
+      assignmentText = pen?.label ?? 'Chuồng trại';
+    } else if (f.assignedFishPondId) {
+      const pond = this.findFishPondById(f.assignedFishPondId);
+      assignmentText = pond?.label ?? 'Ao nuôi cá';
+    } else if (f.assignedProcessorId) {
+      const proc = this.findProcessorById(f.assignedProcessorId);
+      if (f.targetLoadingTruckId) {
+        const trucks = this.vehicles.filter((v) => v.type === 'truck');
+        const idx = trucks.findIndex((v) => v.id === f.targetLoadingTruckId);
+        const truckLabel = idx >= 0 ? `Xe Tải #${idx + 1}` : 'Xe Tải';
+        assignmentText = `${proc?.label ?? 'Xưởng chế biến'} (Phụ bốc ${truckLabel})`;
+      } else {
+        assignmentText = proc?.label ?? 'Xưởng chế biến';
+      }
+    } else if (f.attachedVehicle) {
+      if (f.attachedVehicle.type === 'truck') {
+        const trucks = this.vehicles.filter((v) => v.type === 'truck');
+        const idx = trucks.findIndex((v) => v.id === f.attachedVehicle!.id);
+        assignmentText = idx >= 0 ? `Xe Tải #${idx + 1}` : 'Xe Tải';
+      } else {
+        assignmentText = f.attachedVehicle.name;
+      }
+    } else if (f.targetLoadingTruckId) {
+      const trucks = this.vehicles.filter((v) => v.type === 'truck');
+      const idx = trucks.findIndex((v) => v.id === f.targetLoadingTruckId);
+      assignmentText = idx >= 0 ? `Bốc hàng Xe Tải #${idx + 1}` : 'Bốc hàng Xe Tải';
+    } else if (
+      prof === 'accountant' &&
+      (f.taskState === 'workingAtDesk' || f.taskState === 'movingToDesk')
+    ) {
+      assignmentText = 'Bàn giấy Kế toán (Nhà Kho)';
+    } else if (prof === 'manager') {
+      assignmentText = `${MANAGER_ZONE_LABELS[f.managerZone]}`;
+    } else if (prof === 'sales') {
+      assignmentText = 'Tự động bán lẻ & chốt Hợp đồng';
+    }
+
+    const leveled = isLeveledProfession(prof);
+    return {
+      id: f.id,
+      name: f.name,
+      profession: prof,
+      professionLabel: PROFESSION_CONFIG[prof].label,
+      level: leveled ? f.level : 1,
+      unitXp: leveled ? f.unitXp : 0,
+      prevLevelXp: leveled ? getUnitXpForLevel(f.level) : 0,
+      nextLevelXp: leveled ? getUnitNextLevelXp(f.level) : null,
+      workSpeedPct: Math.round(f.getWorkSpeedMultiplier() * 100),
+      dailyWage: f.dailyWage,
+      isOnStrike: f.isOnStrike,
+      taskState: f.taskState,
+      statusText: f.getStatusText(this),
+      assignmentText,
+      assignedPlot: f.assignedPlot,
+      assignedPlotId: f.assignedPlotId,
+      assignedPenId: f.assignedPenId,
+      assignedProcessorId: f.assignedProcessorId,
+      assignedFishPondId: f.assignedFishPondId,
+      restTimer: f.getRestTimer(),
+      hasWateringCan: f.hasWateringCan,
+      canFilled: f.canFilled,
+      carryingFertilizer: f.carryingFertilizer,
+      holdingShovel: f.holdingShovel,
+      hasVehicle: f.attachedVehicle !== null,
+      vehicleType: f.attachedVehicle?.type ?? null,
+      managerZone: prof === 'manager' ? f.managerZone : undefined,
+    };
+  }
+
+  private buildPlotSummary(p: FarmPlot): PlotSummary {
+    const assignedFarmer = p.assignedFarmerId
+      ? this.farmers.find((f) => f.id === p.assignedFarmerId) ?? null
+      : null;
+    return {
+      id: p.id,
+      index: p.index,
+      label: p.label,
+      state: p.state,
+      cropType: p.cropType,
+      assignedCropType: p.assignedCropType,
+      growthTimer: p.growthTimer,
+      growDuration: CROP_CONFIG[p.cropType].growDuration,
+      careCycle: p.careCycle,
+      needsWater: p.needsWater,
+      needsFertilizer: p.needsFertilizer,
+      assignedFarmerId: p.assignedFarmerId,
+      assignedFarmerName: assignedFarmer?.name ?? null,
+      statusText: p.getStatusText(),
+      locked: p.locked,
+      ownershipStatus: p.ownershipStatus,
+      isStarter: p.isStarter,
+    };
+  }
+
+  private buildPenSummary(p: LivestockPen): PenSummary {
+    const assignedFarmer = p.assignedFarmerId
+      ? this.farmers.find((f) => f.id === p.assignedFarmerId) ?? null
+      : null;
+    return {
+      id: p.id,
+      lotId: p.lotId,
+      type: p.type,
+      label: p.label,
+      level: p.level,
+      nextUpgradeCost: p.getNextUpgradeCost(),
+      animalCount: p.animalCount,
+      maxAnimals: p.getMaxAnimals(),
+      needsFeed: p.needsFeed,
+      needsWater: p.needsWater,
+      needsClean: p.needsClean,
+      needsVet: p.needsVet,
+      healthBlocked: p.healthBlocked,
+      bankLocked: p.bankLocked,
+      progressionLocked: p.progressionLocked,
+      requiredFarmLevel: p.requiredFarmLevel,
+      vetTimer: p.vetTimer,
+      vetOverdueTimer: p.vetOverdueTimer,
+      readyToCollect: p.readyToCollect,
+      productionTimer: p.productionTimer,
+      produceDuration: LIVESTOCK_CONFIG[p.type].produceDuration,
+      assignedFarmerId: p.assignedFarmerId,
+      assignedFarmerName: assignedFarmer?.name ?? null,
+      statusText: p.getStatusText(),
+    };
+  }
+
+  private buildProcessorSummary(p: ProcessingPlant): ProcessorSummary {
+    const assignedWorkerNames = p.assignedWorkerIds.map((id) => {
+      const w = this.farmers.find((f) => f.id === id);
+      return w ? `${w.name} (Lv.${w.level})` : 'Công nhân';
+    });
+    const activeWorkerCount = this.getActiveOperatingWorkersCount(p.id);
+    const effectiveWorkers =
+      p.assignedWorkerIds.length > 0 ? Math.max(1, activeWorkerCount) : 0;
+    const workerLevelFactor = this.getProcessorWorkerLevelFactor(p);
+    return {
+      id: p.id,
+      type: p.type,
+      label: p.label,
+      activeRecipe: p.activeRecipe,
+      pendingRecipe: p.pendingRecipe,
+      machineState: p.machineState,
+      progressTimer: p.progressTimer,
+      duration: p.getDuration(),
+      assignedWorkerIds: [...p.assignedWorkerIds],
+      assignedWorkerNames,
+      maxWorkers: MAX_WORKERS_PER_PLANT,
+      activeWorkerCount: effectiveWorkers,
+      speedMultiplier: ProcessingPlant.getSpeedMultiplierForCount(effectiveWorkers) * workerLevelFactor,
+      progressionLocked: p.progressionLocked,
+      requiredFarmLevel: p.requiredFarmLevel,
+      statusText: p.getStatusText(),
+    };
+  }
+
+  private getProcessorWorkerLevelFactor(proc: ProcessingPlant): number {
+    const operatingWorkers = this.farmers.filter(
+      (f) =>
+        !f.isOnStrike &&
+        f.assignedProcessorId === proc.id &&
+        f.taskState === 'operatingProcessor',
+    );
+    const pool =
+      operatingWorkers.length > 0
+        ? operatingWorkers
+        : this.farmers.filter((f) => proc.assignedWorkerIds.includes(f.id) && !f.isOnStrike);
+    if (pool.length === 0) return 1.0;
+    const total = pool.reduce((sum, w) => sum + w.getWorkSpeedMultiplier(), 0);
+    return total / pool.length;
+  }
+
+  private getActiveOperatingWorkersCount(processorId: string): number {
+    return this.farmers.filter(
+      (f) =>
+        !f.isOnStrike &&
+        f.assignedProcessorId === processorId &&
+        f.taskState === 'operatingProcessor',
+    ).length;
+  }
+
+  private emitInspector(): void {
+    const selectedFarmerUnit =
+      this.selectedUnits.length === 1 && this.selectedUnits[0] instanceof Farmer
+        ? (this.selectedUnits[0] as Farmer)
+        : null;
+
+    this.callbacks.onInspectorChange({
+      selectedPlot: this.selectedPlot ? this.buildPlotSummary(this.selectedPlot) : null,
+      selectedPen: this.selectedPen ? this.buildPenSummary(this.selectedPen) : null,
+      selectedProcessor: this.selectedProcessor
+        ? this.buildProcessorSummary(this.selectedProcessor)
+        : null,
+      selectedFishPond: this.selectedFishPond
+        ? this.buildFishPondSummary(this.selectedFishPond)
+        : null,
+      selectedFarmer: selectedFarmerUnit ? this.buildFarmerSummary(selectedFarmerUnit) : null,
+      farmers: this.farmers.map((f) => this.buildFarmerSummary(f)),
+      plots: this.plots.map((p) => this.buildPlotSummary(p)),
+      pens: this.pens.map((p) => this.buildPenSummary(p)),
+      processors: this.processors.map((p) => this.buildProcessorSummary(p)),
+      livestockLots: this.buildLivestockLotSummaries(),
+      fishPonds: this.fishPonds.map((p) => this.buildFishPondSummary(p)),
+    });
+  }
+
+  private setSelectedPlot(plot: FarmPlot | null): void {
+    if (this.selectedPlot) this.selectedPlot.setSelected(false);
+    this.selectedPlot = plot;
+    if (plot) {
+      if (this.selectedPen) {
+        this.selectedPen.setSelected(false);
+        this.selectedPen = null;
+      }
+      if (this.selectedProcessor) {
+        this.selectedProcessor.setSelected(false);
+        this.selectedProcessor = null;
+      }
+      if (this.selectedFishPond) {
+        this.selectedFishPond.setSelected(false);
+        this.selectedFishPond = null;
+      }
+      plot.setSelected(true);
+    }
+  }
+
+  private setSelectedPen(pen: LivestockPen | null): void {
+    if (this.selectedPen) this.selectedPen.setSelected(false);
+    this.selectedPen = pen;
+    if (pen) {
+      if (this.selectedPlot) {
+        this.selectedPlot.setSelected(false);
+        this.selectedPlot = null;
+      }
+      if (this.selectedProcessor) {
+        this.selectedProcessor.setSelected(false);
+        this.selectedProcessor = null;
+      }
+      if (this.selectedFishPond) {
+        this.selectedFishPond.setSelected(false);
+        this.selectedFishPond = null;
+      }
+      pen.setSelected(true);
+    }
+  }
+
+  private setSelectedProcessor(proc: ProcessingPlant | null): void {
+    if (this.selectedProcessor) this.selectedProcessor.setSelected(false);
+    this.selectedProcessor = proc;
+    if (proc) {
+      if (this.selectedPlot) {
+        this.selectedPlot.setSelected(false);
+        this.selectedPlot = null;
+      }
+      if (this.selectedPen) {
+        this.selectedPen.setSelected(false);
+        this.selectedPen = null;
+      }
+      if (this.selectedFishPond) {
+        this.selectedFishPond.setSelected(false);
+        this.selectedFishPond = null;
+      }
+      proc.setSelected(true);
+    }
+  }
+
+  private setSelectedFishPond(pond: FishPond | null): void {
+    if (this.selectedFishPond) this.selectedFishPond.setSelected(false);
+    this.selectedFishPond = pond;
+    if (pond) {
+      if (this.selectedPlot) {
+        this.selectedPlot.setSelected(false);
+        this.selectedPlot = null;
+      }
+      if (this.selectedPen) {
+        this.selectedPen.setSelected(false);
+        this.selectedPen = null;
+      }
+      if (this.selectedProcessor) {
+        this.selectedProcessor.setSelected(false);
+        this.selectedProcessor = null;
+      }
+      pond.setSelected(true);
+    }
+  }
+
+  private setSelection(units: Unit[]): void {
+    for (const u of this.units) u.setSelected(false);
+    this.selectedUnits = units;
+    for (const u of this.selectedUnits) u.setSelected(true);
+    this.emitSelection();
+    this.emitInspector();
+  }
+
+  public clearSelection(): void {
+    this.setSelectedPlot(null);
+    this.setSelectedPen(null);
+    this.setSelectedProcessor(null);
+    this.setSelectedFishPond(null);
+    this.setSelection([]);
+  }
+
+  private spawnGroundMarker(point: THREE.Vector3, color: number): void {
+    const geo = new THREE.RingGeometry(0.28, 0.44, 24);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(point.x, 0.05, point.z);
+    this.scene.add(mesh);
+    this.markers.push({ mesh, age: 0 });
+  }
+
+  // --- Event Handlers ---
+  private onKeyDown = (e: KeyboardEvent) => {
+    this.keys.add(e.code);
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+  };
+
+  private updateNdcFromEvent(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  private onPointerDown = (e: PointerEvent) => {
+    const canvas = this.renderer.domElement;
+    if (e.button === 0) {
+      this.isLeftDragging = true;
+      this.leftDownScreen = { x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture?.(e.pointerId);
+    } else if (e.button === 1) {
+      e.preventDefault();
+      this.isMiddleDragging = true;
+      this.middleLastScreen = { x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture?.(e.pointerId);
+    } else if (e.button === 2) {
+      e.preventDefault();
+      this.handleRightClick(e);
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (this.isMiddleDragging) {
+      const dx = e.clientX - this.middleLastScreen.x;
+      const dy = e.clientY - this.middleLastScreen.y;
+      this.middleLastScreen = { x: e.clientX, y: e.clientY };
+
+      if (e.shiftKey) {
+        const panScale = this.camDist * 0.0018;
+        this.camera.getWorldDirection(_camForward);
+        _camForward.y = 0;
+        _camForward.normalize();
+        _camRight.crossVectors(_camForward, THREE.Object3D.DEFAULT_UP).normalize();
+        this.camTargetDesired.addScaledVector(_camRight, -dx * panScale);
+        this.camTargetDesired.addScaledVector(_camForward, dy * panScale);
+        this.clampCameraTarget();
+      } else {
+        this.camYawDesired -= dx * 0.0065;
+        this.camPitchDesired = THREE.MathUtils.clamp(
+          this.camPitchDesired + dy * 0.005,
+          0.35,
+          1.28,
+        );
+      }
+      return;
+    }
+
+    if (this.isLeftDragging) {
+      const dx = e.clientX - this.leftDownScreen.x;
+      const dy = e.clientY - this.leftDownScreen.y;
+      if (Math.hypot(dx, dy) > 6) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        const x1 = Math.min(this.leftDownScreen.x, e.clientX) - rect.left;
+        const y1 = Math.min(this.leftDownScreen.y, e.clientY) - rect.top;
+        const w = Math.abs(e.clientX - this.leftDownScreen.x);
+        const h = Math.abs(e.clientY - this.leftDownScreen.y);
+        this.onMarqueeChange({ active: true, x: x1, y: y1, width: w, height: h });
+      }
+      return;
+    }
+
+    const now = performance.now();
+    if (now - this.lastHoverCheck > 45) {
+      this.lastHoverCheck = now;
+      this.updateHover(e.clientX, e.clientY);
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent) => {
+    const canvas = this.renderer.domElement;
+    if (e.button === 1 && this.isMiddleDragging) {
+      this.isMiddleDragging = false;
+      canvas.releasePointerCapture?.(e.pointerId);
+      return;
+    }
+
+    if (e.button === 0 && this.isLeftDragging) {
+      this.isLeftDragging = false;
+      canvas.releasePointerCapture?.(e.pointerId);
+      this.onMarqueeChange({ active: false, x: 0, y: 0, width: 0, height: 0 });
+
+      const dragDist = Math.hypot(
+        e.clientX - this.leftDownScreen.x,
+        e.clientY - this.leftDownScreen.y,
+      );
+
+      if (dragDist > 6) {
+        this.handleMarqueeSelect(this.leftDownScreen.x, this.leftDownScreen.y, e.clientX, e.clientY);
+      } else {
+        this.handleLeftClick(e.clientX, e.clientY, e.shiftKey);
+      }
+    }
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    this.camDistDesired = THREE.MathUtils.clamp(
+      this.camDistDesired + e.deltaY * 0.018,
+      12,
+      64,
+    );
+  };
+
+  private updateHover(clientX: number, clientY: number): void {
+    this.updateNdcFromEvent(clientX, clientY);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    const emptyLivestockLots = this.livestockLots.filter((l) => !l.pen);
+    const targets: THREE.Object3D[] = [
+      ...this.units.filter((u) => u.role !== 'vet').map((u) => u.hitMesh),
+      ...this.vehicles.map((v) => v.hitMesh),
+      ...this.plots.map((p) => p.hitMesh),
+      ...emptyLivestockLots.map((l) => l.hitMesh),
+      ...this.fishPonds.map((p) => p.hitMesh),
+      ...this.pens.map((p) => p.hitMesh),
+      ...this.processors.map((p) => p.hitMesh),
+      ...this.buildings.map((b) => b.hitMesh),
+    ];
+    const hits = this.raycaster.intersectObjects(targets, false);
+
+    if (this.hoveredUnit) {
+      this.hoveredUnit.setHovered(false);
+      this.hoveredUnit = null;
+    }
+    if (this.hoveredPlot) {
+      this.hoveredPlot.setHovered(false);
+      this.hoveredPlot = null;
+    }
+    if (this.hoveredLivestockLot) {
+      this.hoveredLivestockLot.setHovered(false);
+      this.hoveredLivestockLot = null;
+    }
+    if (this.hoveredFishPond) {
+      this.hoveredFishPond.setHovered(false);
+      this.hoveredFishPond = null;
+    }
+    if (this.hoveredPen) {
+      this.hoveredPen.setHovered(false);
+      this.hoveredPen = null;
+    }
+    if (this.hoveredProcessor) {
+      this.hoveredProcessor.setHovered(false);
+      this.hoveredProcessor = null;
+    }
+    if (this.hoveredBuilding) {
+      this.hoveredBuilding.setHovered(false);
+      this.hoveredBuilding = null;
+    }
+    if (this.hoveredVehicle) {
+      this.hoveredVehicle.setHovered(false);
+      this.hoveredVehicle = null;
+    }
+
+    if (hits.length > 0) {
+      const { entityType, entity } = hits[0].object.userData;
+      if (entityType === 'unit') {
+        this.hoveredUnit = entity as Unit;
+        this.hoveredUnit.setHovered(true);
+      } else if (entityType === 'vehicle') {
+        this.hoveredVehicle = entity as Vehicle;
+        this.hoveredVehicle.setHovered(true);
+      } else if (entityType === 'plot') {
+        this.hoveredPlot = entity as FarmPlot;
+        this.hoveredPlot.setHovered(true);
+      } else if (entityType === 'livestock_lot') {
+        this.hoveredLivestockLot = entity as LivestockLot;
+        this.hoveredLivestockLot.setHovered(true);
+      } else if (entityType === 'fish_pond') {
+        this.hoveredFishPond = entity as FishPond;
+        this.hoveredFishPond.setHovered(true);
+      } else if (entityType === 'pen') {
+        this.hoveredPen = entity as LivestockPen;
+        this.hoveredPen.setHovered(true);
+      } else if (entityType === 'processor') {
+        this.hoveredProcessor = entity as ProcessingPlant;
+        this.hoveredProcessor.setHovered(true);
+      } else if (entityType === 'building') {
+        this.hoveredBuilding = entity as Building;
+        this.hoveredBuilding.setHovered(true);
+      }
+    }
+  }
+
+  private handleLeftClick(clientX: number, clientY: number, additive: boolean): void {
+    this.updateNdcFromEvent(clientX, clientY);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    // 1. Check Units (Boss / Staff)
+    const selectableUnits = this.units.filter((u) => u.role !== 'vet');
+    const unitHits = this.raycaster.intersectObjects(
+      selectableUnits.map((u) => u.hitMesh),
+      false,
+    );
+    if (unitHits.length > 0) {
+      const clickedUnit = unitHits[0].object.userData.entity as Unit;
+      if (!additive) {
+        this.setSelectedPlot(null);
+        this.setSelectedPen(null);
+        this.setSelectedProcessor(null);
+        this.setSelectedFishPond(null);
+      }
+      if (additive) {
+        const exists = this.selectedUnits.includes(clickedUnit);
+        const next = exists
+          ? this.selectedUnits.filter((u) => u !== clickedUnit)
+          : [...this.selectedUnits, clickedUnit];
+        this.setSelection(next);
+      } else {
+        this.setSelection([clickedUnit]);
+        if (clickedUnit instanceof Farmer && clickedUnit.profession === 'accountant') {
+          this.callbacks.onOpenHrDashboard?.();
+        }
+      }
+      this.audio.playSelect();
+      return;
+    }
+
+    // 1b. Check Empty Livestock Planning Lots (West Zone)
+    const emptyLots = this.livestockLots.filter((l) => !l.pen);
+    if (emptyLots.length > 0) {
+      const lotHits = this.raycaster.intersectObjects(
+        emptyLots.map((l) => l.hitMesh),
+        false,
+      );
+      if (lotHits.length > 0) {
+        const clickedLot = lotHits[0].object.userData.entity as LivestockLot;
+        this.setSelectedPlot(null);
+        this.setSelectedPen(null);
+        this.setSelectedProcessor(null);
+        this.setSelectedFishPond(null);
+        this.audio.playSelect();
+        this.openLivestockLotModal(clickedLot.id);
+        return;
+      }
+    }
+
+    // 1c. Check South Aquaculture Fish Ponds
+    if (this.fishPonds.length > 0) {
+      const pondHits = this.raycaster.intersectObjects(
+        this.fishPonds.map((p) => p.hitMesh),
+        false,
+      );
+      if (pondHits.length > 0) {
+        const clickedPond = pondHits[0].object.userData.entity as FishPond;
+        this.setSelectedFishPond(clickedPond);
+        this.audio.playSelect();
+        this.emitInspector();
+        this.openFishPondModal(clickedPond.id);
+        return;
+      }
+    }
+
+    // 2. Check All FarmPlots (Unlocked selects plot; Locked opens single-plot Land Planning)
+    const plotHits = this.raycaster.intersectObjects(
+      this.plots.map((p) => p.hitMesh),
+      false,
+    );
+    if (plotHits.length > 0) {
+      const clickedPlot = plotHits[0].object.userData.entity as FarmPlot;
+      this.setSelectedPlot(clickedPlot);
+      this.audio.playSelect();
+      this.emitInspector();
+      if (clickedPlot.locked) {
+        this.openPlannedPlotModal(clickedPlot.id);
+      } else {
+        this.callbacks.onCloseShops();
+      }
+      return;
+    }
+
+    // 3. Check Livestock Pens directly
+    const penHits = this.raycaster.intersectObjects(
+      this.pens.map((p) => p.hitMesh),
+      false,
+    );
+    if (penHits.length > 0) {
+      const clickedPen = penHits[0].object.userData.entity as LivestockPen;
+      this.setSelectedPen(clickedPen);
+      this.callbacks.onCloseShops();
+      this.audio.playSelect();
+      this.emitInspector();
+      return;
+    }
+
+    // 3b. Check Processing Plants directly
+    const procHits = this.raycaster.intersectObjects(
+      this.processors.map((p) => p.hitMesh),
+      false,
+    );
+    if (procHits.length > 0) {
+      const clickedProc = procHits[0].object.userData.entity as ProcessingPlant;
+      clickedProc.triggerPulse();
+      this.setSelectedProcessor(clickedProc);
+      this.callbacks.onCloseShops();
+      this.audio.playSelect();
+      this.emitInspector();
+      return;
+    }
+
+    // 3c. Check Trucks directly (click Truck to open Cargo Loading / Dispatch panel)
+    const trucks = this.vehicles.filter((v): v is Truck => v.type === 'truck');
+    if (trucks.length > 0) {
+      const truckHits = this.raycaster.intersectObjects(
+        trucks.map((t) => t.hitMesh),
+        false,
+      );
+      if (truckHits.length > 0) {
+        const clickedTruck = truckHits[0].object.userData.entity as Truck;
+        this.selectTruckById(clickedTruck.id);
+        this.setSelectedPlot(null);
+        this.setSelectedPen(null);
+        this.setSelectedProcessor(null);
+        this.setSelectedFishPond(null);
+        this.audio.playSelect();
+        this.emitExpansion();
+        this.openShop('truck_loading');
+        return;
+      }
+    }
+
+    // 4. Check Buildings directly (click to open Barn, Market, Labor, Agri, Vet, Bank, Transport, Supermarket UI)
+    const buildingHits = this.raycaster.intersectObjects(
+      this.buildings.map((b) => b.hitMesh),
+      false,
+    );
+    if (buildingHits.length > 0) {
+      const clickedBuilding = buildingHits[0].object.userData.entity as Building;
+      clickedBuilding.triggerPulse();
+      this.setSelectedPlot(null);
+      this.setSelectedPen(null);
+      this.setSelectedProcessor(null);
+      this.setSelectedFishPond(null);
+      this.audio.playSelect();
+      if (
+        clickedBuilding.type === 'barn' ||
+        clickedBuilding.type === 'market' ||
+        clickedBuilding.type === 'labor_center' ||
+        clickedBuilding.type === 'agri_center' ||
+        clickedBuilding.type === 'vet_center' ||
+        clickedBuilding.type === 'bank' ||
+        clickedBuilding.type === 'tax_office' ||
+        clickedBuilding.type === 'transport_company' ||
+        clickedBuilding.type === 'supermarket'
+      ) {
+        this.openShop(clickedBuilding.type);
+      }
+      return;
+    }
+
+    // 5. Empty ground -> deselect
+    this.setSelectedPlot(null);
+    this.setSelectedPen(null);
+    this.setSelectedProcessor(null);
+    this.setSelectedFishPond(null);
+    this.setSelection([]);
+    this.callbacks.onCloseShops();
+  }
+
+  private handleMarqueeSelect(x1: number, y1: number, x2: number, y2: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const minX = Math.min(x1, x2) - rect.left;
+    const maxX = Math.max(x1, x2) - rect.left;
+    const minY = Math.min(y1, y2) - rect.top;
+    const maxY = Math.max(y1, y2) - rect.top;
+
+    this.setSelectedPlot(null);
+    this.setSelectedPen(null);
+    this.setSelectedProcessor(null);
+    const farmersInside: Farmer[] = [];
+    for (const farmer of this.farmers) {
+      const screen = this.projectToScreen(farmer.getPosition().clone().add(new THREE.Vector3(0, 1.0, 0)));
+      if (screen.x >= minX && screen.x <= maxX && screen.y >= minY && screen.y <= maxY) {
+        farmersInside.push(farmer);
+      }
+    }
+
+    if (farmersInside.length > 0) {
+      this.setSelection(farmersInside);
+      this.audio.playSelect();
+      return;
+    }
+
+    const bossScreen = this.projectToScreen(this.boss.getPosition().clone().add(new THREE.Vector3(0, 1.0, 0)));
+    if (
+      bossScreen.x >= minX &&
+      bossScreen.x <= maxX &&
+      bossScreen.y >= minY &&
+      bossScreen.y <= maxY
+    ) {
+      this.setSelection([this.boss]);
+      this.audio.playSelect();
+    } else {
+      this.setSelection([]);
+    }
+  }
+
+  private handleRightClick(e: PointerEvent): void {
+    if (this.selectedUnits.length === 0) return;
+
+    this.updateNdcFromEvent(e.clientX, e.clientY);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    // 1. Vehicles
+    if (this.vehicles.length > 0) {
+      const vehicleHits = this.raycaster.intersectObjects(
+        this.vehicles.map((v) => v.hitMesh),
+        false,
+      );
+      if (vehicleHits.length > 0) {
+        const vehicle = vehicleHits[0].object.userData.entity as Vehicle;
+        const selectedFarmers = this.selectedUnits.filter((u): u is Farmer => u.role === 'farmer');
+        if (selectedFarmers.length > 0) {
+          const worker = selectedFarmers[0];
+          if (worker.isOnStrike) {
+            this.audio.playWarn();
+            this.spawnFloatingText(worker.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+            return;
+          }
+          if (
+            vehicle instanceof Truck &&
+            worker.profession !== 'driver' &&
+            vehicle.isAtLoadingBay() &&
+            vehicle.hasPendingLoadOrder() &&
+            vehicle.canLoad()
+          ) {
+            worker.commandLoadTruckCrate(vehicle, this);
+          } else {
+            worker.commandBoardVehicle(vehicle, this);
+          }
+          this.spawnGroundMarker(vehicle.group.position, 0x38bdf8);
+          this.audio.playCommand();
+          this.emitSelection();
+          this.emitInspector();
+          return;
+        }
+      }
+    }
+
+    // 2. Buildings
+    const buildingHits = this.raycaster.intersectObjects(
+      this.buildings.map((b) => b.hitMesh),
+      false,
+    );
+    if (buildingHits.length > 0) {
+      const building = buildingHits[0].object.userData.entity as Building;
+      const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
+      const selectedFarmers = this.selectedUnits.filter((u): u is Farmer => u.role === 'farmer');
+
+      if (bossSelected) bossSelected.commandInteractBuilding(building, this);
+      if (selectedFarmers.length > 0) {
+        selectedFarmers.forEach((f) => {
+          if (!f.isOnStrike) f.commandInteractBuilding(building, this);
+        });
+      }
+
+      this.spawnGroundMarker(building.interactPoint, 0xfacc15);
+      this.audio.playCommand();
+      this.emitInspector();
+      return;
+    }
+
+    // 3. Water Pond
+    const pondHits = this.raycaster.intersectObject(this.waterPond.hitMesh, false);
+    if (pondHits.length > 0) {
+      this.selectedUnits.forEach((u) => {
+        if (u instanceof Farmer && !u.isOnStrike) u.commandGoToGround(this.waterPond.interactPoint, this);
+        else if (u instanceof Boss) u.commandGoToGround(this.waterPond.interactPoint);
+      });
+      this.spawnGroundMarker(this.waterPond.interactPoint, 0x38bdf8);
+      this.audio.playCommand();
+      return;
+    }
+
+    // 3b. West Livestock Planning Lots
+    const emptyLots = this.livestockLots.filter((l) => !l.pen);
+    if (emptyLots.length > 0) {
+      const lotHits = this.raycaster.intersectObjects(
+        emptyLots.map((l) => l.hitMesh),
+        false,
+      );
+      if (lotHits.length > 0) {
+        const lot = lotHits[0].object.userData.entity as LivestockLot;
+        const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
+        if (bossSelected) {
+          bossSelected.commandInteractLivestockLot(lot, this);
+          this.spawnGroundMarker(lot.interactPoint, 0xfacc15);
+          this.audio.playCommand();
+          return;
+        }
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          lot.center.clone().add(new THREE.Vector3(0, 2.5, 0)),
+          'Hãy đưa Ông Chủ tới bảng hiệu để thuê/mua hoặc xây chuồng!',
+          'warn',
+        );
+        return;
+      }
+    }
+
+    // 3c. South Aquaculture Fish Ponds
+    if (this.fishPonds.length > 0) {
+      const pondHits = this.raycaster.intersectObjects(
+        this.fishPonds.map((p) => p.hitMesh),
+        false,
+      );
+      if (pondHits.length > 0) {
+        const pond = pondHits[0].object.userData.entity as FishPond;
+        const selectedFarmers = this.selectedUnits.filter((u): u is Farmer => u.role === 'farmer');
+        if (selectedFarmers.length > 0 && pond.isDug && !pond.progressionLocked) {
+          const f = selectedFarmers[0];
+          if (f.isOnStrike) {
+            this.audio.playWarn();
+            this.spawnFloatingText(f.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+            return;
+          }
+          if (f.commandFishPond(pond, this)) {
+            this.spawnGroundMarker(pond.interactPoint, 0x38bdf8);
+            this.audio.playCommand();
+            this.emitInspector();
+          }
+          return;
+        }
+
+        const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
+        if (bossSelected) {
+          bossSelected.commandInteractFishPond(pond, this);
+          this.spawnGroundMarker(pond.interactPoint, 0x38bdf8);
+          this.audio.playCommand();
+          return;
+        }
+      }
+    }
+
+    // 4. FarmPlots (Unlocked: farmer/boss commands; Locked: Boss inspects planned plot)
+    const plotHits = this.raycaster.intersectObjects(
+      this.plots.map((p) => p.hitMesh),
+      false,
+    );
+    if (plotHits.length > 0) {
+      const clickedPlot = plotHits[0].object.userData.entity as FarmPlot;
+      if (clickedPlot.locked) {
+        const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
+        if (bossSelected) {
+          bossSelected.commandInteractPlannedPlot(clickedPlot, this);
+          this.spawnGroundMarker(clickedPlot.position, 0xfacc15);
+          this.audio.playCommand();
+        } else {
+          this.openPlannedPlotModal(clickedPlot.id);
+        }
+        return;
+      }
+
+      const selectedFarmers = this.selectedUnits.filter((u): u is Farmer => u.role === 'farmer');
+
+      if (selectedFarmers.length > 0) {
+        const f = selectedFarmers[0];
+        if (f.isOnStrike) {
+          this.audio.playWarn();
+          this.spawnFloatingText(f.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+          return;
+        }
+        f.commandPlot(clickedPlot, this);
+        this.spawnGroundMarker(clickedPlot.position, 0x4ade80);
+        this.audio.playCommand();
+        this.emitInspector();
+        return;
+      }
+
+      const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
+      if (bossSelected) {
+        bossSelected.commandGoToGround(clickedPlot.position);
+        this.setSelectedPlot(clickedPlot);
+        this.spawnGroundMarker(clickedPlot.position, 0x60a5fa);
+        this.audio.playCommand();
+        this.emitInspector();
+        return;
+      }
+    }
+
+    // 5. Livestock Pens
+    const penHits = this.raycaster.intersectObjects(
+      this.pens.map((p) => p.hitMesh),
+      false,
+    );
+    if (penHits.length > 0) {
+      const clickedPen = penHits[0].object.userData.entity as LivestockPen;
+      const selectedFarmers = this.selectedUnits.filter((u): u is Farmer => u.role === 'farmer');
+
+      if (selectedFarmers.length > 0) {
+        const f = selectedFarmers[0];
+        if (f.isOnStrike) {
+          this.audio.playWarn();
+          this.spawnFloatingText(f.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+          return;
+        }
+        if (clickedPen.progressionLocked) {
+          this.audio.playWarn();
+          this.spawnFloatingText(
+            clickedPen.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+            `${clickedPen.label} mở khóa ở Trang trại Lv.${clickedPen.requiredFarmLevel}!`,
+            'warn',
+          );
+          return;
+        }
+        f.commandPen(clickedPen, this);
+        this.spawnGroundMarker(clickedPen.gatePoint, 0x4ade80);
+        this.audio.playCommand();
+        this.emitInspector();
+        return;
+      }
+
+      const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
+      if (bossSelected) {
+        bossSelected.commandGoToGround(clickedPen.gatePoint);
+        this.setSelectedPen(clickedPen);
+        this.spawnGroundMarker(clickedPen.gatePoint, 0x60a5fa);
+        this.audio.playCommand();
+        this.emitInspector();
+        return;
+      }
+    }
+
+    // 5b. Processing Plants (Cối Xay Gió & Xưởng Thực Phẩm)
+    const procHits = this.raycaster.intersectObjects(
+      this.processors.map((p) => p.hitMesh),
+      false,
+    );
+    if (procHits.length > 0) {
+      const clickedProc = procHits[0].object.userData.entity as ProcessingPlant;
+      const selectedFarmers = this.selectedUnits.filter((u): u is Farmer => u.role === 'farmer');
+
+      if (selectedFarmers.length > 0) {
+        const chosen =
+          selectedFarmers.find((u) => u.profession === 'worker') ?? selectedFarmers[0];
+        if (chosen.isOnStrike) {
+          this.audio.playWarn();
+          this.spawnFloatingText(chosen.getHeadWorldPosition(), 'Đang đình công!', 'warn');
+          return;
+        }
+        if (this.assignProcessorTask(clickedProc.id, chosen.id)) {
+          this.spawnGroundMarker(clickedProc.interactPoint, 0xfacc15);
+        }
+        return;
+      }
+
+      const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
+      if (bossSelected) {
+        bossSelected.commandGoToGround(clickedProc.interactPoint);
+        this.setSelectedProcessor(clickedProc);
+        this.spawnGroundMarker(clickedProc.interactPoint, 0x60a5fa);
+        this.audio.playCommand();
+        this.emitInspector();
+        return;
+      }
+    }
+
+    // 6. Ground click -> A* path move in formation
+    const groundPoint = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, groundPoint)) {
+      groundPoint.x = THREE.MathUtils.clamp(groundPoint.x, -46, 82);
+      groundPoint.z = THREE.MathUtils.clamp(groundPoint.z, -44, 26);
+
+      const count = this.selectedUnits.length;
+      const cols = Math.ceil(Math.sqrt(count));
+      this.selectedUnits.forEach((unit, idx) => {
+        const row = Math.floor(idx / cols);
+        const col = idx % cols;
+        const offset = new THREE.Vector3(
+          (col - (cols - 1) / 2) * 1.35,
+          0,
+          (row - (Math.ceil(count / cols) - 1) / 2) * 1.35,
+        );
+        const dest = groundPoint.clone().add(offset);
+        if (unit instanceof Farmer) {
+          if (!unit.isOnStrike) unit.commandGoToGround(dest, this);
+        } else if (unit instanceof Boss) {
+          unit.commandGoToGround(dest);
+        }
+      });
+
+      this.spawnGroundMarker(groundPoint, 0x22c55e);
+      this.audio.playCommand();
+      this.emitInspector();
+    }
+  }
+
+  private clampCameraTarget(): void {
+    this.camTargetDesired.x = THREE.MathUtils.clamp(this.camTargetDesired.x, -44, 80);
+    this.camTargetDesired.z = THREE.MathUtils.clamp(this.camTargetDesired.z, -42, 26);
+  }
+
+  private applyCameraTransform(): void {
+    const horizDist = this.camDist * Math.cos(this.camPitch);
+    const vertDist = this.camDist * Math.sin(this.camPitch);
+    this.camera.position.set(
+      this.camTarget.x + Math.sin(this.camYaw) * horizDist,
+      vertDist,
+      this.camTarget.z + Math.cos(this.camYaw) * horizDist,
+    );
+    this.camera.lookAt(this.camTarget);
+  }
+
+  private updateCamera(delta: number): void {
+    let forwardInput = 0;
+    let rightInput = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) forwardInput += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forwardInput -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) rightInput += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) rightInput -= 1;
+
+    if (forwardInput !== 0 || rightInput !== 0) {
+      this.camera.getWorldDirection(_camForward);
+      _camForward.y = 0;
+      _camForward.normalize();
+      _camRight.crossVectors(_camForward, THREE.Object3D.DEFAULT_UP).normalize();
+
+      const panSpeed = 24 * delta;
+      _panDelta
+        .set(0, 0, 0)
+        .addScaledVector(_camForward, forwardInput)
+        .addScaledVector(_camRight, rightInput)
+        .normalize()
+        .multiplyScalar(panSpeed);
+
+      this.camTargetDesired.add(_panDelta);
+      this.clampCameraTarget();
+    }
+
+    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, this.camTargetDesired.x, 10, delta);
+    this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, this.camTargetDesired.z, 10, delta);
+    this.camYaw = THREE.MathUtils.damp(this.camYaw, this.camYawDesired, 12, delta);
+    this.camPitch = THREE.MathUtils.damp(this.camPitch, this.camPitchDesired, 12, delta);
+    this.camDist = THREE.MathUtils.damp(this.camDist, this.camDistDesired, 12, delta);
+
+    this.applyCameraTransform();
+  }
+
+  private onResize = () => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
+    );
+  };
+
+  private onWebGLContextLost = (e: Event) => {
+    e.preventDefault();
+    this.onContextLost(true);
+  };
+
+  private onWebGLContextRestored = () => {
+    this.onContextLost(false);
+  };
+
+  private onBeforeUnload = () => {
+    if (!this.skipSaveOnUnload) {
+      this.saveGame();
+    }
+  };
+
+  private bindEvents(): void {
+    const canvas = this.renderer.domElement;
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('beforeunload', this.onBeforeUnload);
+    canvas.addEventListener('contextmenu', this.onContextMenu);
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    canvas.addEventListener('webglcontextlost', this.onWebGLContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onWebGLContextRestored);
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) return;
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private startLoop(): void {
+    const tick = () => {
+      if (this.disposed) return;
+
+      const rawDelta = Math.min(this.clock.getDelta(), 0.1);
+      const simDelta = rawDelta * this.timeScale;
+
+      this.updateCamera(rawDelta);
+      this.waterPond.update(rawDelta);
+      this.restArea.update(rawDelta);
+
+      // Day/Hour Clock & End-of-Day Payroll
+      this.dayElapsed += simDelta;
+      while (this.dayElapsed >= DAY_DURATION) {
+        this.dayElapsed -= DAY_DURATION;
+        this.processEndOfDayPayroll();
+      }
+
+      for (const plot of this.plots) {
+        plot.update(simDelta);
+      }
+      for (const pond of this.fishPonds) {
+        pond.update(simDelta);
+      }
+      const vetUnlocked = this.getFarmLevel() >= 3;
+      for (const pen of this.pens) {
+        pen.update(simDelta, vetUnlocked);
+      }
+      for (const proc of this.processors) {
+        const activeCount =
+          proc.assignedWorkerIds.length > 0
+            ? Math.max(1, this.getActiveOperatingWorkersCount(proc.id))
+            : 0;
+        proc.update(
+          simDelta,
+          rawDelta,
+          this.isOnStrike,
+          activeCount,
+          this.getProcessorWorkerLevelFactor(proc),
+        );
+      }
+      for (const b of this.buildings) {
+        b.update(rawDelta);
+      }
+      this.serviceTruck.update(simDelta, this.navGrid, (order) =>
+        this.deliverServiceTruckCargo(order),
+      );
+      this.boss.update(simDelta);
+      this.veterinarian.updateWithWorld(simDelta, this);
+      for (const farmer of this.farmers) {
+        farmer.updateWithWorld(simDelta, this);
+      }
+      for (const leaving of [...this.leavingFarmers]) {
+        leaving.updateWithWorld(simDelta, this);
+      }
+
+      for (let i = this.markers.length - 1; i >= 0; i--) {
+        const m = this.markers[i];
+        m.age += rawDelta;
+        const t = m.age / 0.55;
+        if (t >= 1) {
+          this.scene.remove(m.mesh);
+          m.mesh.geometry.dispose();
+          (m.mesh.material as THREE.Material).dispose();
+          this.markers.splice(i, 1);
+        } else {
+          const s = 1 + t * 1.4;
+          m.mesh.scale.set(s, s, 1);
+          (m.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t);
+        }
+      }
+
+      this.resourceSyncTimer += rawDelta;
+      if (this.resourceSyncTimer >= 0.5) {
+        this.resourceSyncTimer = 0;
+        this.emitResources();
+      }
+
+      this.inspectorSyncTimer += rawDelta;
+      if (this.inspectorSyncTimer >= 0.3) {
+        this.inspectorSyncTimer = 0;
+        this.emitInspector();
+      }
+
+      this.truckLoadDispatchTimer += rawDelta;
+      if (this.truckLoadDispatchTimer >= 1.2) {
+        this.truckLoadDispatchTimer = 0;
+        this.dispatchPendingTruckLoads();
+      }
+
+      this.autoSaveTimer += rawDelta;
+      if (this.autoSaveTimer >= 5.0) {
+        this.autoSaveTimer = 0;
+        this.saveGame();
+      }
+
+      this.renderer.render(this.scene, this.camera);
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(tick);
+    } else {
+      this.frameId = requestAnimationFrame(tick);
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+
+    const canvas = this.renderer.domElement;
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('beforeunload', this.onBeforeUnload);
+    canvas.removeEventListener('contextmenu', this.onContextMenu);
+    canvas.removeEventListener('pointerdown', this.onPointerDown);
+    canvas.removeEventListener('pointermove', this.onPointerMove);
+    canvas.removeEventListener('pointerup', this.onPointerUp);
+    canvas.removeEventListener('wheel', this.onWheel);
+    canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.onWebGLContextRestored);
+
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+
+    this.envRT.dispose();
+    this.pmremGenerator.dispose();
+    this.renderer.dispose();
+    if (canvas.parentElement === this.container) {
+      this.container.removeChild(canvas);
+    }
+  }
+}

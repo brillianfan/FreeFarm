@@ -1,0 +1,6966 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpCircle,
+  BarChart3,
+  Briefcase,
+  Building2,
+  Camera,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  Clock,
+  Coins,
+  Download,
+  Droplets,
+  Factory,
+  Fish,
+  Hammer,
+  Landmark,
+  Lock,
+  Map as MapIcon,
+  MapPin,
+  Minus,
+  Package,
+  Palette,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Scale,
+  Settings,
+  ShoppingBag,
+  Star,
+  Stethoscope,
+  Store,
+  Tractor,
+  Trash2,
+  Truck,
+  UserMinus,
+  UserPlus,
+  Users,
+  Volume2,
+  VolumeX,
+  Warehouse,
+  X,
+} from 'lucide-react';
+import * as THREE from 'three';
+import { GameEngine, SelectionBoxRect } from './game/GameEngine';
+import {
+  ACCOUNTANT_DISCOUNT_RATE,
+  AgriSupplyOrder,
+  BANK_BASE_INTEREST_RATE,
+  BANK_LOAN_PACKAGES,
+  BANK_LOAN_TERM_DAYS,
+  BANK_MAX_CREDIT,
+  BankSummary,
+  CROP_CONFIG,
+  CropType,
+  DAY_DURATION,
+  DEFAULT_RESERVE_LIMITS,
+  FARM_LEVEL_TITLES,
+  FARM_LEVEL_UNLOCKS,
+  FarmerSummary,
+  FinanceCategoryKey,
+  FinanceSummary,
+  FISH_CONFIG,
+  FISH_LOT_BUY_PRICE,
+  FISH_LOT_RENT_DAILY,
+  FISH_POND_DIG_COST,
+  FISH_POND_REQUIRED_LEVEL,
+  FishPondSummary,
+  FishSpecies,
+  FloatingTextItem,
+  FloatingTextTone,
+  GameResources,
+  getMaxFarmPlotsForLevel,
+  isLeveledProfession,
+  LIVESTOCK_CONFIG,
+  LIVESTOCK_LOT_BUY_PRICE,
+  LIVESTOCK_LOT_RENT_DAILY,
+  LivestockLotSummary,
+  MANAGER_MAX_COUNT,
+  MANAGER_ZONE_LABELS,
+  MANAGER_ZONE_ORDER,
+  ManagerZone,
+  MarketSellItemKey,
+  MAX_FARM_LEVEL,
+  MAX_FISH_PER_POND,
+  MAX_PEN_LEVEL,
+  PEN_BUILD_COST,
+  PEN_REQUIRED_FARM_LEVEL,
+  PEN_UPGRADE_CONFIG,
+  PenLevel,
+  PenSummary,
+  PenType,
+  PLOT_BUY_PRICE,
+  PLOT_RENT_DAILY,
+  PlotSummary,
+  PROCESSING_RECIPES,
+  ProcessingRecipeId,
+  ProcessorSummary,
+  PROFESSION_CONFIG,
+  ProfessionType,
+  RESERVE_LIMIT_ITEMS,
+  SALES_MAX_COUNT,
+  ServiceModalType,
+  SupermarketContract,
+  SUPPLY_PRICES,
+  TAX_ACCOUNTANT_DISCOUNT,
+  TAX_CYCLE_DAYS,
+  TAX_GRACE_DAYS,
+  TAX_LATE_PENALTY_DAILY,
+  TAX_RATE,
+  TaxSummary,
+  TRUCK_CARGO_ITEMS,
+  TRUCK_PAINT_PALETTE,
+  TruckCargoKey,
+  UnitCandidateOffer,
+  VEHICLE_CONFIG,
+  VehicleSummary,
+  VehicleType,
+  VET_BASE_FEE,
+} from './game/types';
+
+const TONE_CLASS: Record<FloatingTextTone, string> = {
+  gold: 'text-amber-300 bg-[#1a1608]/95 border-amber-400/50',
+  seed: 'text-lime-300 bg-[#111c0b]/95 border-lime-400/50',
+  rice: 'text-yellow-200 bg-[#1c1808]/95 border-yellow-400/50',
+  corn: 'text-amber-200 bg-[#261b06]/95 border-amber-400/60',
+  farmer: 'text-sky-300 bg-[#0b1824]/95 border-sky-400/50',
+  water: 'text-cyan-200 bg-[#082230]/95 border-cyan-400/60',
+  warn: 'text-rose-300 bg-[#260d11]/95 border-rose-400/50',
+};
+
+const PROFESSION_ORDER: ProfessionType[] = [
+  'farmer',
+  'worker',
+  'driver',
+  'accountant',
+  'sales',
+  'manager',
+];
+
+function ProfessionHatIcon({ profession }: { profession: ProfessionType }) {
+  if (profession === 'farmer') {
+    // Yellow conical straw hat (Nón lá vàng)
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500/20 border border-amber-400/45 shrink-0"
+        title="Nón lá vàng"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path d="M12 4L3 16h18L12 4z" fill="#facc15" stroke="#ca8a04" strokeWidth="1.6" />
+          <path d="M2 16.5h20" stroke="#eab308" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+  if (profession === 'worker') {
+    // Orange safety helmet (Mũ bảo hộ cam)
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-orange-500/20 border border-orange-400/45 shrink-0"
+        title="Mũ bảo hộ cam"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M5 14a7 7 0 0114 0H5z"
+            fill="#f97316"
+            stroke="#fb923c"
+            strokeWidth="1.5"
+          />
+          <path d="M11 6h2v8h-2z" fill="#fed7aa" />
+          <path d="M3 15h18" stroke="#ea580c" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+  if (profession === 'driver') {
+    // Blue baseball cap (Mũ lưỡi trai xanh)
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-blue-500/20 border border-blue-400/45 shrink-0"
+        title="Mũ lưỡi trai xanh"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M4 14a6.5 6.5 0 0113 0H4z"
+            fill="#2563eb"
+            stroke="#60a5fa"
+            strokeWidth="1.5"
+          />
+          <path d="M16 14h5l-2 2.5H4" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+  if (profession === 'sales') {
+    // White dress shirt, employee ID badge & clipboard
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-cyan-500/20 border border-cyan-300/50 shrink-0"
+        title="Áo sơ mi trắng · Thẻ nhân viên · Bảng kẹp hồ sơ"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M6 6h12l2 4v10H4V10l2-4z"
+            fill="#f8fafc"
+            stroke="#38bdf8"
+            strokeWidth="1.4"
+          />
+          <rect x="7" y="11.5" width="4" height="3" rx="0.6" fill="#0284c7" />
+          <rect x="13" y="9" width="5" height="7" rx="0.8" fill="#92400e" stroke="#f59e0b" strokeWidth="0.9" />
+          <path d="M14.2 11.5h2.6M14.2 13.5h2.6" stroke="#fef3c7" strokeWidth="1" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+  if (profession === 'manager') {
+    // Crisp white collared shirt & tie + clipboard
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-500/20 border border-indigo-300/50 shrink-0"
+        title="Áo sơ mi trắng · Cà vạt · Sổ ghi chép"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M6 6h12l2 4v10H4V10l2-4z"
+            fill="#f8fafc"
+            stroke="#94a3b8"
+            strokeWidth="1.4"
+          />
+          <path d="M12 7l-1.5 3 1.5 6 1.5-6L12 7z" fill="#1d4ed8" />
+        </svg>
+      </span>
+    );
+  }
+  // Accountant: Gray suit / glasses badge
+  return (
+    <span
+      className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-500/25 border border-slate-400/45 shrink-0"
+      title="Kính & Áo vest xám"
+    >
+      <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+        <circle cx="8" cy="12" r="3.2" stroke="#cbd5e1" strokeWidth="1.7" fill="#334155" />
+        <circle cx="16" cy="12" r="3.2" stroke="#cbd5e1" strokeWidth="1.7" fill="#334155" />
+        <path d="M11.2 12h1.6" stroke="#cbd5e1" strokeWidth="1.7" />
+      </svg>
+    </span>
+  );
+}
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const toastSeqRef = useRef(1);
+  const lastSyncedPlotIdRef = useRef<string | null>(null);
+  const lastSyncedPenIdRef = useRef<string | null>(null);
+  const lastSyncedProcIdRef = useRef<string | null>(null);
+  const lastSyncedPondIdRef = useRef<string | null>(null);
+
+  const [resources, setResources] = useState<GameResources>({
+    gold: 60,
+    wheatSeeds: 5,
+    cornSeeds: 0,
+    wateringCansTotal: 2,
+    wateringCansAvailable: 2,
+    wateringCansInUse: 0,
+    fertilizerBags: 10,
+    strawStored: 0,
+    chickenFeedBags: 0,
+    wheatStored: 0,
+    cornStored: 0,
+    eggsStored: 0,
+    milkStored: 0,
+    flourStored: 0,
+    breadStored: 0,
+    cheeseStored: 0,
+    pangasiusStored: 0,
+    carpStored: 0,
+    chickenCount: 0,
+    cowCount: 0,
+    fishCount: 0,
+    farmerCount: 1,
+    staffCounts: { farmer: 1, worker: 0, driver: 0, accountant: 0, manager: 0, sales: 0 },
+    vehicleCount: 1,
+    wheelbarrowsOwned: 1,
+    wheelbarrowsRented: 0,
+    wheelbarrowsInUse: 0,
+    wheelbarrowsIdle: 1,
+    tillerCount: 1,
+    tillersOwned: 1,
+    tillersRented: 0,
+    tillersInUse: 0,
+    tillersIdle: 1,
+    tractorCount: 0,
+    tractorsOwned: 0,
+    tractorsRented: 0,
+    tractorsInUse: 0,
+    tractorsIdle: 0,
+    truckCount: 0,
+    serviceTruckBusy: false,
+    serviceTruckStatus: 'Đang đậu tại bãi Trung tâm Dịch vụ',
+    activeSeedType: 'wheat',
+    gameDay: 1,
+    dayElapsed: 0,
+    clockText: '06:00',
+    dailyWagesRaw: 12,
+    dailyWagesNet: 12,
+    dailyVehicleRent: 0,
+    dailyLandRent: 0,
+    unlockedLandCount: 0,
+    unlockedPlotCount: 4,
+    maxPlotsForLevel: 4,
+    unlockedLivestockLotCount: 0,
+    unlockedFishLotCount: 0,
+    wageDebt: 0,
+    isOnStrike: false,
+    hasAccountant: false,
+    vetNeededCount: 0,
+    bankDebt: 0,
+    bankDefaulted: false,
+    bankMaxDaysElapsed: 0,
+    taxableRevenuePeriod: 0,
+    estimatedNextTax: 0,
+    taxOwed: 0,
+    taxPenalty: 0,
+    taxOverdue: false,
+    daysUntilNextTax: TAX_CYCLE_DAYS - 1,
+    farmXp: 0,
+    farmLevel: 1,
+    farmLevelTitle: FARM_LEVEL_TITLES[1],
+    farmLevelPrevXp: 0,
+    farmNextLevelXp: 100,
+    farmLevelProgressPct: 0,
+    farmNextUnlockText: FARM_LEVEL_UNLOCKS[2],
+    reserveLimits: { ...DEFAULT_RESERVE_LIMITS },
+  });
+
+  const [hireCandidates, setHireCandidates] = useState<
+    Record<'farmer' | 'worker', UnitCandidateOffer>
+  >({
+    farmer: {
+      profession: 'farmer',
+      level: 1,
+      brokerageFee: PROFESSION_CONFIG.farmer.brokerageFee,
+      dailyWage: PROFESSION_CONFIG.farmer.dailyWage,
+      workSpeedPct: 100,
+    },
+    worker: {
+      profession: 'worker',
+      level: 1,
+      brokerageFee: PROFESSION_CONFIG.worker.brokerageFee,
+      dailyWage: PROFESSION_CONFIG.worker.dailyWage,
+      workSpeedPct: 100,
+    },
+  });
+
+  const [bankSummary, setBankSummary] = useState<BankSummary>({
+    creditLimit: BANK_MAX_CREDIT,
+    principalDebt: 0,
+    accruedInterest: 0,
+    totalDebt: 0,
+    availableCredit: BANK_MAX_CREDIT,
+    interestRate: BANK_BASE_INTEREST_RATE,
+    hasAccountant: false,
+    isDefaulted: false,
+    maxTermDays: BANK_LOAN_TERM_DAYS,
+    maxDaysOverdue: 0,
+    loans: [],
+    seizedAsset: null,
+  });
+
+  const [taxSummary, setTaxSummary] = useState<TaxSummary>({
+    taxRate: TAX_RATE,
+    cycleDays: TAX_CYCLE_DAYS,
+    accountantDiscountRate: TAX_ACCOUNTANT_DISCOUNT,
+    latePenaltyDailyRate: TAX_LATE_PENALTY_DAILY,
+    graceDays: TAX_GRACE_DAYS,
+    taxableRevenuePeriod: 0,
+    estimatedNextTax: 0,
+    daysRemainingInCycle: TAX_CYCLE_DAYS - 1,
+    nextTaxDay: TAX_CYCLE_DAYS,
+    pendingTaxPrincipal: 0,
+    pendingTaxPenalty: 0,
+    totalTaxOwed: 0,
+    accountantDiscountedPayable: 0,
+    totalTaxPaid: 0,
+    taxNoticeDay: null,
+    daysSinceNotice: 0,
+    isOverdue: false,
+    hasActiveAccountant: false,
+    accountantFilingNow: false,
+  });
+
+  const [finance, setFinance] = useState<FinanceSummary>({
+    hasAccountant: false,
+    discountActive: false,
+    totalRevenue: 0,
+    totalExpenses: 0,
+    netProfit: 0,
+    categoryBreakdown: {
+      income: {
+        market_retail: 0,
+        supermarket_wholesale: 0,
+        bank_loan: 0,
+      },
+      expense: {
+        wages: 0,
+        vehicle_rent: 0,
+        land_rent: 0,
+        tax: 0,
+        supplies_livestock: 0,
+        bank_repay: 0,
+      },
+    },
+    dailyLedgers: [],
+    projectedDailyWages: 12,
+    projectedDiscountedWages: 12,
+    projectedVehicleRent: 0,
+    projectedLandRent: 0,
+    wageDebt: 0,
+    transactions: [],
+  });
+  const [ledgerDayFilter, setLedgerDayFilter] = useState<number | 'all'>('all');
+
+  const [livestockLotsList, setLivestockLotsList] = useState<LivestockLotSummary[]>([]);
+  const [fishPondsList, setFishPondsList] = useState<FishPondSummary[]>([]);
+  const [vehiclesList, setVehiclesList] = useState<VehicleSummary[]>([]);
+  const [contracts, setContracts] = useState<SupermarketContract[]>([]);
+  const [selectedTruckId, setSelectedTruckId] = useState<string | null>(null);
+  const [truckLoadDraft, setTruckLoadDraft] = useState<Record<TruckCargoKey, number>>({
+    wheat: 0,
+    corn: 0,
+    eggs: 0,
+    milk: 0,
+    flour: 0,
+    bread: 0,
+    cheese: 0,
+    pangasius: 0,
+    carp: 0,
+  });
+  const [landModalTab, setLandModalTab] = useState<'plots' | 'livestock' | 'fish'>('plots');
+  const [focusedPlotId, setFocusedPlotId] = useState<string>('plot-4');
+  const [focusedLivestockLotId, setFocusedLivestockLotId] = useState<string>('lot-livestock-1');
+  const [focusedFishPondId, setFocusedFishPondId] = useState<string>('fish-lot-1');
+  const [marketSellQty, setMarketSellQty] = useState<Record<MarketSellItemKey, number>>({
+    wheat: 1,
+    corn: 1,
+    eggs: 1,
+    milk: 1,
+    straw: 1,
+    chickenFeed: 1,
+    flour: 1,
+    bread: 1,
+    cheese: 1,
+    pangasius: 1,
+    carp: 1,
+  });
+  const [agriCart, setAgriCart] = useState<Required<AgriSupplyOrder>>({
+    wheatSeeds: 0,
+    cornSeeds: 0,
+    fertilizerBags: 0,
+    wateringCans: 0,
+    chickenFeedBags: 0,
+    strawStored: 0,
+  });
+
+  const [selectionInfo, setSelectionInfo] = useState<{
+    count: number;
+    hasBoss: boolean;
+    farmerCount: number;
+    hasVehicleAttached: boolean;
+    attachedVehicleType: VehicleType | null;
+  }>({
+    count: 0,
+    hasBoss: false,
+    farmerCount: 0,
+    hasVehicleAttached: false,
+    attachedVehicleType: null,
+  });
+
+  const [inspector, setInspector] = useState<{
+    selectedPlot: PlotSummary | null;
+    selectedPen: PenSummary | null;
+    selectedProcessor: ProcessorSummary | null;
+    selectedFishPond: FishPondSummary | null;
+    selectedFarmer: FarmerSummary | null;
+    farmers: FarmerSummary[];
+    plots: PlotSummary[];
+    pens: PenSummary[];
+    processors: ProcessorSummary[];
+    livestockLots: LivestockLotSummary[];
+    fishPonds: FishPondSummary[];
+  }>({
+    selectedPlot: null,
+    selectedPen: null,
+    selectedProcessor: null,
+    selectedFishPond: null,
+    selectedFarmer: null,
+    farmers: [],
+    plots: [],
+    pens: [],
+    processors: [],
+    livestockLots: [],
+    fishPonds: [],
+  });
+
+  const [assignMode, setAssignMode] = useState<'plot' | 'pen' | 'proc' | 'fish'>('plot');
+  const [assignPlotId, setAssignPlotId] = useState<string>('plot-0');
+  const [assignPenId, setAssignPenId] = useState<string>('');
+  const [assignPondId, setAssignPondId] = useState<string>('fish-lot-1');
+  const [assignProcId, setAssignProcId] = useState<string>('proc-windmill');
+  const [assignFarmerId, setAssignFarmerId] = useState<string>('farmer-1');
+  const [assignWorkerId, setAssignWorkerId] = useState<string>('');
+  const [assignCropType, setAssignCropType] = useState<CropType>('wheat');
+  const [assignRecipeId, setAssignRecipeId] = useState<ProcessingRecipeId>('flour');
+
+  const [marquee, setMarquee] = useState<SelectionBoxRect>({
+    active: false,
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
+
+  const [activeShop, setActiveShop] = useState<ServiceModalType | null>(null);
+  const [barnTab, setBarnTab] = useState<'inventory' | 'reserve'>('inventory');
+  const [financeOpen, setFinanceOpen] = useState(false);
+  const [hrOpen, setHrOpen] = useState(false);
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsMenuRef = useRef<HTMLDivElement>(null);
+  const [dismissTarget, setDismissTarget] = useState<FarmerSummary | null>(null);
+  const dismissTargetRef = useRef<FarmerSummary | null>(null);
+  dismissTargetRef.current = dismissTarget;
+  const modalOpenStateRef = useRef(false);
+  modalOpenStateRef.current = Boolean(
+    dismissTarget || activeShop || financeOpen || hrOpen || assignModalOpen || settingsOpen,
+  );
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [speed, setSpeed] = useState<1 | 2 | 5>(1);
+  const [muted, setMuted] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const [floatingTexts, setFloatingTexts] = useState<FloatingTextItem[]>([]);
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+
+  const openShopModal = (shop: ServiceModalType) => {
+    setFinanceOpen(false);
+    setHrOpen(false);
+    setAssignModalOpen(false);
+    setSettingsOpen(false);
+    setDismissTarget(null);
+    if (shop === 'barn') {
+      setBarnTab('inventory');
+    }
+    setActiveShop(shop);
+  };
+
+  const openBarnReserveModal = () => {
+    openShopModal('barn');
+    setBarnTab('reserve');
+  };
+
+  const openFinanceModal = () => {
+    setActiveShop(null);
+    setHrOpen(false);
+    setAssignModalOpen(false);
+    setSettingsOpen(false);
+    setDismissTarget(null);
+    setFinanceOpen(true);
+  };
+
+  const openHrModal = () => {
+    setActiveShop(null);
+    setFinanceOpen(false);
+    setAssignModalOpen(false);
+    setSettingsOpen(false);
+    setDismissTarget(null);
+    setHrOpen(true);
+  };
+
+  const openAssignModal = (mode?: 'plot' | 'pen' | 'proc' | 'fish') => {
+    if (mode) setAssignMode(mode);
+    setActiveShop(null);
+    setFinanceOpen(false);
+    setHrOpen(false);
+    setSettingsOpen(false);
+    setDismissTarget(null);
+    setAssignModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (settingsMenuRef.current && !settingsMenuRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => window.removeEventListener('pointerdown', handlePointerDown);
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const engine = new GameEngine(
+      container,
+      {
+        onStateChange: (next) => setResources(next),
+        onFinanceChange: (next) => setFinance(next),
+        onBankChange: (next) => setBankSummary(next),
+        onTaxChange: (next) => setTaxSummary(next),
+        onExpansionChange: (_lots, vehicles, livestockLots, fishPonds) => {
+          setVehiclesList(vehicles);
+          if (livestockLots) setLivestockLotsList(livestockLots);
+          if (fishPonds) setFishPondsList(fishPonds);
+        },
+        onContractsChange: (next) => setContracts(next),
+        onCandidatesChange: (next) => setHireCandidates(next),
+        onTruckSelect: (truckId) => setSelectedTruckId(truckId),
+        onOpenLandModal: (plotId) => {
+          setFocusedPlotId(plotId);
+          setLandModalTab('plots');
+        },
+        onOpenLivestockLotModal: (lotId) => {
+          setFocusedLivestockLotId(lotId);
+          setLandModalTab('livestock');
+        },
+        onOpenFishPondModal: (pondId) => {
+          setFocusedFishPondId(pondId);
+          setLandModalTab('fish');
+        },
+        onSelectionChange: (ids, hasBoss, farmerCount, hasVehicleAttached, attachedVehicleType) =>
+          setSelectionInfo({
+            count: ids.length,
+            hasBoss,
+            farmerCount,
+            hasVehicleAttached,
+            attachedVehicleType,
+          }),
+        onInspectorChange: (next) => {
+          setInspector(next);
+          if (next.livestockLots) setLivestockLotsList(next.livestockLots);
+          if (next.fishPonds) setFishPondsList(next.fishPonds);
+          const unlockedPlots = next.plots.filter((p) => !p.locked);
+          if (unlockedPlots.length > 0) {
+            setAssignPlotId((cur) =>
+              unlockedPlots.some((p) => p.id === cur) ? cur : unlockedPlots[0].id,
+            );
+          }
+          if (next.pens.length > 0) {
+            setAssignPenId((cur) => (next.pens.some((p) => p.id === cur) ? cur : next.pens[0].id));
+          } else {
+            setAssignPenId('');
+          }
+          if (next.fishPonds.length > 0) {
+            setAssignPondId((cur) =>
+              next.fishPonds.some((p) => p.id === cur) ? cur : next.fishPonds[0].id,
+            );
+          }
+          const nextPlotId = next.selectedPlot?.id ?? null;
+          if (nextPlotId !== lastSyncedPlotIdRef.current) {
+            lastSyncedPlotIdRef.current = nextPlotId;
+            if (next.selectedPlot && !next.selectedPlot.locked) {
+              setAssignMode('plot');
+              setAssignPlotId(next.selectedPlot.id);
+              setAssignCropType(next.selectedPlot.assignedCropType);
+              if (next.selectedPlot.assignedFarmerId) {
+                setAssignFarmerId(next.selectedPlot.assignedFarmerId);
+              }
+            }
+          }
+          const nextPenId = next.selectedPen?.id ?? null;
+          if (nextPenId !== lastSyncedPenIdRef.current) {
+            lastSyncedPenIdRef.current = nextPenId;
+            if (next.selectedPen) {
+              setAssignMode('pen');
+              setAssignPenId(next.selectedPen.id);
+              if (next.selectedPen.assignedFarmerId) {
+                setAssignFarmerId(next.selectedPen.assignedFarmerId);
+              }
+            }
+          }
+          const nextPondId = next.selectedFishPond?.id ?? null;
+          if (nextPondId !== lastSyncedPondIdRef.current) {
+            lastSyncedPondIdRef.current = nextPondId;
+            if (next.selectedFishPond) {
+              setAssignMode('fish');
+              setAssignPondId(next.selectedFishPond.id);
+              if (next.selectedFishPond.assignedFarmerId) {
+                setAssignFarmerId(next.selectedFishPond.assignedFarmerId);
+              }
+            }
+          }
+          const nextProcId = next.selectedProcessor?.id ?? null;
+          if (nextProcId !== lastSyncedProcIdRef.current) {
+            lastSyncedProcIdRef.current = nextProcId;
+            if (next.selectedProcessor) {
+              setAssignMode('proc');
+              setAssignProcId(next.selectedProcessor.id);
+              setAssignRecipeId(
+                next.selectedProcessor.pendingRecipe ?? next.selectedProcessor.activeRecipe,
+              );
+              const unassignedWorker = next.farmers.find(
+                (f) =>
+                  f.profession === 'worker' &&
+                  !next.selectedProcessor!.assignedWorkerIds.includes(f.id),
+              );
+              if (unassignedWorker) {
+                setAssignWorkerId(unassignedWorker.id);
+              } else if (next.selectedProcessor.assignedWorkerIds[0]) {
+                setAssignWorkerId(next.selectedProcessor.assignedWorkerIds[0]);
+              }
+            }
+          }
+          if (next.farmers.length > 0) {
+            setAssignFarmerId((cur) =>
+              next.farmers.some((f) => f.id === cur) ? cur : next.farmers[0].id,
+            );
+            const workers = next.farmers.filter((f) => f.profession === 'worker');
+            if (workers.length > 0) {
+              setAssignWorkerId((cur) =>
+                workers.some((w) => w.id === cur) ? cur : workers[0].id,
+              );
+            } else {
+              setAssignWorkerId('');
+            }
+          }
+        },
+        onOpenShop: (shop) => {
+          setFinanceOpen(false);
+          setHrOpen(false);
+          setAssignModalOpen(false);
+          setSettingsOpen(false);
+          setDismissTarget(null);
+          if (shop === 'barn') {
+            setBarnTab('inventory');
+          }
+          setActiveShop(shop);
+        },
+        onOpenHrDashboard: () => {
+          setActiveShop(null);
+          setFinanceOpen(false);
+          setAssignModalOpen(false);
+          setSettingsOpen(false);
+          setDismissTarget(null);
+          setHrOpen(true);
+        },
+        onCloseShops: () => {
+          setActiveShop(null);
+        },
+        onFloatingText: (worldPos: THREE.Vector3, text: string, tone: FloatingTextTone) => {
+          const id = toastSeqRef.current++;
+          const screen = engine.projectToScreen(worldPos);
+          setFloatingTexts((prev) => [
+            ...prev.slice(-14),
+            {
+              id,
+              text,
+              tone,
+              x: screen.x,
+              y: screen.y,
+              worldPos: worldPos.clone(),
+              createdAt: performance.now(),
+            },
+          ]);
+          window.setTimeout(() => {
+            setFloatingTexts((prev) => prev.filter((item) => item.id !== id));
+          }, 1550);
+        },
+        onAutoSave: (savedAt) => setLastSavedAt(savedAt),
+      },
+      (rect) => setMarquee(rect),
+      (lost) => setContextLost(lost),
+    );
+
+    engineRef.current = engine;
+
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        if (dismissTargetRef.current) {
+          setDismissTarget(null);
+          return;
+        }
+        if (modalOpenStateRef.current) {
+          setActiveShop(null);
+          setFinanceOpen(false);
+          setHrOpen(false);
+          setAssignModalOpen(false);
+          setSettingsOpen(false);
+          return;
+        }
+        engineRef.current?.clearSelection();
+      } else if (e.code === 'KeyH') {
+        setDockCollapsed((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKey);
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const handleSpeedToggle = () => {
+    const next: 1 | 2 | 5 = speed === 1 ? 2 : speed === 2 ? 5 : 1;
+    setSpeed(next);
+    if (engineRef.current) {
+      engineRef.current.timeScale = next;
+    }
+  };
+
+  const handleMuteToggle = () => {
+    const next = !muted;
+    setMuted(next);
+    if (engineRef.current) {
+      engineRef.current.setMuted(next);
+    }
+  };
+
+  const handleAssignSubmit = () => {
+    if (assignMode === 'pen') {
+      if (assignPenId) {
+        engineRef.current?.assignPenTask(assignPenId, assignFarmerId);
+      }
+    } else if (assignMode === 'fish') {
+      engineRef.current?.assignFishPondTask(assignPondId, assignFarmerId);
+    } else if (assignMode === 'proc') {
+      if (assignWorkerId) {
+        engineRef.current?.assignProcessorTask(assignProcId, assignWorkerId, assignRecipeId);
+      }
+    } else {
+      engineRef.current?.assignPlotTask(assignPlotId, assignFarmerId, assignCropType);
+    }
+  };
+
+  const savedTimeText = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleTimeString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : null;
+
+  const selectionLabel =
+    selectionInfo.count === 0
+      ? inspector.selectedPlot
+        ? `${inspector.selectedPlot.label} (${inspector.selectedPlot.statusText})`
+        : inspector.selectedPen
+          ? `${inspector.selectedPen.label} (${inspector.selectedPen.statusText})`
+          : inspector.selectedFishPond
+            ? `${inspector.selectedFishPond.label} (${inspector.selectedFishPond.statusText})`
+            : inspector.selectedProcessor
+              ? `${inspector.selectedProcessor.label} (${inspector.selectedProcessor.statusText})`
+              : 'Chưa chọn nhân vật / khu vực'
+      : selectionInfo.hasBoss && selectionInfo.farmerCount > 0
+        ? `Ông Chủ + ${selectionInfo.farmerCount} Nhân viên`
+        : selectionInfo.hasBoss
+          ? 'Ông Chủ (Quản lý & Giao dịch)'
+          : selectionInfo.hasVehicleAttached
+            ? `${selectionInfo.farmerCount} Nhân sự · ${
+                selectionInfo.attachedVehicleType === 'truck'
+                  ? 'Xe Tải Chở Hàng'
+                  : selectionInfo.attachedVehicleType === 'tractor'
+                    ? 'Máy Cày Đa Năng'
+                    : selectionInfo.attachedVehicleType === 'tiller'
+                      ? 'Máy Xới Đất'
+                      : 'Xe Cút Kít'
+              }`
+            : inspector.selectedFarmer
+              ? `${inspector.selectedFarmer.name} (${inspector.selectedFarmer.professionLabel})`
+              : `${selectionInfo.farmerCount} Nhân sự`;
+
+  const showContextPanel =
+    Boolean(
+      inspector.selectedFarmer ||
+        inspector.selectedPlot ||
+        inspector.selectedPen ||
+        inspector.selectedFishPond ||
+        inspector.selectedProcessor ||
+        selectionInfo.count > 0,
+    ) &&
+    !activeShop &&
+    !financeOpen &&
+    !hrOpen &&
+    !assignModalOpen;
+  const activeInspectPlot =
+    inspector.selectedPlot && !inspector.selectedPlot.locked
+      ? inspector.selectedPlot
+      : inspector.plots.find((p) => p.id === assignPlotId && !p.locked) ?? null;
+  const activeInspectPen =
+    inspector.selectedPen ?? inspector.pens.find((p) => p.id === assignPenId) ?? null;
+  const activeInspectPond =
+    inspector.selectedFishPond ?? inspector.fishPonds.find((p) => p.id === assignPondId) ?? null;
+  const activeInspectProc =
+    inspector.selectedProcessor ?? inspector.processors.find((p) => p.id === assignProcId) ?? null;
+  const factoryWorkers = inspector.farmers.filter((f) => f.profession === 'worker');
+
+  const chickenPens = inspector.pens.filter((p) => p.type === 'chicken_coop');
+  const cowPens = inspector.pens.filter((p) => p.type === 'cow_barn');
+  const totalChickenMax = chickenPens.reduce((sum, p) => sum + p.maxAnimals, 0);
+  const totalCowMax = cowPens.reduce((sum, p) => sum + p.maxAnimals, 0);
+
+  const vetFee = resources.hasAccountant
+    ? Math.round(VET_BASE_FEE * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : VET_BASE_FEE;
+  const wheelbarrowRentFee = resources.hasAccountant
+    ? Math.round(SUPPLY_PRICES.wheelbarrowRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : SUPPLY_PRICES.wheelbarrowRentDaily;
+  const tillerRentFee = resources.hasAccountant
+    ? Math.round(SUPPLY_PRICES.tillerRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : SUPPLY_PRICES.tillerRentDaily;
+  const tractorRentFee = resources.hasAccountant
+    ? Math.round(SUPPLY_PRICES.tractorRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : SUPPLY_PRICES.tractorRentDaily;
+  const truckRentFee = resources.hasAccountant
+    ? Math.round(SUPPLY_PRICES.truckRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : SUPPLY_PRICES.truckRentDaily;
+  const plotRentFee = resources.hasAccountant
+    ? Math.round(PLOT_RENT_DAILY * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : PLOT_RENT_DAILY;
+  const livestockLotRentFee = resources.hasAccountant
+    ? Math.round(LIVESTOCK_LOT_RENT_DAILY * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : LIVESTOCK_LOT_RENT_DAILY;
+  const fishLotRentFee = resources.hasAccountant
+    ? Math.round(FISH_LOT_RENT_DAILY * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : FISH_LOT_RENT_DAILY;
+  const rentedVehicles = vehiclesList.filter((v) => v.isRented);
+  const trucksList = vehiclesList.filter((v) => v.type === 'truck');
+  const activeTruck =
+    trucksList.find((t) => t.id === selectedTruckId) ?? trucksList[0] ?? null;
+  const unloadingTrucks = trucksList.filter((t) => t.atUnloadingZone);
+  const activeUnloadingTruck =
+    unloadingTrucks.find((t) => t.id === selectedTruckId) ?? unloadingTrucks[0] ?? null;
+
+  const getBarnStockForTruckKey = (key: TruckCargoKey): number => {
+    switch (key) {
+      case 'wheat':
+        return resources.wheatStored;
+      case 'corn':
+        return resources.cornStored;
+      case 'eggs':
+        return resources.eggsStored;
+      case 'milk':
+        return resources.milkStored;
+      case 'flour':
+        return resources.flourStored;
+      case 'bread':
+        return resources.breadStored;
+      case 'cheese':
+        return resources.cheeseStored;
+      case 'pangasius':
+        return resources.pangasiusStored;
+      case 'carp':
+        return resources.carpStored;
+    }
+  };
+
+  const marketSellRows: Array<{
+    key: MarketSellItemKey;
+    label: string;
+    unit: string;
+    stock: number;
+    price: number;
+    feedNote?: string;
+  }> = [
+    {
+      key: 'wheat',
+      label: 'Lúa mì',
+      unit: 'bó',
+      stock: resources.wheatStored,
+      price: CROP_CONFIG.wheat.sellPrice,
+    },
+    {
+      key: 'corn',
+      label: 'Ngô',
+      unit: 'bắp',
+      stock: resources.cornStored,
+      price: CROP_CONFIG.corn.sellPrice,
+      feedNote: 'Thức ăn Gà',
+    },
+    {
+      key: 'eggs',
+      label: 'Trứng gà',
+      unit: 'vỉ',
+      stock: resources.eggsStored,
+      price: LIVESTOCK_CONFIG.chicken_coop.productPrice,
+    },
+    {
+      key: 'milk',
+      label: 'Sữa bò',
+      unit: 'thùng',
+      stock: resources.milkStored,
+      price: LIVESTOCK_CONFIG.cow_barn.productPrice,
+    },
+    {
+      key: 'pangasius',
+      label: 'Cá Tra tươi',
+      unit: 'con',
+      stock: resources.pangasiusStored,
+      price: FISH_CONFIG.pangasius.marketPrice,
+    },
+    {
+      key: 'carp',
+      label: 'Cá Chép tươi',
+      unit: 'con',
+      stock: resources.carpStored,
+      price: FISH_CONFIG.carp.marketPrice,
+    },
+    {
+      key: 'straw',
+      label: 'Rơm rạ',
+      unit: 'bó',
+      stock: resources.strawStored,
+      price: SUPPLY_PRICES.strawSell,
+      feedNote: 'Thức ăn Bò',
+    },
+    {
+      key: 'chickenFeed',
+      label: 'Cám (Phụ phẩm)',
+      unit: 'bao',
+      stock: resources.chickenFeedBags,
+      price: SUPPLY_PRICES.chickenFeedSell,
+      feedNote: 'Thức ăn Gà / Cá',
+    },
+    {
+      key: 'flour',
+      label: 'Bột mì',
+      unit: 'bao',
+      stock: resources.flourStored,
+      price: PROCESSING_RECIPES.flour.sellPrice,
+    },
+    {
+      key: 'bread',
+      label: 'Bánh mì',
+      unit: 'khay',
+      stock: resources.breadStored,
+      price: PROCESSING_RECIPES.bread.sellPrice,
+    },
+    {
+      key: 'cheese',
+      label: 'Phô mai',
+      unit: 'bánh',
+      stock: resources.cheeseStored,
+      price: PROCESSING_RECIPES.cheese.sellPrice,
+    },
+  ];
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#18211b]">
+      {/* Isolated 3D Canvas Container */}
+      <div
+        ref={mountRef}
+        className="w-full h-full cursor-crosshair"
+        onContextMenu={(e) => e.preventDefault()}
+      />
+
+      {contextLost && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#18211b] text-slate-100">
+          <div className="px-6 py-5 rounded-xl bg-[#222e26] border border-white/15 text-center max-w-sm">
+            <h2 className="text-lg font-semibold mb-1">Đang khôi phục đồ họa 3D</h2>
+            <p className="text-sm text-slate-300">
+              Ngữ cảnh WebGL tạm thời bị gián đoạn. Vui lòng chờ giây lát hoặc tải lại trang.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* AOE Green Marquee Selection Box */}
+      {marquee.active && (
+        <div
+          className="pointer-events-none absolute z-20 border-2 border-emerald-400 bg-emerald-500/20 rounded-xs"
+          style={{
+            left: marquee.x,
+            top: marquee.y,
+            width: marquee.width,
+            height: marquee.height,
+          }}
+        />
+      )}
+
+      {/* Floating 3D->Screen Text Layer */}
+      <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+        {floatingTexts.map((item) => (
+          <div
+            key={item.id}
+            className={`floating-toast absolute px-2.5 py-1 rounded-md border text-xs font-bold whitespace-nowrap shadow-md ${TONE_CLASS[item.tone]}`}
+            style={{ left: item.x, top: item.y }}
+          >
+            {item.text}
+          </div>
+        ))}
+      </div>
+
+      {/* Top Bar (1-Line Core HUD + 3 System Controls) */}
+      <header className="pointer-events-none fixed top-2.5 left-3 right-3 z-30 flex items-start justify-between gap-3">
+        {/* Top-Left: 4 Core Badges on 1 Single Line + Urgent Alerts Below */}
+        <div className="flex flex-col items-start gap-1.5 min-w-0">
+          <div className="pointer-events-auto flex flex-nowrap items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#121b15]/80 backdrop-blur-md border border-white/15 shadow-lg whitespace-nowrap overflow-x-auto max-w-full">
+            {/* 1. Date & Clock */}
+            <div
+              className="flex items-center gap-1.5 shrink-0"
+              title="1 Ngày trong game = 7 phút (420 giây)"
+            >
+              <Clock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span className="font-mono-num text-xs font-bold text-sky-200 tabular-nums">
+                Ngày {resources.gameDay} · {resources.clockText}
+              </span>
+            </div>
+
+            <span className="h-3.5 w-px bg-white/15 shrink-0" aria-hidden="true" />
+
+            {/* 2. Current Gold & Net Daily Expense */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="font-mono-num text-xs font-bold text-amber-300 tabular-nums">
+                {resources.gold.toLocaleString('vi-VN')}V
+              </span>
+              <span
+                className="font-mono-num text-[11px] text-slate-300 tabular-nums"
+                title="Dự chi cuối ngày (Lương + Thuê máy + Thuê đất)"
+              >
+                (Chi -{resources.dailyWagesNet + resources.dailyVehicleRent + resources.dailyLandRent}V)
+              </span>
+              {resources.bankDebt > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openShopModal('bank');
+                    engineRef.current?.focusBank();
+                  }}
+                  className={`ml-0.5 flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-mono-num font-semibold cursor-pointer ${
+                    resources.bankDefaulted
+                      ? 'bg-rose-900/75 border-rose-400/60 text-rose-200'
+                      : 'bg-amber-900/60 border-amber-400/40 text-amber-200 hover:bg-amber-800/70'
+                  }`}
+                  title="Mở Ngân Hàng kiểm tra dư nợ"
+                >
+                  <Landmark className="w-3 h-3 shrink-0" />
+                  <span>Nợ {resources.bankDebt}V</span>
+                </button>
+              )}
+            </div>
+
+            <span className="h-3.5 w-px bg-white/15 shrink-0" aria-hidden="true" />
+
+            {/* 3. Compact Farm Level & EXP Progress */}
+            <div
+              className="flex items-center gap-1.5 shrink-0"
+              title={`${resources.farmLevelTitle}${
+                resources.farmNextUnlockText
+                  ? ` · Mở khóa Lv.${resources.farmLevel + 1}: ${resources.farmNextUnlockText}`
+                  : ' · Đã mở khóa toàn bộ tính năng'
+              }`}
+            >
+              <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />
+              <span className="text-xs font-bold text-amber-300 font-mono-num">
+                Lv.{resources.farmLevel}
+              </span>
+              <div className="w-16 h-1.5 rounded-sm bg-white/10 overflow-hidden shrink-0">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 to-lime-400 transition-all duration-300"
+                  style={{ width: `${resources.farmLevelProgressPct}%` }}
+                />
+              </div>
+              <span className="font-mono-num text-[11px] text-amber-200/90 tabular-nums">
+                {resources.farmNextLevelXp !== null
+                  ? `${resources.farmXp}/${resources.farmNextLevelXp}`
+                  : `${resources.farmXp} MAX`}
+              </span>
+            </div>
+
+            <span className="h-3.5 w-px bg-white/15 shrink-0" aria-hidden="true" />
+
+            {/* 4. Staff, Plots & Livestock Summary */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Users className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+              <span className="font-mono-num text-xs font-bold text-slate-100 tabular-nums">
+                {resources.farmerCount} NV · {resources.unlockedPlotCount}/{resources.maxPlotsForLevel} Ô ·{' '}
+                {resources.chickenCount} Gà · {resources.cowCount} Bò
+                {resources.fishCount > 0 || resources.farmLevel >= FISH_POND_REQUIRED_LEVEL
+                  ? ` · ${resources.fishCount} Cá`
+                  : ''}
+              </span>
+            </div>
+          </div>
+
+          {/* Urgent Alerts (Only shown when active) */}
+          {(resources.isOnStrike ||
+            resources.vetNeededCount > 0 ||
+            resources.bankDefaulted ||
+            resources.taxOwed > 0 ||
+            (resources.bankDebt > 0 && resources.bankMaxDaysElapsed >= 2)) && (
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+              {resources.isOnStrike && (
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#3a1216]/92 backdrop-blur-md border border-rose-400/50 shadow-lg text-xs whitespace-nowrap">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span className="text-rose-100 font-semibold">
+                    ĐÌNH CÔNG (Nợ {resources.wageDebt}V)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.payWageDebt()}
+                    disabled={resources.gold < resources.wageDebt}
+                    className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                  >
+                    Trả ngay
+                  </button>
+                  {!resources.bankDefaulted && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openShopModal('bank');
+                        engineRef.current?.focusBank();
+                      }}
+                      className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                    >
+                      Vay Bank
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {resources.taxOwed > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openShopModal('tax_office');
+                    engineRef.current?.focusTaxOffice();
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border shadow-lg text-xs font-semibold cursor-pointer whitespace-nowrap backdrop-blur-md ${
+                    resources.taxOverdue
+                      ? 'bg-[#3b1118]/92 border-rose-400/60 text-rose-100 hover:bg-[#4e1720]'
+                      : 'bg-[#102246]/92 border-blue-400/55 text-blue-100 hover:bg-[#173061]'
+                  }`}
+                >
+                  <Scale
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      resources.taxOverdue ? 'text-rose-400' : 'text-amber-300'
+                    }`}
+                  />
+                  <span>
+                    {resources.taxOverdue
+                      ? `Thuế quá hạn: ${resources.taxOwed}V`
+                      : taxSummary.accountantFilingNow
+                        ? `Kế toán đang nộp Thuế (${taxSummary.accountantDiscountedPayable}V)`
+                        : `Nộp Thuế: ${resources.taxOwed}V`}
+                  </span>
+                </button>
+              )}
+
+              {resources.bankDefaulted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openShopModal('bank');
+                    engineRef.current?.focusBank();
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#3c1015]/92 backdrop-blur-md border border-rose-400/60 shadow-lg text-xs text-rose-100 font-semibold hover:bg-[#4e151c] cursor-pointer whitespace-nowrap"
+                >
+                  <Lock className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span>Nợ xấu {resources.bankDebt}V — Mở Ngân Hàng</span>
+                </button>
+              )}
+
+              {!resources.bankDefaulted &&
+                resources.bankDebt > 0 &&
+                resources.bankMaxDaysElapsed >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openShopModal('bank');
+                      engineRef.current?.focusBank();
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#34260d]/92 backdrop-blur-md border border-amber-400/50 shadow-lg text-xs text-amber-100 font-semibold hover:bg-[#463312] cursor-pointer whitespace-nowrap"
+                  >
+                    <Landmark className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>Vay {resources.bankDebt}V sắp đáo hạn</span>
+                  </button>
+                )}
+
+              {resources.vetNeededCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openShopModal('vet_center')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0e3230]/92 backdrop-blur-md border border-teal-400/50 shadow-lg text-xs text-teal-100 font-semibold hover:bg-[#134240] cursor-pointer whitespace-nowrap"
+                >
+                  <Stethoscope className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span>{resources.vetNeededCount} chuồng cần Thú y</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right: 3 Main System Controls */}
+        <div ref={settingsMenuRef} className="pointer-events-auto relative shrink-0 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => (financeOpen ? setFinanceOpen(false) : openFinanceModal())}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+              financeOpen
+                ? 'bg-emerald-700/90 border-emerald-400/60 text-white'
+                : resources.hasAccountant
+                  ? 'bg-[#121b15]/82 hover:bg-[#1b2920] border-emerald-400/35 text-emerald-100'
+                  : 'bg-[#121b15]/80 hover:bg-[#1b2920] border-white/15 text-slate-200'
+            }`}
+            title={
+              resources.hasAccountant
+                ? 'Mở bảng thống kê Thu - Chi (Kế toán)'
+                : 'Thuê Kế toán tại Trung tâm Lao động để mở khóa'
+            }
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Sổ Thu - Chi</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSpeedToggle}
+            className="px-3 py-1.5 rounded-xl bg-[#121b15]/80 hover:bg-[#1b2920] border border-white/15 text-xs font-semibold text-slate-100 shadow-lg transition-colors cursor-pointer whitespace-nowrap font-mono-num tabular-nums backdrop-blur-md"
+            title="Đổi tốc độ mô phỏng (1x / 2x / 5x)"
+          >
+            {speed}x
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+              settingsOpen
+                ? 'bg-[#223127] border-emerald-400/45 text-white'
+                : 'bg-[#121b15]/80 hover:bg-[#1b2920] border-white/15 text-slate-100'
+            }`}
+            aria-expanded={settingsOpen}
+            aria-label="Mở Cài đặt hệ thống"
+          >
+            <Settings className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+            <span>Cài đặt</span>
+          </button>
+
+          {settingsOpen && (
+            <div className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[#141d17]/95 backdrop-blur-md border border-white/15 shadow-2xl p-2 z-50 space-y-1 text-xs">
+              <button
+                type="button"
+                onClick={handleMuteToggle}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#1d2921] hover:bg-[#27382d] text-slate-100 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  {muted ? (
+                    <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
+                  <span>Âm thanh</span>
+                </span>
+                <span className="text-[11px] font-mono-num text-slate-300">
+                  {muted ? 'Tắt' : 'Bật'}
+                </span>
+              </button>
+
+              <a
+                href="/farm-3d-mvp.html"
+                download="farm-3d-mvp.html"
+                onClick={() => setSettingsOpen(false)}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-emerald-800/75 hover:bg-emerald-700 text-white font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Tải 1 File HTML</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  engineRef.current?.resetSave();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#35171b] hover:bg-[#4a2026] text-rose-100 font-semibold transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                <span>Chơi lại (Reset)</span>
+              </button>
+
+              {savedTimeText && (
+                <div className="flex items-center gap-1.5 px-2.5 pt-1.5 pb-0.5 border-t border-white/10 text-[11px] text-slate-400">
+                  <Save className="w-3 h-3 text-emerald-400 shrink-0" />
+                  <span>Đã lưu lúc {savedTimeText}</span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Finance Ledger Modal (Sổ Thu - Chi Chi Tiết Theo Ngày & Lũy Kế) */}
+      {financeOpen && (
+        <aside className="pointer-events-auto absolute top-14 right-3 z-40 w-[680px] max-w-[95vw] rounded-xl bg-[#18211b]/96 backdrop-blur-md border border-emerald-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-sm font-semibold text-white">Sổ Thu - Chi Tài Chính Chi Tiết</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFinanceOpen(false)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!finance.hasAccountant ? (
+            <div className="mt-4 p-4 rounded-lg bg-[#202c24] border border-white/10 text-xs space-y-3">
+              <p className="text-slate-200 leading-relaxed">
+                Bạn cần thuê <strong className="text-amber-300">Kế toán</strong> tại{' '}
+                <strong>Trung tâm Cung ứng Lao động</strong> (phía Bắc) để làm việc tại bàn giấy
+                Nhà Kho, mở khóa Sổ Thu - Chi chi tiết từng ngày & lũy kế, giảm{' '}
+                <strong className="text-emerald-300">15%</strong> chi phí lương/vận hành và tự động
+                nộp Thuế giảm <strong className="text-sky-300">20%</strong>.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  openShopModal('labor_center');
+                  engineRef.current?.focusServices();
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer"
+              >
+                Mở Trung tâm Cung ứng Lao động
+              </button>
+            </div>
+          ) : (
+            (() => {
+              const activeDayRecord =
+                ledgerDayFilter === 'all'
+                  ? null
+                  : finance.dailyLedgers.find((d) => d.day === ledgerDayFilter) ?? null;
+              const viewRevenue = activeDayRecord
+                ? activeDayRecord.totalRevenue
+                : finance.totalRevenue;
+              const viewExpenses = activeDayRecord
+                ? activeDayRecord.totalExpenses
+                : finance.totalExpenses;
+              const viewNetProfit = viewRevenue - viewExpenses;
+              const viewIncome = activeDayRecord
+                ? activeDayRecord.income
+                : finance.categoryBreakdown.income;
+              const viewExpense = activeDayRecord
+                ? activeDayRecord.expense
+                : finance.categoryBreakdown.expense;
+              const filteredTx =
+                ledgerDayFilter === 'all'
+                  ? finance.transactions
+                  : finance.transactions.filter((tx) => tx.day === ledgerDayFilter);
+
+              const incomeRows: Array<{
+                key: Extract<FinanceCategoryKey, 'market_retail' | 'supermarket_wholesale' | 'bank_loan'>;
+                label: string;
+                value: number;
+                accent: string;
+              }> = [
+                {
+                  key: 'market_retail',
+                  label: 'Bán lẻ Chợ Quê',
+                  value: viewIncome.market_retail,
+                  accent: 'text-emerald-300',
+                },
+                {
+                  key: 'supermarket_wholesale',
+                  label: 'Bán sỉ & Hợp đồng Siêu Thị',
+                  value: viewIncome.supermarket_wholesale,
+                  accent: 'text-lime-300',
+                },
+                {
+                  key: 'bank_loan',
+                  label: 'Tiền vay Ngân Hàng',
+                  value: viewIncome.bank_loan,
+                  accent: 'text-amber-300',
+                },
+              ];
+
+              const expenseRows: Array<{
+                key: Extract<
+                  FinanceCategoryKey,
+                  'wages' | 'vehicle_rent' | 'land_rent' | 'tax' | 'supplies_livestock' | 'bank_repay'
+                >;
+                label: string;
+                value: number;
+                accent: string;
+              }> = [
+                {
+                  key: 'wages',
+                  label: 'Tiền lương nhân sự',
+                  value: viewExpense.wages,
+                  accent: 'text-rose-300',
+                },
+                {
+                  key: 'vehicle_rent',
+                  label: 'Chi phí thuê máy móc/xe cộ',
+                  value: viewExpense.vehicle_rent,
+                  accent: 'text-orange-300',
+                },
+                {
+                  key: 'land_rent',
+                  label: 'Tiền thuê đất',
+                  value: viewExpense.land_rent,
+                  accent: 'text-amber-300',
+                },
+                {
+                  key: 'tax',
+                  label: 'Tiền nộp Thuế',
+                  value: viewExpense.tax,
+                  accent: 'text-sky-300',
+                },
+                {
+                  key: 'supplies_livestock',
+                  label: 'Mua vật tư/con giống',
+                  value: viewExpense.supplies_livestock,
+                  accent: 'text-rose-200',
+                },
+                {
+                  key: 'bank_repay',
+                  label: 'Trả gốc & lãi Ngân Hàng',
+                  value: viewExpense.bank_repay,
+                  accent: 'text-pink-300',
+                },
+              ];
+
+              return (
+                <div className="mt-3 space-y-3 text-xs">
+                  {/* Day Filter Switcher */}
+                  <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                    <span className="text-[11px] font-semibold text-slate-400 mr-1">Kỳ xem:</span>
+                    <button
+                      type="button"
+                      onClick={() => setLedgerDayFilter('all')}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer border transition-colors ${
+                        ledgerDayFilter === 'all'
+                          ? 'bg-emerald-700 border-emerald-400/60 text-white'
+                          : 'bg-[#202c24] border-white/10 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Tổng lũy kế
+                    </button>
+                    {finance.dailyLedgers.map((d) => (
+                      <button
+                        key={d.day}
+                        type="button"
+                        onClick={() => setLedgerDayFilter(d.day)}
+                        className={`px-2.5 py-1 rounded-md font-mono-num font-semibold cursor-pointer border transition-colors ${
+                          ledgerDayFilter === d.day
+                            ? 'bg-sky-700 border-sky-400/60 text-white'
+                            : 'bg-[#202c24] border-white/10 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Ngày {d.day}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Summary KPI Cards */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="p-2.5 rounded-lg bg-[#202c24] border border-emerald-400/25">
+                      <div className="text-[11px] text-slate-400">
+                        Tổng Thu {ledgerDayFilter === 'all' ? '(Lũy kế)' : `(Ngày ${ledgerDayFilter})`}
+                      </div>
+                      <div className="font-mono-num text-sm font-bold text-emerald-300">
+                        +{viewRevenue.toLocaleString('vi-VN')}V
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#202c24] border border-rose-400/25">
+                      <div className="text-[11px] text-slate-400">
+                        Tổng Chi {ledgerDayFilter === 'all' ? '(Lũy kế)' : `(Ngày ${ledgerDayFilter})`}
+                      </div>
+                      <div className="font-mono-num text-sm font-bold text-rose-300">
+                        -{viewExpenses.toLocaleString('vi-VN')}V
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[#202c24] border border-amber-400/25">
+                      <div className="text-[11px] text-slate-400">Lợi nhuận ròng thực tế</div>
+                      <div
+                        className={`font-mono-num text-sm font-bold ${
+                          viewNetProfit >= 0 ? 'text-amber-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {viewNetProfit >= 0 ? '+' : ''}
+                        {viewNetProfit.toLocaleString('vi-VN')}V
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2-Column Income & Expense Category Breakdown */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div className="p-3 rounded-lg bg-[#202c24] border border-emerald-400/20 space-y-2">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
+                        <span className="font-semibold text-emerald-300 uppercase tracking-wide text-[11px]">
+                          Các khoản Thu
+                        </span>
+                        <span className="font-mono-num font-bold text-emerald-300">
+                          +{viewRevenue.toLocaleString('vi-VN')}V
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {incomeRows.map((row) => (
+                          <div key={row.key} className="flex items-center justify-between gap-2">
+                            <span className="text-slate-300">{row.label}</span>
+                            <span className={`font-mono-num font-semibold ${row.accent}`}>
+                              +{row.value.toLocaleString('vi-VN')}V
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-[#202c24] border border-rose-400/20 space-y-2">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-white/10">
+                        <span className="font-semibold text-rose-300 uppercase tracking-wide text-[11px]">
+                          Các khoản Chi
+                        </span>
+                        <span className="font-mono-num font-bold text-rose-300">
+                          -{viewExpenses.toLocaleString('vi-VN')}V
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {expenseRows.map((row) => (
+                          <div key={row.key} className="flex items-center justify-between gap-2">
+                            <span className="text-slate-300">{row.label}</span>
+                            <span className={`font-mono-num font-semibold ${row.accent}`}>
+                              -{row.value.toLocaleString('vi-VN')}V
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Per-Day Summary Table */}
+                  {finance.dailyLedgers.length > 0 && (
+                    <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-200 uppercase tracking-wide">
+                          Tổng hợp theo từng Ngày (Bấm dòng để lọc)
+                        </span>
+                        {ledgerDayFilter !== 'all' && (
+                          <button
+                            type="button"
+                            onClick={() => setLedgerDayFilter('all')}
+                            className="text-[11px] text-emerald-300 hover:underline cursor-pointer"
+                          >
+                            Xem tất cả
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-32 overflow-y-auto pr-1">
+                        <table className="w-full text-left border-collapse text-[11px]">
+                          <thead>
+                            <tr className="text-slate-400 border-b border-white/10">
+                              <th className="py-1 font-medium">Ngày</th>
+                              <th className="py-1 font-medium text-right">Tổng Thu</th>
+                              <th className="py-1 font-medium text-right">Tổng Chi</th>
+                              <th className="py-1 font-medium text-right">Lợi nhuận ròng</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-white/5">
+                            {finance.dailyLedgers.map((d) => {
+                              const selected = ledgerDayFilter === d.day;
+                              return (
+                                <tr
+                                  key={d.day}
+                                  onClick={() =>
+                                    setLedgerDayFilter((cur) => (cur === d.day ? 'all' : d.day))
+                                  }
+                                  className={`cursor-pointer transition-colors ${
+                                    selected ? 'bg-sky-900/40' : 'hover:bg-white/5'
+                                  }`}
+                                >
+                                  <td className="py-1.5 font-mono-num font-semibold text-slate-200">
+                                    Ngày {d.day}
+                                  </td>
+                                  <td className="py-1.5 font-mono-num text-right text-emerald-300">
+                                    +{d.totalRevenue.toLocaleString('vi-VN')}V
+                                  </td>
+                                  <td className="py-1.5 font-mono-num text-right text-rose-300">
+                                    -{d.totalExpenses.toLocaleString('vi-VN')}V
+                                  </td>
+                                  <td
+                                    className={`py-1.5 font-mono-num text-right font-bold ${
+                                      d.netProfit >= 0 ? 'text-amber-300' : 'text-rose-300'
+                                    }`}
+                                  >
+                                    {d.netProfit >= 0 ? '+' : ''}
+                                    {d.netProfit.toLocaleString('vi-VN')}V
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Projected Daily Recurring Costs & Tax Link */}
+                  <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-1.5">
+                    <div className="flex justify-between text-slate-300">
+                      <span>Lương nhân viên gốc/ngày:</span>
+                      <span className="font-mono-num line-through text-slate-400">
+                        {finance.projectedDailyWages}V
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-emerald-300 font-semibold">
+                      <span>Sau giảm 15% (Kế toán):</span>
+                      <span className="font-mono-num">{finance.projectedDiscountedWages}V/ngày</span>
+                    </div>
+                    <div className="flex justify-between text-sky-200">
+                      <span>Phí thuê máy móc/xe cộ/ngày:</span>
+                      <span className="font-mono-num">{finance.projectedVehicleRent}V/ngày</span>
+                    </div>
+                    <div className="flex justify-between text-lime-200">
+                      <span>Phí thuê đất mở rộng/ngày:</span>
+                      <span className="font-mono-num">{finance.projectedLandRent}V/ngày</span>
+                    </div>
+                    <div className="flex justify-between text-blue-200 pt-1 border-t border-white/10">
+                      <span>Thuế kinh doanh (10% · chu kỳ 3 ngày):</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openShopModal('tax_office');
+                          engineRef.current?.focusTaxOffice();
+                        }}
+                        className="font-mono-num font-semibold text-amber-300 hover:underline cursor-pointer"
+                      >
+                        {taxSummary.totalTaxOwed > 0
+                          ? `Đang nợ ${taxSummary.totalTaxOwed}V`
+                          : `Tạm tính ~${taxSummary.estimatedNextTax}V (Ngày ${taxSummary.nextTaxDay})`}
+                      </button>
+                    </div>
+                    {finance.wageDebt > 0 && (
+                      <div className="flex justify-between text-rose-300 font-semibold pt-1 border-t border-white/10">
+                        <span>Nợ lương tồn đọng:</span>
+                        <span className="font-mono-num">{finance.wageDebt}V</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Filtered Transaction Log */}
+                  <div>
+                    <div className="text-[11px] font-semibold text-slate-300 mb-1.5">
+                      Lịch sử giao dịch {ledgerDayFilter === 'all' ? 'gần đây' : `Ngày ${ledgerDayFilter}`} (
+                      {filteredTx.length})
+                    </div>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                      {filteredTx.length === 0 ? (
+                        <div className="text-slate-400 italic py-3 text-center">
+                          Chưa phát sinh giao dịch nào trong kỳ này.
+                        </div>
+                      ) : (
+                        filteredTx.map((tx) => (
+                          <div
+                            key={tx.id}
+                            className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#202c24] border border-white/5"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-100 truncate">
+                                {tx.category}
+                                <span className="text-slate-400 font-normal">
+                                  {' '}
+                                  · Ngày {tx.day} {tx.timeStr}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">{tx.note}</div>
+                            </div>
+                            <span
+                              className={`font-mono-num font-bold shrink-0 ${
+                                tx.type === 'income' ? 'text-emerald-300' : 'text-rose-300'
+                              }`}
+                            >
+                              {tx.type === 'income' ? '+' : '-'}
+                              {tx.amount.toLocaleString('vi-VN')}V
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          )}
+        </aside>
+      )}
+
+      {/* Smart Bottom-Left Context Panel (Compact max 280px x 180px) */}
+      {showContextPanel && (
+        <aside
+          className={`pointer-events-auto fixed left-3 z-30 w-[280px] max-w-[280px] max-h-[200px] overflow-hidden rounded-xl bg-[#121b15]/84 backdrop-blur-md border border-white/15 shadow-2xl p-2.5 flex flex-col justify-between gap-2 transition-all duration-200 ${
+            dockCollapsed ? 'bottom-3' : 'bottom-12'
+          }`}
+        >
+          {inspector.selectedFarmer ? (
+            <>
+              <div className="flex items-start justify-between gap-2 min-w-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-bold text-white truncate">
+                      {inspector.selectedFarmer.name}
+                    </span>
+                    {isLeveledProfession(inspector.selectedFarmer.profession) && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-900/70 border border-amber-400/40 text-[10px] font-mono-num font-bold text-amber-200 shrink-0">
+                        Lv.{inspector.selectedFarmer.level}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-300 truncate">
+                    {inspector.selectedFarmer.professionLabel} · {inspector.selectedFarmer.dailyWage}
+                    V/ng
+                    {isLeveledProfession(inspector.selectedFarmer.profession)
+                      ? ` · ${inspector.selectedFarmer.workSpeedPct}%`
+                      : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.clearSelection()}
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Bỏ chọn"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="px-2 py-1.5 rounded-lg bg-white/5 border border-white/10 space-y-0.5">
+                <div
+                  className={`text-[11px] font-semibold truncate ${
+                    inspector.selectedFarmer.isOnStrike
+                      ? 'text-rose-300'
+                      : inspector.selectedFarmer.taskState === 'resting' ||
+                          inspector.selectedFarmer.taskState === 'movingToRest' ||
+                          inspector.selectedFarmer.taskState === 'waitingTiller'
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                  }`}
+                >
+                  {inspector.selectedFarmer.statusText}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {inspector.selectedFarmer.assignmentText} ·{' '}
+                  {inspector.selectedFarmer.vehicleType === 'truck'
+                    ? 'Xe tải'
+                    : inspector.selectedFarmer.vehicleType === 'tractor'
+                      ? 'Máy cày'
+                      : inspector.selectedFarmer.vehicleType === 'tiller'
+                        ? 'Máy xới'
+                        : inspector.selectedFarmer.hasVehicle
+                          ? 'Cút kít'
+                          : inspector.selectedFarmer.hasWateringCan
+                            ? inspector.selectedFarmer.canFilled
+                              ? 'Bình đầy'
+                              : 'Bình rỗng'
+                            : 'Đi bộ'}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {inspector.selectedFarmer.vehicleType === 'tractor' && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.commandTractorPlowSelected()}
+                    className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <Tractor className="w-3 h-3 shrink-0" />
+                    <span>Cày & Gieo 3 ô</span>
+                  </button>
+                )}
+                {inspector.selectedFarmer.vehicleType === 'truck' && activeTruck && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        engineRef.current?.driveTruckToTarget(activeTruck.id, 'loading_bay')
+                      }
+                      className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Bãi hàng
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        engineRef.current?.driveTruckToTarget(activeTruck.id, 'supermarket')
+                      }
+                      className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Siêu Thị
+                    </button>
+                  </>
+                )}
+                {inspector.selectedFarmer.profession === 'driver' &&
+                  inspector.selectedFarmer.vehicleType !== 'truck' && (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.commandSelectedDriverHaul()}
+                      className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Chở ra Chợ
+                    </button>
+                  )}
+                {inspector.selectedFarmer.profession === 'manager' && (
+                  <div className="grid grid-cols-3 gap-1 w-full">
+                    {MANAGER_ZONE_ORDER.map((zone) => {
+                      const active = (inspector.selectedFarmer?.managerZone ?? 'crops') === zone;
+                      const shortLabel =
+                        zone === 'crops'
+                          ? 'Trồng trọt'
+                          : zone === 'livestock'
+                            ? 'Chăn nuôi'
+                            : 'Ao & Xưởng';
+                      return (
+                        <button
+                          key={zone}
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.setManagerZone(inspector.selectedFarmer!.id, zone)
+                          }
+                          title={MANAGER_ZONE_LABELS[zone]}
+                          className={`px-1.5 py-1.5 rounded-md text-[10px] font-semibold border cursor-pointer truncate ${
+                            active
+                              ? 'bg-indigo-600 border-indigo-300/60 text-white'
+                              : 'bg-white/5 hover:bg-white/15 border-white/15 text-slate-300'
+                          }`}
+                        >
+                          {shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {inspector.selectedFarmer.profession === 'sales' && (
+                  <button
+                    type="button"
+                    onClick={openBarnReserveModal}
+                    className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <Warehouse className="w-3 h-3 shrink-0" />
+                    <span>Hạn mức Kho An toàn</span>
+                  </button>
+                )}
+                {(inspector.selectedFarmer.profession === 'farmer' ||
+                  inspector.selectedFarmer.profession === 'worker') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (inspector.selectedFarmer?.profession === 'worker') {
+                        setAssignWorkerId(inspector.selectedFarmer.id);
+                        openAssignModal('proc');
+                      } else {
+                        setAssignFarmerId(inspector.selectedFarmer!.id);
+                        openAssignModal(
+                          inspector.selectedFarmer?.assignedFishPondId
+                            ? 'fish'
+                            : inspector.selectedFarmer?.assignedPenId
+                              ? 'pen'
+                              : 'plot',
+                        );
+                      }
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <ClipboardList className="w-3 h-3 shrink-0" />
+                    <span>Phân công</span>
+                  </button>
+                )}
+                {selectionInfo.hasVehicleAttached && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.detachSelectedVehicles()}
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 text-slate-100 cursor-pointer whitespace-nowrap"
+                  >
+                    Thả xe
+                  </button>
+                )}
+              </div>
+            </>
+          ) : inspector.selectedPlot ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {inspector.selectedPlot.label}
+                    {inspector.selectedPlot.ownershipStatus === 'rented'
+                      ? ' (Đang thuê)'
+                      : inspector.selectedPlot.locked
+                        ? ' (Quy hoạch)'
+                        : ''}
+                  </div>
+                  <div className="text-[11px] text-emerald-300 truncate">
+                    {inspector.selectedPlot.statusText}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.clearSelection()}
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Đóng"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {inspector.selectedPlot.locked ? (
+                <>
+                  <div className="px-2 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-300 truncate">
+                    Hạn mức Lv.{resources.farmLevel}: {resources.unlockedPlotCount}/
+                    {resources.maxPlotsForLevel} ô
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={
+                        resources.unlockedPlotCount >= resources.maxPlotsForLevel ||
+                        resources.gold < plotRentFee
+                      }
+                      onClick={() => engineRef.current?.rentSinglePlot(inspector.selectedPlot!.id)}
+                      className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Thuê {plotRentFee}V
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        resources.unlockedPlotCount >= resources.maxPlotsForLevel ||
+                        resources.gold < PLOT_BUY_PRICE
+                      }
+                      onClick={() => engineRef.current?.buySinglePlot(inspector.selectedPlot!.id)}
+                      className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Mua {PLOT_BUY_PRICE.toLocaleString('vi-VN')}V
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="px-2 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-300 truncate">
+                    Phụ trách: {inspector.selectedPlot.assignedFarmerName ?? 'Chưa phân công'}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openAssignModal('plot')}
+                      className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                    >
+                      <ClipboardList className="w-3 h-3 shrink-0" />
+                      <span>Phân công</span>
+                    </button>
+                    {inspector.selectedPlot.assignedFarmerId && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.clearPlotAssignment(inspector.selectedPlot!.id)
+                        }
+                        className="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 text-slate-100 cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                    )}
+                    {!inspector.selectedPlot.isStarter &&
+                      inspector.selectedPlot.ownershipStatus === 'rented' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.releaseRentedPlot(inspector.selectedPlot!.id)
+                          }
+                          className="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white cursor-pointer whitespace-nowrap"
+                          title="Trả ô đất đang thuê"
+                        >
+                          Trả đất
+                        </button>
+                      )}
+                  </div>
+                </>
+              )}
+            </>
+          ) : inspector.selectedPen ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {inspector.selectedPen.label} · Lv.{inspector.selectedPen.level}/{MAX_PEN_LEVEL} (
+                    {inspector.selectedPen.animalCount}/{inspector.selectedPen.maxAnimals})
+                  </div>
+                  <div className="text-[11px] text-amber-300 truncate">
+                    {inspector.selectedPen.statusText}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.clearSelection()}
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Đóng"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="px-2 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-300 truncate">
+                Phụ trách: {inspector.selectedPen.assignedFarmerName ?? 'Chưa phân công'}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openAssignModal('pen')}
+                  className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer whitespace-nowrap"
+                >
+                  <ClipboardList className="w-3 h-3 shrink-0" />
+                  <span>Phân công</span>
+                </button>
+                {inspector.selectedPen.nextUpgradeCost !== null && (
+                  <button
+                    type="button"
+                    disabled={resources.gold < inspector.selectedPen.nextUpgradeCost}
+                    onClick={() =>
+                      engineRef.current?.upgradeLivestockPen(inspector.selectedPen!.id)
+                    }
+                    className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer whitespace-nowrap"
+                    title="Nâng cấp sức chứa chuồng (+5 con)"
+                  >
+                    <ArrowUpCircle className="w-3 h-3 shrink-0" />
+                    <span>Lv.{inspector.selectedPen.level + 1} ({inspector.selectedPen.nextUpgradeCost}V)</span>
+                  </button>
+                )}
+                {inspector.selectedPen.assignedFarmerId && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.clearPenAssignment(inspector.selectedPen!.id)
+                    }
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 text-slate-100 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                )}
+              </div>
+            </>
+          ) : inspector.selectedFishPond ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {inspector.selectedFishPond.label}
+                    {inspector.selectedFishPond.isDug
+                      ? ` · ${FISH_CONFIG[inspector.selectedFishPond.species].label} (${inspector.selectedFishPond.fishCount}/${inspector.selectedFishPond.maxFish})`
+                      : ''}
+                  </div>
+                  <div className="text-[11px] text-cyan-300 truncate">
+                    {inspector.selectedFishPond.statusText}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.clearSelection()}
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Đóng"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="px-2 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-300 truncate">
+                {inspector.selectedFishPond.isDug
+                  ? `Phụ trách: ${inspector.selectedFishPond.assignedFarmerName ?? 'Chưa phân công'}`
+                  : inspector.selectedFishPond.progressionLocked
+                    ? `Mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL}`
+                    : 'Bấm Mở Ao Cá để thuê/mua & đào ao'}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusedFishPondId(inspector.selectedFishPond!.id);
+                    openShopModal('fish_pond');
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer whitespace-nowrap"
+                >
+                  <Fish className="w-3 h-3 shrink-0" />
+                  <span>Quản lý Ao</span>
+                </button>
+                {inspector.selectedFishPond.isDug && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignPondId(inspector.selectedFishPond!.id);
+                      openAssignModal('fish');
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <ClipboardList className="w-3 h-3 shrink-0" />
+                    <span>Phân công</span>
+                  </button>
+                )}
+              </div>
+            </>
+          ) : inspector.selectedProcessor ? (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {inspector.selectedProcessor.label} (
+                    {inspector.selectedProcessor.assignedWorkerIds.length}/
+                    {inspector.selectedProcessor.maxWorkers} NV)
+                  </div>
+                  <div className="text-[11px] text-orange-300 truncate">
+                    {inspector.selectedProcessor.statusText}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.clearSelection()}
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Đóng"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="w-full h-1.5 rounded-sm bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-orange-400 transition-all duration-200"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (inspector.selectedProcessor.machineState === 'output_ready'
+                          ? 1
+                          : inspector.selectedProcessor.progressTimer /
+                            Math.max(1, inspector.selectedProcessor.duration)) * 100,
+                      ),
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openAssignModal('proc')}
+                  className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-orange-600 hover:bg-orange-500 text-white cursor-pointer"
+                >
+                  <Factory className="w-3 h-3 shrink-0" />
+                  <span>Phân công</span>
+                </button>
+                {inspector.selectedProcessor.assignedWorkerIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.clearProcessorAssignment(inspector.selectedProcessor!.id)
+                    }
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 text-slate-100 cursor-pointer"
+                  >
+                    Gỡ hết
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">{selectionLabel}</div>
+                  <div className="text-[11px] text-slate-300 truncate">
+                    {selectionInfo.hasBoss
+                      ? 'Click phải bản đồ hoặc công trình để di chuyển'
+                      : `${selectionInfo.farmerCount} nhân sự đang được chọn`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.clearSelection()}
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Bỏ chọn"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openAssignModal()}
+                  className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer"
+                >
+                  <ClipboardList className="w-3 h-3 shrink-0" />
+                  <span>Phân công</span>
+                </button>
+                {selectionInfo.hasVehicleAttached && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.detachSelectedVehicles()}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 text-slate-100 cursor-pointer"
+                  >
+                    Thả xe
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </aside>
+      )}
+
+      {/* Plot, Livestock, Fish Pond & Processing Assignment Modal (On-Demand) */}
+      {assignModalOpen && (
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4">
+          <aside className="w-[440px] max-w-[95vw] rounded-xl bg-[#162019]/98 backdrop-blur-md border border-sky-400/35 shadow-2xl p-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                {assignMode === 'proc' ? (
+                  <Factory className="w-4 h-4 text-orange-400" />
+                ) : assignMode === 'fish' ? (
+                  <Fish className="w-4 h-4 text-cyan-400" />
+                ) : (
+                  <ClipboardList className="w-4 h-4 text-sky-400" />
+                )}
+                <h2 className="text-sm font-semibold text-white">
+                  {assignMode === 'pen'
+                    ? 'Phân Công Chăn Nuôi'
+                    : assignMode === 'fish'
+                      ? 'Phân Công Ao Nuôi Cá'
+                      : assignMode === 'proc'
+                        ? 'Phân Công Chế Biến'
+                        : 'Phân Công Canh Tác'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssignModalOpen(false)}
+                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Đóng bảng phân công"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+          <div className="grid grid-cols-4 gap-1 mt-3 p-1 rounded-lg bg-[#111913] border border-white/10">
+            <button
+              type="button"
+              onClick={() => setAssignMode('plot')}
+              className={`px-2 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                assignMode === 'plot'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Trồng trọt
+            </button>
+            <button
+              type="button"
+              onClick={() => setAssignMode('pen')}
+              className={`px-2 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                assignMode === 'pen'
+                  ? 'bg-amber-700 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Chăn nuôi
+            </button>
+            <button
+              type="button"
+              onClick={() => setAssignMode('fish')}
+              className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                assignMode === 'fish'
+                  ? 'bg-cyan-700 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+                <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+              )}
+              <span>Ao cá</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAssignMode('proc')}
+              className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                assignMode === 'proc'
+                  ? 'bg-orange-700 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {resources.farmLevel < 4 && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
+              <span>Chế biến</span>
+            </button>
+          </div>
+
+          {assignMode === 'plot' ? (
+            <div className="mt-3 space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Chọn ô đất trồng đã mở ({resources.unlockedPlotCount}/{resources.maxPlotsForLevel} ô)
+                </label>
+                <select
+                  value={assignPlotId}
+                  onChange={(e) => {
+                    setAssignPlotId(e.target.value);
+                    engineRef.current?.selectPlotById(e.target.value);
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                >
+                  {inspector.plots
+                    .filter((p) => !p.locked)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label} — {p.statusText}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {activeInspectPlot && (
+                <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 text-xs">
+                  <div className="flex items-center justify-between text-slate-300 mb-1">
+                    <span>Trạng thái ô đất</span>
+                    <span
+                      className={`font-semibold ${
+                        activeInspectPlot.state === 'UNPLOWED'
+                          ? 'text-amber-300'
+                          : activeInspectPlot.state === 'PLOWED'
+                            ? 'text-emerald-300'
+                            : activeInspectPlot.state === 'ripe'
+                              ? 'text-yellow-300'
+                              : 'text-sky-300'
+                      }`}
+                    >
+                      {activeInspectPlot.state === 'UNPLOWED'
+                        ? 'Chưa xới'
+                        : activeInspectPlot.state === 'PLOWED'
+                          ? 'Đã xới luống'
+                          : activeInspectPlot.state === 'ripe'
+                            ? 'Chín · Thu hoạch'
+                            : `Đợt ${activeInspectPlot.careCycle}/3`}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-sky-200">{activeInspectPlot.statusText}</div>
+                  {activeInspectPlot.assignedFarmerName && (
+                    <div className="text-[11px] text-slate-400 mt-1">
+                      Phụ trách: {activeInspectPlot.assignedFarmerName}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">Chọn Nhân viên phụ trách</label>
+                <select
+                  value={assignFarmerId}
+                  onChange={(e) => setAssignFarmerId(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                >
+                  {inspector.farmers.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.statusText})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Chọn Loại cây trồng (3 phút · 3 lần chăm sóc)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAssignCropType('wheat')}
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      assignCropType === 'wheat'
+                        ? 'bg-lime-700/70 border-lime-400 text-white'
+                        : 'bg-[#202c24] border-white/10 text-slate-300'
+                    }`}
+                  >
+                    Lúa mì ({resources.wheatSeeds} hạt)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAssignCropType('corn')}
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      assignCropType === 'corn'
+                        ? 'bg-amber-700/70 border-amber-400 text-white'
+                        : 'bg-[#202c24] border-white/10 text-slate-300'
+                    }`}
+                  >
+                    Ngô ({resources.cornSeeds} hạt)
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleAssignSubmit}
+                  className="flex-1 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
+                >
+                  Phân công chăm sóc
+                </button>
+                {activeInspectPlot?.assignedFarmerId && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.clearPlotAssignment(activeInspectPlot.id)}
+                    className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-slate-200 transition-colors cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : assignMode === 'pen' ? (
+            <div className="mt-3 space-y-3">
+              {inspector.pens.length === 0 ? (
+                <div className="p-3 rounded-lg bg-[#202c24] border border-amber-400/35 text-xs space-y-2.5">
+                  <p className="text-slate-200 leading-relaxed">
+                    Hiện chưa có Chuồng Gà hoặc Chuồng Bò nào được xây. Hãy thuê/mua một{' '}
+                    <strong className="text-amber-300">Lô Chăn Nuôi phía Tây</strong> và xây chuồng
+                    (Gà từ Lv.2 · Bò từ Lv.3).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLandModalTab('livestock');
+                      openShopModal('land_expansion');
+                      engineRef.current?.focusExpansionLots();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                  >
+                    Mở Quy hoạch Lô Chăn Nuôi
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1">Chọn Chuồng trại</label>
+                    <select
+                      value={assignPenId}
+                      onChange={(e) => {
+                        setAssignPenId(e.target.value);
+                        engineRef.current?.selectPenById(e.target.value);
+                      }}
+                      className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                    >
+                      {inspector.pens.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label} Lv.{p.level} ({p.animalCount}/{p.maxAnimals} con) — {p.statusText}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {activeInspectPen && (
+                    <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between text-slate-300">
+                        <span>
+                          {activeInspectPen.label} (Cấp {activeInspectPen.level}/{MAX_PEN_LEVEL})
+                        </span>
+                        <span className="font-mono-num text-amber-300">
+                          {activeInspectPen.animalCount}/{activeInspectPen.maxAnimals} con
+                        </span>
+                      </div>
+                      <div className="font-semibold text-sky-200">{activeInspectPen.statusText}</div>
+                      {activeInspectPen.nextUpgradeCost !== null && (
+                        <button
+                          type="button"
+                          disabled={resources.gold < activeInspectPen.nextUpgradeCost}
+                          onClick={() =>
+                            engineRef.current?.upgradeLivestockPen(activeInspectPen.id)
+                          }
+                          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                        >
+                          <ArrowUpCircle className="w-3.5 h-3.5" />
+                          <span>
+                            Nâng cấp Cấp {activeInspectPen.level + 1} (Tối đa{' '}
+                            {PEN_UPGRADE_CONFIG[(activeInspectPen.level + 1) as PenLevel].maxAnimals}{' '}
+                            con · {activeInspectPen.nextUpgradeCost}V)
+                          </span>
+                        </button>
+                      )}
+                      {activeInspectPen.assignedFarmerName && (
+                        <div className="text-[11px] text-slate-400">
+                          Phụ trách: {activeInspectPen.assignedFarmerName}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1">
+                      Chọn Nhân viên chăn nuôi
+                    </label>
+                    <select
+                      value={assignFarmerId}
+                      onChange={(e) => setAssignFarmerId(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                    >
+                      {inspector.farmers.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name} ({f.statusText})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAssignSubmit}
+                      disabled={Boolean(activeInspectPen?.progressionLocked)}
+                      className="flex-1 px-4 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white transition-colors cursor-pointer"
+                    >
+                      Phân công chăm chuồng
+                    </button>
+                    {activeInspectPen?.assignedFarmerId && (
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.clearPenAssignment(activeInspectPen.id)}
+                        className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-slate-200 transition-colors cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          ) : assignMode === 'fish' ? (
+            <div className="mt-3 space-y-3">
+              {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+                <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/40 text-amber-200 text-xs">
+                  <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                  <div>
+                    <div className="font-semibold">
+                      Ao Nuôi Cá phía Nam mở khóa ở Trang trại Lv.{FISH_POND_REQUIRED_LEVEL}
+                    </div>
+                    <div className="text-[11px] text-amber-100/80 mt-0.5">
+                      Hiện tại: Lv.{resources.farmLevel}. Nâng cấp trang trại để mở khóa nuôi Cá Tra
+                      & Cá Chép!
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">Chọn Ao Nuôi Cá</label>
+                <select
+                  value={assignPondId}
+                  onChange={(e) => {
+                    setAssignPondId(e.target.value);
+                    engineRef.current?.selectFishPondById(e.target.value);
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                >
+                  {inspector.fishPonds.map((pond) => (
+                    <option key={pond.id} value={pond.id}>
+                      {pond.label} — {pond.statusText}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {activeInspectPond && (
+                <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between text-slate-300">
+                    <span>{activeInspectPond.label}</span>
+                    <span className="font-mono-num text-cyan-300">
+                      {activeInspectPond.isDug
+                        ? `${FISH_CONFIG[activeInspectPond.species].label} · ${activeInspectPond.fishCount}/${activeInspectPond.maxFish}`
+                        : activeInspectPond.status === 'locked'
+                          ? 'Chưa mở đất'
+                          : 'Chưa đào ao'}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-cyan-200">{activeInspectPond.statusText}</div>
+                  {!activeInspectPond.isDug && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFocusedFishPondId(activeInspectPond.id);
+                        openShopModal('fish_pond');
+                        engineRef.current?.focusFishPonds();
+                      }}
+                      className="w-full px-3 py-1.5 rounded-md bg-cyan-700 hover:bg-cyan-600 text-white font-semibold cursor-pointer"
+                    >
+                      Mở bảng Thuê đất & Đào Ao Cá
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Chọn Nông dân chăm Ao Cá (Rải Cám & Thu hoạch cá)
+                </label>
+                <select
+                  value={assignFarmerId}
+                  onChange={(e) => setAssignFarmerId(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                >
+                  {inspector.farmers.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name} ({f.statusText})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleAssignSubmit}
+                  disabled={!activeInspectPond || !activeInspectPond.isDug}
+                  className="flex-1 px-4 py-2 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white transition-colors cursor-pointer"
+                >
+                  Phân công chăm Ao Cá
+                </button>
+                {activeInspectPond?.assignedFarmerId && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.clearFishPondAssignment(activeInspectPond.id)}
+                    className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-slate-200 transition-colors cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-3">
+              {resources.farmLevel < 4 && (
+                <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/40 text-amber-200 text-xs">
+                  <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                  <div>
+                    <div className="font-semibold">
+                      Khu Chế Biến mở khóa ở Trang trại Lv.4 (800 EXP)
+                    </div>
+                    <div className="text-[11px] text-amber-100/80 mt-0.5">
+                      Hiện tại: Lv.{resources.farmLevel} ({resources.farmXp}/800 EXP). Xuất kho nông
+                      sản & sản phẩm chăn nuôi vào Nhà Kho để tích lũy EXP!
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">Chọn Dây chuyền chế biến</label>
+                <select
+                  value={assignProcId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setAssignProcId(nextId);
+                    engineRef.current?.selectProcessorById(nextId);
+                    const matched = inspector.processors.find((p) => p.id === nextId);
+                    if (matched) {
+                      setAssignRecipeId(matched.pendingRecipe ?? matched.activeRecipe);
+                    }
+                  }}
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                >
+                  {inspector.processors.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label} — {p.statusText}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {activeInspectProc && (
+                <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 text-xs space-y-2">
+                  <div className="flex items-center justify-between text-slate-300">
+                    <span className="font-medium">{activeInspectProc.label}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-orange-950/70 border border-orange-400/35 text-[10px] font-mono-num text-orange-200">
+                        {activeInspectProc.assignedWorkerIds.length}/{activeInspectProc.maxWorkers} NV
+                        {activeInspectProc.activeWorkerCount > 0
+                          ? ` · ${Math.round(activeInspectProc.speedMultiplier * 100)}%`
+                          : ''}
+                      </span>
+                      <span className="font-mono-num text-amber-300">
+                        {Math.round(
+                          (activeInspectProc.machineState === 'output_ready'
+                            ? 1
+                            : activeInspectProc.progressTimer /
+                              Math.max(1, activeInspectProc.duration)) * 100,
+                        )}
+                        %
+                      </span>
+                    </div>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-orange-400 transition-all duration-200"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (activeInspectProc.machineState === 'output_ready'
+                              ? 1
+                              : activeInspectProc.progressTimer /
+                                Math.max(1, activeInspectProc.duration)) * 100,
+                          ),
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="font-semibold text-orange-200">{activeInspectProc.statusText}</div>
+                  {activeInspectProc.assignedWorkerIds.length > 0 && (
+                    <div className="pt-1 border-t border-white/10 space-y-1">
+                      <div className="text-[11px] text-slate-400">
+                        Công nhân đang phụ trách ({activeInspectProc.assignedWorkerIds.length}/
+                        {activeInspectProc.maxWorkers}):
+                      </div>
+                      <div className="space-y-1">
+                        {activeInspectProc.assignedWorkerIds.map((wid, idx) => (
+                          <div
+                            key={wid}
+                            className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#161f19] border border-white/10"
+                          >
+                            <span className="text-[11px] text-slate-200 truncate">
+                              {activeInspectProc.assignedWorkerNames[idx] ?? wid}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                engineRef.current?.clearProcessorAssignment(activeInspectProc.id, wid)
+                              }
+                              className="px-2 py-0.5 rounded bg-slate-700 hover:bg-rose-700 text-[10px] font-semibold text-slate-100 cursor-pointer shrink-0"
+                            >
+                              Gỡ
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Công thức dây chuyền (Tối đa 3 Công nhân: 100% / 160% / 220%)
+                </label>
+                {activeInspectProc?.type === 'windmill' ? (
+                  <div className="p-2.5 rounded-lg bg-lime-900/30 border border-lime-400/40 text-xs space-y-1">
+                    <div className="flex items-center justify-between font-semibold text-lime-200">
+                      <span>🌾 {PROCESSING_RECIPES.flour.label}</span>
+                      <span className="font-mono-num text-amber-300">75 Vàng</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      2 Lúa mì (Kho: {resources.wheatStored}) → 30 giây → 1 Bao Bột mì
+                    </div>
+                  </div>
+                ) : activeInspectProc?.type === 'bakery' ? (
+                  <div className="p-2.5 rounded-lg bg-orange-900/35 border border-orange-400/45 text-xs space-y-1">
+                    <div className="flex items-center justify-between font-semibold text-orange-200">
+                      <span>🍞 {PROCESSING_RECIPES.bread.label}</span>
+                      <span className="font-mono-num text-amber-300">180 Vàng</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      1 Bột mì + 1 Trứng (Kho: {resources.flourStored} Bột · {resources.eggsStored}{' '}
+                      Trứng) → 45s → 1 Khay Bánh mì
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-lg bg-amber-900/35 border border-amber-400/45 text-xs space-y-1">
+                    <div className="flex items-center justify-between font-semibold text-amber-200">
+                      <span>🧀 {PROCESSING_RECIPES.cheese.label}</span>
+                      <span className="font-mono-num text-amber-300">320 Vàng</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      2 Sữa bò (Kho: {resources.milkStored} Sữa bò) → 60s → 1 Bánh Phô mai
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-300 mb-1">
+                  Chọn Công nhân xưởng thêm vào dây chuyền
+                </label>
+                {factoryWorkers.length === 0 ? (
+                  <div className="p-2.5 rounded-lg bg-[#231a15] border border-orange-400/35 text-xs space-y-2">
+                    <p className="text-orange-200 leading-relaxed">
+                      Chưa có <strong>Công nhân xưởng</strong> nào. Hãy thuê tại Trung tâm Lao động
+                      ({PROFESSION_CONFIG.worker.brokerageFee}V · Mũ bảo hộ cam).
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openShopModal('labor_center');
+                        engineRef.current?.focusServices();
+                      }}
+                      className="w-full px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
+                    >
+                      Mở Trung tâm Lao động
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={assignWorkerId}
+                    onChange={(e) => setAssignWorkerId(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#202c24] border border-white/15 text-xs text-white"
+                  >
+                    {factoryWorkers.map((w) => {
+                      const alreadyHere =
+                        activeInspectProc?.assignedWorkerIds.includes(w.id) ?? false;
+                      return (
+                        <option key={w.id} value={w.id}>
+                          {w.name} [Lv.{w.level} · {w.workSpeedPct}%] (
+                          {alreadyHere ? 'Đang ở xưởng này' : w.statusText})
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!activeInspectProc || !assignWorkerId) return;
+                    engineRef.current?.assignProcessorTask(
+                      activeInspectProc.id,
+                      assignWorkerId,
+                      activeInspectProc.activeRecipe,
+                    );
+                  }}
+                  disabled={
+                    resources.farmLevel < 4 ||
+                    Boolean(activeInspectProc?.progressionLocked) ||
+                    factoryWorkers.length === 0 ||
+                    !assignWorkerId ||
+                    !activeInspectProc ||
+                    activeInspectProc.assignedWorkerIds.includes(assignWorkerId) ||
+                    activeInspectProc.assignedWorkerIds.length >= activeInspectProc.maxWorkers
+                  }
+                  className="flex-1 px-4 py-2 rounded-lg text-xs font-semibold bg-orange-600 hover:bg-orange-500 disabled:bg-slate-700 disabled:text-slate-400 text-white transition-colors cursor-pointer"
+                >
+                  {resources.farmLevel < 4
+                    ? 'Khóa (Mở ở Trang trại Lv.4)'
+                    : activeInspectProc &&
+                        activeInspectProc.assignedWorkerIds.length >= activeInspectProc.maxWorkers
+                      ? `Đã đủ ${activeInspectProc.maxWorkers}/${activeInspectProc.maxWorkers} Công nhân`
+                      : `Phân công (${activeInspectProc?.assignedWorkerIds.length ?? 0}/${activeInspectProc?.maxWorkers ?? 3})`}
+                </button>
+                {activeInspectProc && activeInspectProc.assignedWorkerIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.clearProcessorAssignment(activeInspectProc.id)}
+                    className="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-slate-200 transition-colors cursor-pointer"
+                  >
+                    Gỡ hết
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          </aside>
+        </div>
+      )}
+
+      {/* Red Barn Modal */}
+      {activeShop === 'barn' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[430px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-white/15 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Warehouse className="w-4 h-4 text-rose-400" />
+              <h2 className="text-sm font-semibold text-white">Nhà Kho Trang Trại</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#121914] border border-white/10 text-xs">
+            <button
+              type="button"
+              onClick={() => setBarnTab('inventory')}
+              className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer transition-colors ${
+                barnTab === 'inventory'
+                  ? 'bg-rose-600 text-white'
+                  : 'text-slate-300 hover:bg-white/5'
+              }`}
+            >
+              Tồn kho & Vật tư
+            </button>
+            <button
+              type="button"
+              onClick={() => setBarnTab('reserve')}
+              className={`px-2.5 py-1.5 rounded-md font-semibold cursor-pointer transition-colors ${
+                barnTab === 'reserve'
+                  ? 'bg-cyan-600 text-white'
+                  : 'text-slate-300 hover:bg-white/5'
+              }`}
+            >
+              Hạn mức An toàn (Bán hàng)
+            </button>
+          </div>
+
+          {barnTab === 'inventory' ? (
+            <div className="mt-3 space-y-2.5 text-xs">
+              {/* Stored Harvest & Processed Goods */}
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-300 mb-1">
+                  Tồn Kho Nông Sản & Thành Phẩm
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Nông sản thô</span>
+                  <span className="font-mono-num text-yellow-200 font-semibold">
+                    {resources.wheatStored} Lúa · {resources.cornStored} Ngô
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Thành phẩm chuồng</span>
+                  <span className="font-mono-num text-amber-200 font-semibold">
+                    {resources.eggsStored} Trứng · {resources.milkStored} Sữa
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Thủy sản (+12 EXP)</span>
+                  <span className="font-mono-num text-cyan-200 font-semibold">
+                    {resources.pangasiusStored} Cá Tra · {resources.carpStored} Cá Chép
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Chế biến (75–320V)</span>
+                  <span className="font-mono-num text-orange-200 font-semibold">
+                    {resources.flourStored} Bột · {resources.breadStored} Bánh · {resources.cheeseStored}{' '}
+                    Phô mai
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-300">Thức ăn chăn nuôi</span>
+                  <span className="font-mono-num text-cyan-200">
+                    {resources.strawStored} Rơm · {resources.chickenFeedBags} Cám
+                  </span>
+                </div>
+              </div>
+
+              {/* Farm Equipment & Agricultural Supplies Inventory */}
+              <div className="p-3 rounded-lg bg-[#202c24] border border-emerald-400/25 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+                    Trang Thiết Bị & Vật Tư Nông Nghiệp
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div className="p-2 rounded-md bg-[#161f19] border border-white/10">
+                    <div className="text-[10px] text-slate-400">Hạt giống Lúa</div>
+                    <div className="font-mono-num text-sm font-bold text-lime-300">
+                      {resources.wheatSeeds}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-md bg-[#161f19] border border-white/10">
+                    <div className="text-[10px] text-slate-400">Hạt giống Ngô</div>
+                    <div className="font-mono-num text-sm font-bold text-amber-300">
+                      {resources.cornSeeds}
+                    </div>
+                  </div>
+                  <div className="p-2 rounded-md bg-[#161f19] border border-white/10">
+                    <div className="text-[10px] text-slate-400">Phân bón</div>
+                    <div className="font-mono-num text-sm font-bold text-teal-300">
+                      {resources.fertilizerBags}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t border-white/10">
+                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                    <div>
+                      <div className="font-medium text-slate-100">Bình tưới nước</div>
+                      <div className="text-[11px] text-slate-400">
+                        Tổng: <strong className="text-cyan-300">{resources.wateringCansTotal}</strong>
+                      </div>
+                    </div>
+                    <div className="text-right font-mono-num text-[11px]">
+                      <span className="text-emerald-300">
+                        Rảnh: {resources.wateringCansAvailable}
+                      </span>
+                      <span className="text-slate-500 mx-1">·</span>
+                      <span className="text-amber-300">
+                        Đang dùng: {resources.wateringCansInUse}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                    <div>
+                      <div className="font-medium text-slate-100">Xe cút kít</div>
+                      <div className="text-[11px] text-slate-400">
+                        Tổng:{' '}
+                        <strong className="text-sky-300">
+                          {resources.wheelbarrowsOwned + resources.wheelbarrowsRented}
+                        </strong>{' '}
+                        (Sở hữu {resources.wheelbarrowsOwned} / Thuê {resources.wheelbarrowsRented})
+                      </div>
+                    </div>
+                    <div className="text-right font-mono-num text-[11px]">
+                      <span className="text-emerald-300">Rảnh: {resources.wheelbarrowsIdle}</span>
+                      <span className="text-slate-500 mx-1">·</span>
+                      <span className="text-amber-300">Đang dùng: {resources.wheelbarrowsInUse}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                    <div>
+                      <div className="font-medium text-slate-100">Máy xới đất</div>
+                      <div className="text-[11px] text-slate-400">
+                        Sở hữu <strong className="text-orange-300">{resources.tillersOwned}</strong> /
+                        Đang thuê <strong className="text-amber-300">{resources.tillersRented}</strong>
+                      </div>
+                    </div>
+                    <div className="text-right font-mono-num text-[11px]">
+                      <span className="text-emerald-300">Rảnh: {resources.tillersIdle}</span>
+                      <span className="text-slate-500 mx-1">·</span>
+                      <span className="text-amber-300">Đang dùng: {resources.tillersInUse}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                    <div>
+                      <div className="font-medium text-slate-100">Xe máy cày</div>
+                      <div className="text-[11px] text-slate-400">
+                        Sở hữu <strong className="text-emerald-300">{resources.tractorsOwned}</strong>{' '}
+                        / Đang thuê{' '}
+                        <strong className="text-amber-300">{resources.tractorsRented}</strong>
+                      </div>
+                    </div>
+                    <div className="text-right font-mono-num text-[11px]">
+                      <span className="text-emerald-300">Rảnh: {resources.tractorsIdle}</span>
+                      <span className="text-slate-500 mx-1">·</span>
+                      <span className="text-amber-300">Đang dùng: {resources.tractorsInUse}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2.5 text-xs">
+              <div className="p-2.5 rounded-lg bg-[#162326] border border-cyan-400/35 text-slate-200 leading-relaxed">
+                <div className="font-semibold text-cyan-200 mb-0.5">
+                  Hạn mức Tồn kho An toàn (Reserve Limit)
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  <strong>Nhân Viên Bán Hàng</strong> luôn giữ lại ít nhất mức tối thiểu dưới đây cho
+                  chăn nuôi & chế biến; chỉ lấy phần <strong>vượt mức</strong> mang ra Chợ Quê hoặc
+                  chốt Hợp đồng Siêu Thị.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                {RESERVE_LIMIT_ITEMS.map((item) => {
+                  const stock = marketSellRows.find((row) => row.key === item.key)?.stock ?? 0;
+                  const reserve = resources.reserveLimits[item.key] ?? 0;
+                  const surplus = Math.max(0, stock - reserve);
+                  return (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#202c24] border border-white/10"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-white truncate">{item.label}</span>
+                          <span className="text-[10px] text-slate-400">({item.hint})</span>
+                        </div>
+                        <div className="text-[11px] font-mono-num mt-0.5 flex items-center gap-2">
+                          <span className="text-slate-300">
+                            Kho: <strong className="text-white">{stock}</strong>
+                          </span>
+                          <span
+                            className={
+                              surplus > 0 ? 'text-emerald-300 font-semibold' : 'text-slate-500'
+                            }
+                          >
+                            Dư bán: {surplus} {item.unit}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.setReserveLimit(item.key, Math.max(0, reserve - 5))
+                          }
+                          disabled={reserve <= 0}
+                          className="px-1.5 h-6 rounded bg-[#161f19] hover:bg-white/10 disabled:opacity-40 text-[10px] font-mono-num text-slate-200 border border-white/10 cursor-pointer"
+                        >
+                          -5
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.setReserveLimit(item.key, Math.max(0, reserve - 1))
+                          }
+                          disabled={reserve <= 0}
+                          className="w-6 h-6 flex items-center justify-center rounded bg-[#161f19] hover:bg-white/10 disabled:opacity-40 text-slate-200 border border-white/10 cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={999}
+                          value={reserve}
+                          onChange={(e) => {
+                            const nextVal = Math.max(
+                              0,
+                              Math.min(999, Math.floor(Number(e.target.value) || 0)),
+                            );
+                            engineRef.current?.setReserveLimit(item.key, nextVal);
+                          }}
+                          className="w-12 h-6 px-1 text-center rounded bg-[#111813] border border-cyan-400/40 font-mono-num font-bold text-cyan-200 text-xs focus:outline-none focus:border-cyan-300"
+                          aria-label={`Hạn mức giữ lại ${item.label}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.setReserveLimit(item.key, reserve + 1)}
+                          className="w-6 h-6 flex items-center justify-center rounded bg-[#161f19] hover:bg-white/10 text-slate-200 border border-white/10 cursor-pointer"
+                        >
+                          +
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.setReserveLimit(item.key, reserve + 5)}
+                          className="px-1.5 h-6 rounded bg-cyan-800/70 hover:bg-cyan-700 text-[10px] font-mono-num text-cyan-100 cursor-pointer"
+                        >
+                          +5
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[11px] text-slate-400">
+                  Mặc định: 10 Lúa, 15 Ngô, 20 Rơm, 10 Cám
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    (Object.keys(DEFAULT_RESERVE_LIMITS) as MarketSellItemKey[]).forEach((key) => {
+                      engineRef.current?.setReserveLimit(key, DEFAULT_RESERVE_LIMITS[key]);
+                    });
+                  }}
+                  className="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[11px] font-semibold text-slate-100 cursor-pointer"
+                >
+                  Khôi phục mặc định
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Rural Market Modal — 2-Column Active Trading */}
+      {activeShop === 'market' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[760px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-sky-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Store className="w-4 h-4 text-sky-400" />
+              <h2 className="text-sm font-semibold text-white">
+                Bảng Giao Dịch Chợ Quê (Chủ động Bán & Mua)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {/* Left Column: Sell Warehouse Items Selectively */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="font-semibold text-amber-300 uppercase tracking-wide text-[11px]">
+                  Bán Nông Sản & Phụ Phẩm
+                </h3>
+                <span className="text-[11px] text-slate-400">Giữ lại Rơm, Ngô, Cám cho vật nuôi</span>
+              </div>
+
+              <div className="space-y-2 max-h-[58vh] overflow-y-auto pr-1">
+                {marketSellRows.map((item) => {
+                  const chosen =
+                    item.stock <= 0
+                      ? 0
+                      : Math.max(1, Math.min(item.stock, marketSellQty[item.key] ?? 1));
+                  const setChosen = (val: number) => {
+                    const clamped =
+                      item.stock <= 0 ? 0 : Math.max(1, Math.min(item.stock, Math.floor(val)));
+                    setMarketSellQty((prev) => ({ ...prev, [item.key]: clamped }));
+                  };
+
+                  return (
+                    <div
+                      key={item.key}
+                      className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold text-slate-100">{item.label}</span>
+                          {item.feedNote && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-900/50 border border-amber-400/30 text-[10px] text-amber-200">
+                              {item.feedNote}
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono-num text-right shrink-0">
+                          <span className="text-sky-300 font-semibold">Kho: {item.stock}</span>
+                          <span className="text-slate-500 mx-1">·</span>
+                          <span className="text-amber-300">{item.price}V/{item.unit}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setChosen(chosen - 1)}
+                          disabled={item.stock <= 0 || chosen <= 1}
+                          className="p-1.5 rounded bg-[#151e18] hover:bg-white/10 disabled:opacity-40 text-slate-200 border border-white/10 cursor-pointer"
+                          aria-label={`Giảm ${item.label}`}
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <input
+                          type="range"
+                          min={1}
+                          max={Math.max(1, item.stock)}
+                          value={Math.max(1, chosen)}
+                          disabled={item.stock <= 0}
+                          onChange={(e) => setChosen(Number(e.target.value))}
+                          className="flex-1 accent-amber-400 cursor-pointer disabled:opacity-40"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setChosen(chosen + 1)}
+                          disabled={item.stock <= 0 || chosen >= item.stock}
+                          className="p-1.5 rounded bg-[#151e18] hover:bg-white/10 disabled:opacity-40 text-slate-200 border border-white/10 cursor-pointer"
+                          aria-label={`Tăng ${item.label}`}
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.sellMarketItem(item.key, chosen)}
+                          disabled={item.stock <= 0 || chosen <= 0}
+                          className="px-2.5 py-1 rounded-md font-mono-num font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer shrink-0"
+                        >
+                          Bán {chosen} (+{chosen * item.price}V)
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.sellMarketItem(item.key, 1)}
+                          disabled={item.stock < 1}
+                          className="px-2 py-1 rounded bg-[#18231c] hover:bg-sky-700/60 disabled:opacity-40 text-slate-200 border border-white/10 font-medium cursor-pointer"
+                        >
+                          Bán 1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.sellMarketItem(item.key, 5)}
+                          disabled={item.stock < 5}
+                          className="px-2 py-1 rounded bg-[#18231c] hover:bg-sky-700/60 disabled:opacity-40 text-slate-200 border border-white/10 font-medium cursor-pointer"
+                        >
+                          Bán 5
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.sellMarketItem(item.key, item.stock)}
+                          disabled={item.stock <= 0}
+                          className="px-2 py-1 rounded bg-sky-700/80 hover:bg-sky-600 disabled:opacity-40 disabled:bg-slate-700 text-white font-medium cursor-pointer"
+                        >
+                          Bán hết
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right Column: Buy Seeds, Feed & Supplies */}
+            <div className="space-y-2.5">
+              <div className="px-1">
+                <h3 className="font-semibold text-lime-300 uppercase tracking-wide text-[11px]">
+                  Mua Vật Tư, Hạt Giống & Con Giống
+                </h3>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-medium text-slate-100">
+                    Hạt Lúa mì (+3 Rơm & Cám khi thu)
+                  </span>
+                  <span className="font-mono-num text-amber-300">Mua 5V</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buySeeds('wheat', 1)}
+                    disabled={resources.gold < 5}
+                    className="px-3 py-2 rounded-lg font-semibold bg-lime-600 hover:bg-lime-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +1 Hạt (5V)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buySeeds('wheat', 5)}
+                    disabled={resources.gold < 25}
+                    className="px-3 py-2 rounded-lg font-semibold bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +5 Hạt (25V)
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-medium text-slate-100">Hạt Ngô (Nuôi gà / Bán 45V)</span>
+                  <span className="font-mono-num text-amber-300">Mua 15V</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buySeeds('corn', 1)}
+                    disabled={resources.gold < 15}
+                    className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +1 Hạt (15V)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buySeeds('corn', 3)}
+                    disabled={resources.gold < 45}
+                    className="px-3 py-2 rounded-lg font-semibold bg-orange-600 hover:bg-orange-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +3 Hạt (45V)
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2.5">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-medium text-slate-100">Con giống chăn nuôi</span>
+                    <span className="font-mono-num text-slate-400">
+                      Gà {resources.chickenCount}/{totalChickenMax} · Bò {resources.cowCount}/
+                      {totalCowMax}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyAnimal('chicken_coop', 'market')}
+                      disabled={
+                        resources.farmLevel < 2 ||
+                        chickenPens.length === 0 ||
+                        resources.gold < 40 ||
+                        resources.chickenCount >= totalChickenMax
+                      }
+                      className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      {resources.farmLevel < 2
+                        ? '🔒 Gà (Mở ở Lv.2)'
+                        : chickenPens.length === 0
+                          ? 'Chưa xây Chuồng Gà'
+                          : '+1 Gà (40V)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyAnimal('cow_barn', 'market')}
+                      disabled={
+                        resources.farmLevel < 3 ||
+                        cowPens.length === 0 ||
+                        resources.gold < 120 ||
+                        resources.cowCount >= totalCowMax
+                      }
+                      className="px-3 py-2 rounded-lg font-semibold bg-orange-700 hover:bg-orange-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      {resources.farmLevel < 3
+                        ? '🔒 Bò (Mở ở Lv.3)'
+                        : cowPens.length === 0
+                          ? 'Chưa xây Chuồng Bò'
+                          : '+1 Bò (120V)'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-medium text-slate-100">Cám gà (12V) & Rơm khô (8V)</span>
+                    <span className="font-mono-num text-amber-200">
+                      {resources.chickenFeedBags} Cám · {resources.strawStored} Rơm
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyChickenFeed(5)}
+                      disabled={resources.gold < 60}
+                      className="px-3 py-2 rounded-lg font-semibold bg-yellow-700 hover:bg-yellow-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      +5 Cám gà (60V)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyStraw(5)}
+                      disabled={resources.gold < 40}
+                      className="px-3 py-2 rounded-lg font-semibold bg-amber-700 hover:bg-amber-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      +5 Bó rơm (40V)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyWateringCan()}
+                  disabled={resources.gold < 30}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  <Droplets className="w-3.5 h-3.5" />
+                  <span>Mua +1 Bình tưới (30V)</span>
+                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyFertilizer(1)}
+                    disabled={resources.gold < 10}
+                    className="px-3 py-2 rounded-lg font-semibold bg-teal-600 hover:bg-teal-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +1 Phân bón (10V)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyFertilizer(5)}
+                    disabled={resources.gold < 50}
+                    className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +5 Phân bón (50V)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Labor Supply Center Modal (Trung tâm Cung ứng Lao động) */}
+      {activeShop === 'labor_center' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-96 rounded-xl bg-[#18211b]/96 border border-blue-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-blue-400" />
+              <h2 className="text-sm font-semibold text-white">Trung tâm Cung ứng Lao động</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-2.5 text-xs">
+            <div className="p-2.5 rounded-lg bg-[#1c2921] border border-white/10 text-slate-300 leading-relaxed space-y-2">
+              <div>
+                Nhân sự trả lương định kỳ cuối mỗi ngày (7 phút/ngày). Nông dân & Công nhân xưởng
+                có <strong>Cấp độ nghề Lv.1–Lv.5</strong> (+15% tốc độ/cấp).
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                <span className="text-[11px] text-amber-200">
+                  Ứng viên Nông dân & Công nhân ngẫu nhiên Lv.1–Lv.3
+                </span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.rerollHireCandidates()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer shrink-0"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Tìm ứng viên mới</span>
+                </button>
+              </div>
+            </div>
+
+            {PROFESSION_ORDER.map((prof) => {
+              const cfg = PROFESSION_CONFIG[prof];
+              const count = resources.staffCounts[prof] ?? 0;
+              const isManagerCapped = prof === 'manager' && count >= MANAGER_MAX_COUNT;
+              const isSalesCapped = prof === 'sales' && count >= SALES_MAX_COUNT;
+              const isCapped = isManagerCapped || isSalesCapped;
+              const requiredLevel =
+                prof === 'manager'
+                  ? 2
+                  : prof === 'sales'
+                    ? 3
+                    : prof === 'worker' || prof === 'driver'
+                      ? 4
+                      : 1;
+              const requiredExp =
+                requiredLevel === 2
+                  ? 100
+                  : requiredLevel === 3
+                    ? 350
+                    : requiredLevel === 4
+                      ? 800
+                      : 0;
+              const isLevelLocked = resources.farmLevel < requiredLevel;
+              const offer =
+                prof === 'farmer' || prof === 'worker' ? hireCandidates[prof] : null;
+              const brokerageFee = offer ? offer.brokerageFee : cfg.brokerageFee;
+              const dailyWage = offer ? offer.dailyWage : cfg.dailyWage;
+              const activeManagers =
+                prof === 'manager'
+                  ? inspector.farmers.filter((f) => f.profession === 'manager')
+                  : [];
+
+              return (
+                <div
+                  key={prof}
+                  className={`p-3 rounded-lg border space-y-2 ${
+                    isLevelLocked
+                      ? 'bg-[#1a221d] border-white/10 opacity-85'
+                      : 'bg-[#202c24] border-white/10'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <ProfessionHatIcon profession={prof} />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap font-semibold text-white">
+                          <span>{cfg.label}</span>
+                          <span className="font-mono-num text-sky-300 font-normal">
+                            (Hiện có: {count}
+                            {prof === 'manager'
+                              ? `/${MANAGER_MAX_COUNT}`
+                              : prof === 'sales'
+                                ? `/${SALES_MAX_COUNT}`
+                                : ''}
+                            )
+                          </span>
+                          {offer && !isLevelLocked && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-900/60 border border-amber-400/45 text-[10px] font-bold text-amber-200">
+                              <span>{'★'.repeat(offer.level)}</span>
+                              <span>
+                                Ứng viên Lv.{offer.level} (+{offer.workSpeedPct - 100}% tốc độ)
+                              </span>
+                            </span>
+                          )}
+                          {isLevelLocked && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-400/45 text-[10px] font-semibold text-rose-200">
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>
+                                Mở ở Lv.{requiredLevel} ({requiredExp} EXP)
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-amber-300 mt-0.5">{cfg.hatDesc}</div>
+                      </div>
+                    </div>
+                    <span className="font-mono-num text-[11px] font-semibold text-rose-300 shrink-0">
+                      Lương {dailyWage}V/ngày
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300">{cfg.roleDesc}</p>
+                  {activeManagers.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {activeManagers.map((mgr) => (
+                        <span
+                          key={mgr.id}
+                          className="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-400/40 text-[10px] text-indigo-200"
+                        >
+                          {mgr.name}: {MANAGER_ZONE_LABELS[mgr.managerZone ?? 'crops']}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {prof === 'sales' && !isLevelLocked && (
+                    <button
+                      type="button"
+                      onClick={openBarnReserveModal}
+                      className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-cyan-950/70 hover:bg-cyan-900/80 border border-cyan-400/40 text-[11px] font-semibold text-cyan-200 cursor-pointer"
+                    >
+                      <Warehouse className="w-3.5 h-3.5" />
+                      <span>Cài đặt Hạn mức Tồn kho An toàn tại Nhà Kho</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.hireStaff(prof, 'labor_center')}
+                    disabled={isLevelLocked || isCapped || resources.gold < brokerageFee}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    {isLevelLocked ? (
+                      <Lock className="w-3.5 h-3.5" />
+                    ) : (
+                      <UserPlus className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isLevelLocked
+                        ? `Khóa — Cần Trang trại Lv.${requiredLevel} (${requiredExp} EXP)`
+                        : isManagerCapped
+                          ? `Đã tuyển đủ ${MANAGER_MAX_COUNT}/${MANAGER_MAX_COUNT} Quản lý trang trại`
+                          : isSalesCapped
+                            ? `Đã tuyển đủ ${SALES_MAX_COUNT}/${SALES_MAX_COUNT} Nhân viên bán hàng`
+                            : offer
+                              ? `Tuyển ${cfg.label} Lv.${offer.level} (Phí ${brokerageFee}V)`
+                              : `Tuyển ${cfg.label} (Phí môi giới ${brokerageFee}V)`}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Agricultural Service Center Modal (Trung tâm Dịch vụ Nông nghiệp - Giá sỉ -20% & Xe Tải Dịch Vụ) */}
+      {activeShop === 'agri_center' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[430px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Tractor className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-sm font-semibold text-white">
+                Trung tâm Dịch vụ Nông nghiệp (Giá sỉ -20%)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-2.5 text-xs">
+            {/* Green Service Delivery Truck Live Status */}
+            <div
+              className={`p-2.5 rounded-lg border flex items-start gap-2 ${
+                resources.serviceTruckBusy
+                  ? 'bg-emerald-950/70 border-emerald-400/50 text-emerald-100'
+                  : 'bg-[#1b2920] border-emerald-500/30 text-slate-200'
+              }`}
+            >
+              <Truck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-semibold text-emerald-300">
+                  Xe Tải Dịch Vụ (Màu Xanh Lá) — Giao đơn sỉ từ ≥ 10 món
+                </div>
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  Trạng thái: <strong className="text-white">{resources.serviceTruckStatus}</strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Multi-Item Wholesale Order Cart */}
+            {(() => {
+              const cartRows: Array<{
+                key: keyof Required<AgriSupplyOrder>;
+                label: string;
+                unitCostLabel: string;
+              }> = [
+                { key: 'wheatSeeds', label: 'Hạt Lúa mì', unitCostLabel: '4V' },
+                { key: 'cornSeeds', label: 'Hạt Ngô', unitCostLabel: '12V' },
+                { key: 'fertilizerBags', label: 'Phân bón', unitCostLabel: '8V' },
+                { key: 'wateringCans', label: 'Bình tưới', unitCostLabel: '24V' },
+                { key: 'chickenFeedBags', label: 'Cám gà', unitCostLabel: '9.6V' },
+                { key: 'strawStored', label: 'Rơm rạ', unitCostLabel: '6.4V' },
+              ];
+              const totalCartQty =
+                agriCart.wheatSeeds +
+                agriCart.cornSeeds +
+                agriCart.fertilizerBags +
+                agriCart.wateringCans +
+                agriCart.chickenFeedBags +
+                agriCart.strawStored;
+              const totalCartCost =
+                agriCart.wheatSeeds * 4 +
+                agriCart.cornSeeds * 12 +
+                agriCart.fertilizerBags * 8 +
+                agriCart.wateringCans * 24 +
+                Math.round(9.6 * agriCart.chickenFeedBags) +
+                Math.round(6.4 * agriCart.strawStored);
+              const updateCart = (key: keyof Required<AgriSupplyOrder>, delta: number) => {
+                setAgriCart((prev) => ({
+                  ...prev,
+                  [key]: Math.max(0, prev[key] + delta),
+                }));
+              };
+
+              return (
+                <div className="p-3 rounded-lg bg-[#1d2b22] border border-emerald-400/35 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-emerald-200">
+                      Giỏ Đơn Sỉ (Tự điều Xe Tải Dịch Vụ ≥ 10 món)
+                    </span>
+                    <span
+                      className={`font-mono-num text-[11px] font-semibold ${
+                        totalCartQty >= 10 ? 'text-emerald-300' : 'text-slate-300'
+                      }`}
+                    >
+                      {totalCartQty}/10+ món
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {cartRows.map((row) => (
+                      <div
+                        key={row.key}
+                        className="flex items-center justify-between gap-1 px-2 py-1.5 rounded bg-[#151e18] border border-white/10"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-slate-100 truncate">{row.label}</div>
+                          <div className="text-[10px] font-mono-num text-amber-300">
+                            {row.unitCostLabel}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => updateCart(row.key, -1)}
+                            disabled={agriCart[row.key] <= 0}
+                            className="w-5 h-5 flex items-center justify-center rounded bg-[#222f26] hover:bg-white/10 disabled:opacity-40 text-slate-200 cursor-pointer"
+                          >
+                            -
+                          </button>
+                          <span className="w-5 text-center font-mono-num font-bold text-white">
+                            {agriCart[row.key]}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateCart(row.key, 1)}
+                            className="w-5 h-5 flex items-center justify-center rounded bg-[#222f26] hover:bg-white/10 text-slate-200 cursor-pointer"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateCart(row.key, 5)}
+                            className="px-1 h-5 rounded bg-emerald-800/70 hover:bg-emerald-700 text-[10px] font-mono-num text-emerald-100 cursor-pointer"
+                          >
+                            +5
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-slate-300">
+                      {totalCartQty >= 10
+                        ? 'Đủ điều kiện gọi Xe Tải Dịch Vụ về Nhà Kho'
+                        : 'Mua < 10 món sẽ nhận trực tiếp'}
+                    </span>
+                    {totalCartQty > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAgriCart({
+                            wheatSeeds: 0,
+                            cornSeeds: 0,
+                            fertilizerBags: 0,
+                            wateringCans: 0,
+                            chickenFeedBags: 0,
+                            strawStored: 0,
+                          })
+                        }
+                        className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Xóa giỏ
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={totalCartQty <= 0 || resources.gold < totalCartCost}
+                    onClick={() => {
+                      if (engineRef.current?.submitAgriWholesaleCart(agriCart)) {
+                        setAgriCart({
+                          wheatSeeds: 0,
+                          cornSeeds: 0,
+                          fertilizerBags: 0,
+                          wateringCans: 0,
+                          chickenFeedBags: 0,
+                          strawStored: 0,
+                        });
+                      }
+                    }}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>
+                      {totalCartQty >= 10
+                        ? `Đặt Xe Tải Giao ${totalCartQty} món (${totalCartCost}V)`
+                        : `Thanh toán ${totalCartQty} món (${totalCartCost}V)`}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Mini Tractor Buy/Rent */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-emerald-500/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-emerald-300">
+                  Xe Máy Cày Đa Năng (Cày & gieo 3 ô · Chứa 12)
+                </span>
+                <span className="font-mono-num text-slate-300 shrink-0">
+                  Có {resources.tractorCount}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('tractor', 'buy', 'agri_center')}
+                  disabled={resources.gold < SUPPLY_PRICES.tractor}
+                  className="px-3 py-2 rounded-lg font-semibold bg-rose-600 hover:bg-rose-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Mua đứt ({SUPPLY_PRICES.tractor.toLocaleString('vi-VN')}V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('tractor', 'rent', 'agri_center')}
+                  disabled={resources.gold < tractorRentFee}
+                  className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Thuê ({tractorRentFee}V/ngày)
+                </button>
+              </div>
+            </div>
+
+            {/* Hand Tiller Buy/Rent */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-orange-500/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-orange-300">
+                  Máy Xới Đất Cầm Tay (Làm đất & gieo x2 · Chứa 8)
+                </span>
+                <span className="font-mono-num text-slate-300 shrink-0">
+                  Có {resources.tillerCount}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('tiller', 'buy', 'agri_center')}
+                  disabled={resources.gold < SUPPLY_PRICES.tiller}
+                  className="px-3 py-2 rounded-lg font-semibold bg-orange-600 hover:bg-orange-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Mua đứt ({SUPPLY_PRICES.tiller.toLocaleString('vi-VN')}V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('tiller', 'rent', 'agri_center')}
+                  disabled={resources.gold < tillerRentFee}
+                  className="px-3 py-2 rounded-lg font-semibold bg-amber-700 hover:bg-amber-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Thuê ({tillerRentFee}V/ngày)
+                </button>
+              </div>
+            </div>
+
+            {/* Wheelbarrow Buy/Rent */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-100">Xe Cút Kít (Sức chứa 5)</span>
+                <span className="font-mono-num text-slate-300 shrink-0">
+                  Tổng xe: {resources.vehicleCount}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    engineRef.current?.acquireVehicle('wheelbarrow', 'buy', 'agri_center')
+                  }
+                  disabled={resources.gold < SUPPLY_PRICES.wheelbarrow}
+                  className="px-3 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Mua đứt ({SUPPLY_PRICES.wheelbarrow.toLocaleString('vi-VN')}V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    engineRef.current?.acquireVehicle('wheelbarrow', 'rent', 'agri_center')
+                  }
+                  disabled={resources.gold < wheelbarrowRentFee}
+                  className="px-3 py-2 rounded-lg font-semibold bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Thuê ({wheelbarrowRentFee}V/ngày)
+                </button>
+              </div>
+            </div>
+
+            {/* Active Rented Equipment Return Panel */}
+            {rentedVehicles.length > 0 && (
+              <div className="p-3 rounded-lg bg-[#231d14] border border-amber-400/35 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-amber-200">
+                    Máy móc đang thuê ({rentedVehicles.length})
+                  </span>
+                  <span className="font-mono-num text-[11px] text-amber-300">
+                    Phí {resources.dailyVehicleRent}V/ngày
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+                  {rentedVehicles.map((rv) => (
+                    <div
+                      key={rv.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#181f1a] border border-white/10"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-slate-100 font-medium truncate">{rv.name}</div>
+                        <div className="font-mono-num text-[10px] text-slate-400">
+                          {rv.dailyRent}V/ngày
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.returnRentedVehicle(rv.id)}
+                        disabled={rv.impounded}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-700/80 hover:bg-rose-600 disabled:bg-slate-700 text-white font-semibold cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Trả máy thuê</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Wholesale Seeds & Fertilizer (-20%) */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="font-medium text-emerald-200">
+                Mua nhanh Hạt giống & Vật tư sỉ (-20% · Gọi xe từ 10 món)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buySeeds('wheat', 10, true)}
+                  disabled={resources.gold < 40}
+                  className="px-3 py-2 rounded-lg font-semibold bg-lime-700 hover:bg-lime-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  +10 Lúa mì (40V · Xe giao)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buySeeds('corn', 10, true)}
+                  disabled={resources.gold < 120}
+                  className="px-3 py-2 rounded-lg font-semibold bg-amber-700 hover:bg-amber-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  +10 Ngô (120V · Xe giao)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyFertilizer(10, true)}
+                  disabled={resources.gold < 80}
+                  className="px-3 py-2 rounded-lg font-semibold bg-teal-700 hover:bg-teal-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  +10 Phân bón (80V · Xe giao)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyWateringCan(true, 10)}
+                  disabled={resources.gold < 240}
+                  className="px-3 py-2 rounded-lg font-semibold bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  +10 Bình tưới (240V · Xe giao)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buySeeds('corn', 5, true)}
+                  disabled={resources.gold < 60}
+                  className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-amber-800/60 disabled:opacity-40 text-amber-200 border border-white/10 cursor-pointer"
+                >
+                  +5 Ngô lẻ (60V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyWateringCan(true, 1)}
+                  disabled={resources.gold < 24}
+                  className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-cyan-800/60 disabled:opacity-40 text-cyan-200 border border-white/10 cursor-pointer"
+                >
+                  +1 Bình tưới lẻ (24V)
+                </button>
+              </div>
+            </div>
+
+            {/* Wholesale Livestock & Feed (-20%) */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="font-medium text-amber-200">Con giống & Thức ăn sỉ (-20%)</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyAnimal('chicken_coop', 'agri_center', 3)}
+                  disabled={
+                    resources.farmLevel < 2 ||
+                    chickenPens.length === 0 ||
+                    resources.gold < 32 ||
+                    resources.chickenCount >= totalChickenMax
+                  }
+                  className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  {resources.farmLevel < 2
+                    ? '🔒 Gà sỉ (Mở ở Lv.2)'
+                    : chickenPens.length === 0
+                      ? 'Chưa xây Chuồng Gà'
+                      : '+Gà sỉ (32V/con, x3)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyAnimal('cow_barn', 'agri_center', 2)}
+                  disabled={
+                    resources.farmLevel < 3 ||
+                    cowPens.length === 0 ||
+                    resources.gold < 96 ||
+                    resources.cowCount >= totalCowMax
+                  }
+                  className="px-3 py-2 rounded-lg font-semibold bg-orange-700 hover:bg-orange-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  {resources.farmLevel < 3
+                    ? '🔒 Bò sỉ (Mở ở Lv.3)'
+                    : cowPens.length === 0
+                      ? 'Chưa xây Chuồng Bò'
+                      : '+Bò sỉ (96V/con, x2)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyChickenFeed(10, true)}
+                  disabled={resources.gold < 96}
+                  className="px-3 py-2 rounded-lg font-semibold bg-yellow-700 hover:bg-yellow-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  +10 Cám gà (96V · Xe giao)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyStraw(10, true)}
+                  disabled={resources.gold < 64}
+                  className="px-3 py-2 rounded-lg font-semibold bg-amber-800 hover:bg-amber-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  +10 Bó rơm (64V · Xe giao)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyChickenFeed(5, true)}
+                  disabled={resources.gold < 48}
+                  className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-yellow-800/60 disabled:opacity-40 text-yellow-200 border border-white/10 cursor-pointer"
+                >
+                  +5 Cám gà lẻ (48V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyStraw(5, true)}
+                  disabled={resources.gold < 32}
+                  className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-amber-800/60 disabled:opacity-40 text-amber-200 border border-white/10 cursor-pointer"
+                >
+                  +5 Bó rơm lẻ (32V)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Veterinary Center Modal (Trung tâm Thú y) */}
+      {activeShop === 'vet_center' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-92 rounded-xl bg-[#18211b]/96 border border-teal-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Stethoscope className="w-4 h-4 text-rose-400" />
+              <h2 className="text-sm font-semibold text-white">Trung tâm Thú y</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-2.5 text-xs">
+            {resources.farmLevel < 3 && (
+              <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-200">
+                <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                <div>
+                  <div className="font-semibold">
+                    Trung tâm Thú y mở khóa ở Trang trại Lv.3 (350 EXP)
+                  </div>
+                  <div className="text-[11px] text-amber-100/80 mt-0.5">
+                    Hiện tại: Lv.{resources.farmLevel} ({resources.farmXp}/350 EXP). Trước Lv.3, vật
+                    nuôi không bị tính quá hạn khám thú y.
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="p-2.5 rounded-lg bg-[#1d2c28] border border-white/10 text-slate-300 leading-relaxed">
+              Mỗi <strong>2 ngày</strong> chuồng trại cần khám & tiêm phòng định kỳ. Nếu để quá hạn{' '}
+              <strong>1 ngày</strong>, vật nuôi sẽ ngừng đẻ trứng / cho sữa!
+              {resources.hasAccountant && (
+                <span className="block text-emerald-300 mt-1">
+                  Đang áp dụng giảm 15% phí dịch vụ nhờ Kế toán ({vetFee}V/lần).
+                </span>
+              )}
+            </div>
+
+            {inspector.pens.length === 0 ? (
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2 text-slate-300">
+                <div>Chưa có chuồng trại nào được xây trên các Lô Chăn Nuôi phía Tây.</div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLandModalTab('livestock');
+                    openShopModal('land_expansion');
+                    engineRef.current?.focusExpansionLots();
+                  }}
+                  className="w-full px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                >
+                  Mở Quy hoạch Lô Chăn Nuôi
+                </button>
+              </div>
+            ) : (
+              inspector.pens.map((pen) => (
+                <div
+                  key={pen.id}
+                  className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">
+                      {pen.label} · Lv.{pen.level} ({pen.animalCount}/{pen.maxAnimals} con)
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        pen.progressionLocked
+                          ? 'text-amber-300'
+                          : pen.healthBlocked
+                            ? 'text-rose-400'
+                            : pen.needsVet
+                              ? 'text-amber-300'
+                              : 'text-emerald-300'
+                      }`}
+                    >
+                      {pen.progressionLocked
+                        ? `🔒 Khóa Lv.${pen.requiredFarmLevel}`
+                        : pen.animalCount <= 0
+                          ? 'Trống'
+                          : pen.healthBlocked
+                            ? 'Ngừng sản xuất!'
+                            : pen.needsVet
+                              ? 'Cần khám ngay'
+                              : 'Khỏe mạnh'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-300">{pen.statusText}</div>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.callVeterinarian(pen.id)}
+                    disabled={
+                      resources.farmLevel < 3 ||
+                      pen.progressionLocked ||
+                      pen.animalCount <= 0 ||
+                      resources.gold < vetFee
+                    }
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-teal-600 hover:bg-teal-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    <Stethoscope className="w-3.5 h-3.5" />
+                    <span>
+                      {resources.farmLevel < 3
+                        ? 'Khóa (Mở ở Trang trại Lv.3)'
+                        : `Gọi Bác sĩ tới khám (${vetFee} Vàng)`}
+                    </span>
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bank Financial Modal (Ngân Hàng) */}
+      {activeShop === 'bank' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[400px] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Landmark className="w-4 h-4 text-amber-300" />
+              <h2 className="text-sm font-semibold text-white">Ngân Hàng Tín Dụng Trang Trại</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-3 text-xs">
+            {/* Key Account Metrics */}
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10">
+                <div className="text-[11px] text-slate-400">Số dư Vàng hiện tại</div>
+                <div className="font-mono-num text-base font-bold text-amber-300 tabular-nums">
+                  {resources.gold} Vàng
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10">
+                <div className="text-[11px] text-slate-400">Tổng dư nợ</div>
+                <div
+                  className={`font-mono-num text-base font-bold tabular-nums ${
+                    bankSummary.totalDebt > 0 ? 'text-rose-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {bankSummary.totalDebt} Vàng
+                </div>
+                {bankSummary.totalDebt > 0 && (
+                  <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">
+                    Gốc: {bankSummary.principalDebt}V · Lãi: {bankSummary.accruedInterest}V
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-300">Lãi suất theo ngày (7 phút):</span>
+                <span className="font-mono-num font-bold text-amber-300">
+                  {Math.round(bankSummary.interestRate * 100)}% / ngày
+                </span>
+              </div>
+              {bankSummary.hasAccountant && (
+                <div className="text-[11px] text-emerald-300">
+                  Đã áp dụng ưu đãi Kế toán: giảm lãi suất từ 10% xuống 7%/ngày!
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-slate-300">Hạn mức tín dụng còn lại:</span>
+                <span className="font-mono-num font-semibold text-sky-300">
+                  {bankSummary.availableCredit.toLocaleString('vi-VN')} /{' '}
+                  {bankSummary.creditLimit.toLocaleString('vi-VN')} Vàng
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-300">Thời hạn tối đa mỗi khoản vay:</span>
+                <span className="font-mono-num text-slate-200">
+                  {bankSummary.maxTermDays} ngày trong game
+                </span>
+              </div>
+            </div>
+
+            {/* Bad Debt Seizure Warning */}
+            {bankSummary.isDefaulted && (
+              <div className="p-3 rounded-lg bg-[#3a1216] border border-rose-400/60 text-rose-100 space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-rose-300">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cảnh báo Nợ xấu quá hạn (3 ngày)!</span>
+                </div>
+                <p className="text-[11px] leading-relaxed">
+                  Ngân hàng đã tạm tịch thu{' '}
+                  <strong>{bankSummary.seizedAsset?.label ?? '1 tài sản'}</strong> và khóa quyền vay
+                  mới cho đến khi bạn bán nông sản trả hết toàn bộ{' '}
+                  <strong className="font-mono-num">{bankSummary.totalDebt}V</strong> dư nợ.
+                </p>
+              </div>
+            )}
+
+            {/* Borrow Packages */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white">Gói vay vốn nhanh</span>
+                <span className="text-[11px] text-slate-400 font-mono-num">
+                  Tối đa {BANK_MAX_CREDIT.toLocaleString('vi-VN')}V
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                Vay tiền sẽ tự động trả nợ lương cho nhân viên đang đình công ngay lập tức. Cuối
+                mỗi ngày Ngân hàng tự động thu lãi (và gốc khi đến hạn ngày thứ 3).
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {BANK_LOAN_PACKAGES.map((pkg) => {
+                  const cannotBorrow =
+                    bankSummary.isDefaulted ||
+                    bankSummary.totalDebt + pkg > bankSummary.creditLimit;
+                  return (
+                    <button
+                      key={pkg}
+                      type="button"
+                      onClick={() => engineRef.current?.borrowFromBank(pkg)}
+                      disabled={cannotBorrow}
+                      className="px-2.5 py-2 rounded-lg font-mono-num font-bold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer transition-colors"
+                    >
+                      Vay {pkg.toLocaleString('vi-VN')}V
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Active Loan Tranches */}
+            {bankSummary.loans.length > 0 && (
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+                <div className="font-semibold text-slate-200">
+                  Các khoản vay đang mở ({bankSummary.loans.length})
+                </div>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                  {bankSummary.loans.map((loan, idx) => {
+                    const remainingDays = Math.max(0, bankSummary.maxTermDays - loan.daysElapsed);
+                    const isOverdue = loan.daysElapsed >= bankSummary.maxTermDays;
+                    return (
+                      <div
+                        key={loan.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[#162019] border border-white/5 text-[11px]"
+                      >
+                        <div>
+                          <div className="font-medium text-slate-100">
+                            Khoản #{idx + 1} · Ngày {loan.createdDay}
+                          </div>
+                          <div className="font-mono-num text-slate-400">
+                            Gốc {loan.principal}V + Lãi {loan.accruedInterest}V
+                          </div>
+                        </div>
+                        <span
+                          className={`font-mono-num font-semibold shrink-0 ${
+                            isOverdue
+                              ? 'text-rose-400'
+                              : remainingDays <= 1
+                                ? 'text-amber-300'
+                                : 'text-sky-300'
+                          }`}
+                        >
+                          {isOverdue ? 'QUÁ HẠN' : `Còn ${remainingDays} ngày`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Repay Debt */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-white">Thanh toán dư nợ</span>
+                <span className="font-mono-num text-rose-300">
+                  Cần trả: {bankSummary.totalDebt}V
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.repayBankDebt()}
+                disabled={bankSummary.totalDebt <= 0 || resources.gold <= 0}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer transition-colors"
+              >
+                <Coins className="w-4 h-4" />
+                <span>
+                  {bankSummary.totalDebt <= 0
+                    ? 'Không có dư nợ cần trả'
+                    : resources.gold >= bankSummary.totalDebt
+                      ? `Trả nợ ngay — Tất toán (${bankSummary.totalDebt}V)`
+                      : `Trả nợ ngay — Trả bớt (${resources.gold}V / ${bankSummary.totalDebt}V)`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tax Office Modal (Chi Cục Thuế Nhà Nước) */}
+      {activeShop === 'tax_office' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#141c28]/97 border border-blue-400/45 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Scale className="w-4 h-4 text-amber-300" />
+              <h2 className="text-sm font-semibold text-white">Chi Cục Thuế · Kê Khai Kinh Doanh</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-2.5 rounded-lg bg-[#1c283a] border border-white/10">
+                <div className="text-[11px] text-slate-400">Số dư Vàng hiện tại</div>
+                <div className="font-mono-num text-base font-bold text-amber-300">
+                  {resources.gold.toLocaleString('vi-VN')} Vàng
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[#1c283a] border border-white/10">
+                <div className="text-[11px] text-slate-400">Thuế chờ nộp hiện tại</div>
+                <div
+                  className={`font-mono-num text-base font-bold ${
+                    taxSummary.totalTaxOwed > 0 ? 'text-rose-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {taxSummary.totalTaxOwed.toLocaleString('vi-VN')} Vàng
+                </div>
+                {taxSummary.pendingTaxPenalty > 0 && (
+                  <div className="text-[10px] font-mono-num text-rose-300 mt-0.5">
+                    Gốc: {taxSummary.pendingTaxPrincipal}V · Phạt: {taxSummary.pendingTaxPenalty}V
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Current 3-Day Revenue Assessment */}
+            <div className="p-3 rounded-lg bg-[#1c283a] border border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-300">Doanh thu chịu thuế (Chợ Quê & Siêu Thị):</span>
+                <span className="font-mono-num font-bold text-emerald-300">
+                  {taxSummary.taxableRevenuePeriod.toLocaleString('vi-VN')} Vàng
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-300">Thuế suất kinh doanh (Chu kỳ {taxSummary.cycleDays} ngày):</span>
+                <span className="font-mono-num font-bold text-sky-300">
+                  {Math.round(taxSummary.taxRate * 100)}%
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-300">Dự kiến chốt cuối Ngày {taxSummary.nextTaxDay}:</span>
+                <span className="font-mono-num font-semibold text-amber-300">
+                  ~{taxSummary.estimatedNextTax.toLocaleString('vi-VN')} Vàng
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-1 border-t border-white/10">
+                <span className="text-slate-400">Tổng thuế đã nộp từ đầu:</span>
+                <span className="font-mono-num font-semibold text-slate-200">
+                  {taxSummary.totalTaxPaid.toLocaleString('vi-VN')} Vàng
+                </span>
+              </div>
+            </div>
+
+            {/* Accountant vs Manual Boss Filing Status */}
+            {taxSummary.hasActiveAccountant ? (
+              <div className="p-3 rounded-lg bg-emerald-950/60 border border-emerald-400/40 space-y-1.5">
+                <div className="font-semibold text-emerald-200">
+                  Chế độ Kế toán Tự động (-20% Thuế hợp lệ)
+                </div>
+                <p className="text-[11px] text-emerald-100/90 leading-relaxed">
+                  Cuối mỗi chu kỳ 3 ngày, Kế toán sẽ tự động rời bàn giấy đi bộ tới Chi Cục Thuế để
+                  kê khai và được khấu trừ giảm 20% tiền thuế.
+                </p>
+                {taxSummary.totalTaxOwed > 0 && (
+                  <div className="text-[11px] font-mono-num text-amber-200 font-semibold pt-1">
+                    Số phải nộp sau giảm 20%: {taxSummary.accountantDiscountedPayable}V (Tiết kiệm{' '}
+                    {taxSummary.totalTaxOwed - taxSummary.accountantDiscountedPayable}V)
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-3 rounded-lg bg-amber-950/50 border border-amber-400/35 space-y-1.5">
+                <div className="font-semibold text-amber-200">
+                  Chưa có Kế toán — Ông chủ tự kê khai
+                </div>
+                <p className="text-[11px] text-slate-200 leading-relaxed">
+                  Khi có thông báo thuế, Ông chủ cần tới Chi Cục Thuế để đóng tiền. Nếu nộp trễ hơn{' '}
+                  <strong>{taxSummary.graceDays} ngày</strong> kể từ ngày thông báo sẽ bị phạt thêm{' '}
+                  <strong className="text-rose-300">+5% tiền phạt mỗi ngày</strong>.
+                </p>
+              </div>
+            )}
+
+            {/* Pay / Dispatch Action */}
+            <div className="p-3 rounded-lg bg-[#1c283a] border border-white/10 space-y-2">
+              {taxSummary.totalTaxOwed <= 0 ? (
+                <div className="flex items-center gap-2 text-emerald-300 font-semibold py-1">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Không có khoản thuế nào quá hạn hoặc chờ nộp.</span>
+                </div>
+              ) : taxSummary.hasActiveAccountant ? (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.dispatchAccountantToPayTax()}
+                  disabled={
+                    taxSummary.accountantFilingNow ||
+                    resources.gold < taxSummary.accountantDiscountedPayable
+                  }
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer transition-colors"
+                >
+                  <Scale className="w-4 h-4" />
+                  <span>
+                    {taxSummary.accountantFilingNow
+                      ? 'Kế toán đang trên đường tới Chi Cục Thuế...'
+                      : resources.gold < taxSummary.accountantDiscountedPayable
+                        ? `Cần ${taxSummary.accountantDiscountedPayable}V để Kế toán đi nộp (-20%)`
+                        : `Cử Kế toán đi nộp thuế ngay (-20% còn ${taxSummary.accountantDiscountedPayable}V)`}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.payTaxesByBoss()}
+                  disabled={resources.gold < taxSummary.totalTaxOwed}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer transition-colors"
+                >
+                  <Coins className="w-4 h-4" />
+                  <span>
+                    {resources.gold < taxSummary.totalTaxOwed
+                      ? `Không đủ Vàng (Cần ${taxSummary.totalTaxOwed}V)`
+                      : `Nộp Thuế Ngay (${taxSummary.totalTaxOwed}V)`}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => openFinanceModal()}
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#233247] hover:bg-[#2c3f59] text-slate-200 border border-white/10 font-medium cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Mở Sổ Thu - Chi Chi Tiết</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Land Planning Modal (Ô Đất Trồng · 6 Lô Chăn Nuôi Tây · 2 Ao Cá Nam) */}
+      {activeShop === 'land_expansion' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[470px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-lime-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <MapIcon className="w-4 h-4 text-lime-400" />
+              <h2 className="text-sm font-semibold text-white">Quy Hoạch Đất Đai Trang Trại</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 mt-3 p-1 rounded-lg bg-[#111913] border border-white/10 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setLandModalTab('plots');
+                engineRef.current?.focusFarm();
+              }}
+              className={`px-2 py-1.5 rounded-md font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                landModalTab === 'plots'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Ô Đất ({resources.unlockedPlotCount}/{resources.maxPlotsForLevel})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLandModalTab('livestock');
+                engineRef.current?.focusExpansionLots();
+              }}
+              className={`px-2 py-1.5 rounded-md font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                landModalTab === 'livestock'
+                  ? 'bg-amber-700 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Chăn nuôi ({resources.unlockedLivestockLotCount}/6)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLandModalTab('fish');
+                engineRef.current?.focusFishPonds();
+              }}
+              className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-md font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                landModalTab === 'fish'
+                  ? 'bg-cyan-700 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+                <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+              )}
+              <span>Ao Cá ({resources.unlockedFishLotCount}/2)</span>
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-2.5 text-xs">
+            {landModalTab === 'plots' && (
+              <>
+                <div className="p-2.5 rounded-lg bg-[#1c2b20] border border-emerald-400/30 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-300">
+                      Hạn mức Ô Đất Trồng: Trang trại Lv.{resources.farmLevel}/{MAX_FARM_LEVEL}
+                    </span>
+                    <span className="font-mono-num font-bold text-white">
+                      {resources.unlockedPlotCount}/{resources.maxPlotsForLevel} ô
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Khởi đầu có sẵn <strong>4 ô đất</strong>. Mỗi cấp trang trại (+1 Lv) mở thêm{' '}
+                    <strong className="text-lime-300">+1 ô tối đa</strong> (tối đa Lv.10 ={' '}
+                    {getMaxFarmPlotsForLevel(MAX_FARM_LEVEL)} ô). Thuê{' '}
+                    <strong className="font-mono-num">{plotRentFee}V/ngày</strong> hoặc Mua đứt{' '}
+                    <strong className="font-mono-num">
+                      {PLOT_BUY_PRICE.toLocaleString('vi-VN')}V/ô
+                    </strong>
+                    .
+                  </p>
+                </div>
+
+                <div className="px-2.5 py-2 rounded-lg bg-[#19241c] border border-white/10 flex items-center justify-between">
+                  <span className="text-slate-200 font-medium">Ô #1 – Ô #4 (Đất khởi nghiệp)</span>
+                  <span className="text-[11px] font-semibold text-emerald-300">Sở hữu mặc định</span>
+                </div>
+
+                <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1">
+                  {inspector.plots
+                    .filter((p) => !p.isStarter)
+                    .map((plot) => {
+                      const isFocused = plot.id === focusedPlotId;
+                      const capReached =
+                        plot.ownershipStatus === 'locked' &&
+                        resources.unlockedPlotCount >= resources.maxPlotsForLevel;
+                      return (
+                        <div
+                          key={plot.id}
+                          onClick={() => setFocusedPlotId(plot.id)}
+                          className={`p-2.5 rounded-lg border space-y-2 transition-colors ${
+                            isFocused
+                              ? 'bg-[#213125] border-lime-400/60'
+                              : 'bg-[#202c24] border-white/10 hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <div className="font-semibold text-white">{plot.label}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {plot.ownershipStatus === 'locked'
+                                  ? 'Ô đất quy hoạch đơn lẻ (1×1)'
+                                  : plot.statusText}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                plot.ownershipStatus === 'owned'
+                                  ? 'text-emerald-300'
+                                  : plot.ownershipStatus === 'rented'
+                                    ? 'text-amber-200'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {plot.ownershipStatus === 'owned'
+                                ? 'Sở hữu vĩnh viễn'
+                                : plot.ownershipStatus === 'rented'
+                                  ? `Đang thuê (${plotRentFee}V/ng)`
+                                  : capReached
+                                    ? `Đạt hạn mức Lv.${resources.farmLevel}`
+                                    : 'Chưa mở'}
+                            </span>
+                          </div>
+
+                          {plot.ownershipStatus === 'locked' && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => engineRef.current?.rentSinglePlot(plot.id)}
+                                disabled={capReached || resources.gold < plotRentFee}
+                                className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              >
+                                {capReached
+                                  ? `Cần Lv.${resources.farmLevel + 1}`
+                                  : `Thuê (${plotRentFee}V/ng)`}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => engineRef.current?.buySinglePlot(plot.id)}
+                                disabled={capReached || resources.gold < PLOT_BUY_PRICE}
+                                className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              >
+                                Mua ({PLOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                              </button>
+                            </div>
+                          )}
+
+                          {plot.ownershipStatus === 'rented' && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => engineRef.current?.buySinglePlot(plot.id)}
+                                disabled={resources.gold < PLOT_BUY_PRICE}
+                                className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              >
+                                Mua đứt ({PLOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => engineRef.current?.releaseRentedPlot(plot.id)}
+                                className="px-2.5 py-1.5 rounded-lg font-semibold bg-rose-700/85 hover:bg-rose-600 text-white cursor-pointer"
+                              >
+                                Trả đất thuê
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </>
+            )}
+
+            {landModalTab === 'livestock' && (
+              <>
+                <div className="p-2.5 rounded-lg bg-[#251f15] border border-amber-400/30 text-slate-300 leading-relaxed text-[11px]">
+                  Khu phía Tây có <strong className="text-amber-300">6 Lô Chăn Nuôi</strong>. Thuê{' '}
+                  <strong className="font-mono-num">{livestockLotRentFee}V/ngày</strong> hoặc Mua đứt{' '}
+                  <strong className="font-mono-num">
+                    {LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V
+                  </strong>
+                  , sau đó chọn xây <strong>Chuồng Gà (150V · Lv.2+)</strong> hoặc{' '}
+                  <strong>Chuồng Bò (300V · Lv.3+)</strong> và nâng cấp tối đa Cấp 4 (20 con).
+                </div>
+
+                <div className="space-y-2 max-h-[54vh] overflow-y-auto pr-1">
+                  {livestockLotsList.map((lot) => {
+                    const builtPen = lot.penId
+                      ? inspector.pens.find((p) => p.id === lot.penId) ?? null
+                      : null;
+                    const isFocused = lot.id === focusedLivestockLotId;
+
+                    return (
+                      <div
+                        key={lot.id}
+                        onClick={() => setFocusedLivestockLotId(lot.id)}
+                        className={`p-3 rounded-lg border space-y-2 transition-colors ${
+                          isFocused
+                            ? 'bg-[#2a251b] border-amber-400/60'
+                            : 'bg-[#202c24] border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-white">{lot.label}</div>
+                            <div className="text-[11px] text-slate-400">
+                              {builtPen
+                                ? `${builtPen.label} · Cấp ${builtPen.level}/${MAX_PEN_LEVEL} · ${builtPen.animalCount}/${builtPen.maxAnimals} con`
+                                : lot.status === 'locked'
+                                  ? 'Lô đất trống khu Tây'
+                                  : 'Đã mở đất · Sẵn sàng xây chuồng'}
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              lot.status === 'owned'
+                                ? 'text-emerald-300'
+                                : lot.status === 'rented'
+                                  ? 'text-amber-200'
+                                  : 'text-slate-400'
+                            }`}
+                          >
+                            {lot.status === 'owned'
+                              ? 'Sở hữu'
+                              : lot.status === 'rented'
+                                ? `Thuê ${livestockLotRentFee}V/ng`
+                                : 'Chưa mở'}
+                          </span>
+                        </div>
+
+                        {lot.status === 'locked' && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.rentLivestockLot(lot.id)}
+                              disabled={resources.gold < livestockLotRentFee}
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              Thuê ({livestockLotRentFee}V/ng)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
+                              disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              Mua ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                            </button>
+                          </div>
+                        )}
+
+                        {lot.status !== 'locked' && !builtPen && (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  engineRef.current?.buildPenOnLivestockLot(lot.id, 'chicken_coop')
+                                }
+                                disabled={
+                                  resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.chicken_coop ||
+                                  resources.gold < PEN_BUILD_COST.chicken_coop
+                                }
+                                className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              >
+                                <Hammer className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.chicken_coop
+                                    ? 'Gà (Cần Lv.2)'
+                                    : `Xây Chuồng Gà (${PEN_BUILD_COST.chicken_coop}V)`}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  engineRef.current?.buildPenOnLivestockLot(lot.id, 'cow_barn')
+                                }
+                                disabled={
+                                  resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.cow_barn ||
+                                  resources.gold < PEN_BUILD_COST.cow_barn
+                                }
+                                className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold bg-orange-700 hover:bg-orange-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              >
+                                <Hammer className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.cow_barn
+                                    ? 'Bò (Cần Lv.3)'
+                                    : `Xây Chuồng Bò (${PEN_BUILD_COST.cow_barn}V)`}
+                                </span>
+                              </button>
+                            </div>
+                            {lot.status === 'rented' && (
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
+                                  disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                                  className="px-2.5 py-1 rounded bg-emerald-700/80 hover:bg-emerald-600 disabled:bg-slate-700 text-[11px] font-semibold text-white cursor-pointer"
+                                >
+                                  Mua đứt ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => engineRef.current?.releaseLivestockLot(lot.id)}
+                                  className="px-2.5 py-1 rounded bg-rose-700/85 hover:bg-rose-600 text-[11px] font-semibold text-white cursor-pointer"
+                                >
+                                  Trả lô thuê
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {builtPen && (
+                          <div className="space-y-1.5">
+                            <div className="grid grid-cols-2 gap-2">
+                              {builtPen.nextUpgradeCost !== null ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    engineRef.current?.upgradeLivestockPen(builtPen.id)
+                                  }
+                                  disabled={resources.gold < builtPen.nextUpgradeCost}
+                                  className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                                >
+                                  <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    Lên Cấp {builtPen.level + 1} ({builtPen.nextUpgradeCost}V)
+                                  </span>
+                                </button>
+                              ) : (
+                                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-400/35 text-center text-emerald-300 font-semibold">
+                                  Đã đạt Cấp 4 (20 con)
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  engineRef.current?.buyAnimal(
+                                    builtPen.type,
+                                    'barn',
+                                    1,
+                                    builtPen.id,
+                                  )
+                                }
+                                disabled={
+                                  builtPen.animalCount >= builtPen.maxAnimals ||
+                                  resources.gold < LIVESTOCK_CONFIG[builtPen.type].animalPrice
+                                }
+                                className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              >
+                                +1 {builtPen.type === 'chicken_coop' ? 'Gà (40V)' : 'Bò (120V)'}
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFocusedLivestockLotId(lot.id);
+                                  openShopModal('livestock_lot');
+                                }}
+                                className="text-sky-300 hover:underline cursor-pointer"
+                              >
+                                Quản lý chi tiết chuồng
+                              </button>
+                              {lot.status === 'rented' && (
+                                <button
+                                  type="button"
+                                  onClick={() => engineRef.current?.releaseLivestockLot(lot.id)}
+                                  className="text-rose-300 hover:underline cursor-pointer"
+                                >
+                                  Trả lô thuê
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {landModalTab === 'fish' && (
+              <>
+                {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-200">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                    <div>
+                      <div className="font-semibold">
+                        2 Lô Đào Ao Nuôi Cá phía Nam mở khóa từ Trang trại Lv.{FISH_POND_REQUIRED_LEVEL}
+                      </div>
+                      <div className="text-[11px] text-amber-100/80 mt-0.5">
+                        Hiện tại: Lv.{resources.farmLevel}. Nuôi Cá Tra & Cá Chép bằng Cám, bán giá
+                        cao tại Siêu Thị (+12 EXP/con).
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  {fishPondsList.map((pond) => {
+                    const isFocused = pond.id === focusedFishPondId;
+                    return (
+                      <div
+                        key={pond.id}
+                        onClick={() => setFocusedFishPondId(pond.id)}
+                        className={`p-3 rounded-lg border space-y-2 transition-colors ${
+                          isFocused
+                            ? 'bg-[#17282e] border-cyan-400/60'
+                            : 'bg-[#202c24] border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-white">{pond.label}</div>
+                            <div className="text-[11px] text-cyan-200">{pond.statusText}</div>
+                          </div>
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            {pond.status === 'owned'
+                              ? 'Sở hữu'
+                              : pond.status === 'rented'
+                                ? `Thuê ${fishLotRentFee}V/ng`
+                                : 'Chưa mở'}
+                          </span>
+                        </div>
+
+                        {pond.status === 'locked' && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.rentFishPondLot(pond.id)}
+                              disabled={
+                                pond.progressionLocked || resources.gold < fishLotRentFee
+                              }
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              Thuê ({fishLotRentFee}V/ng)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
+                              disabled={
+                                pond.progressionLocked || resources.gold < FISH_LOT_BUY_PRICE
+                              }
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              Mua ({FISH_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                            </button>
+                          </div>
+                        )}
+
+                        {pond.status !== 'locked' && !pond.isDug && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.digFishPond(pond.id)}
+                              disabled={resources.gold < FISH_POND_DIG_COST}
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              Đào Ao Cá ({FISH_POND_DIG_COST}V)
+                            </button>
+                            {pond.status === 'rented' && (
+                              <button
+                                type="button"
+                                onClick={() => engineRef.current?.releaseFishPondLot(pond.id)}
+                                className="px-2.5 py-1.5 rounded-lg font-semibold bg-rose-700/85 hover:bg-rose-600 text-white cursor-pointer"
+                              >
+                                Trả lô thuê
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {pond.isDug && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFocusedFishPondId(pond.id);
+                                openShopModal('fish_pond');
+                              }}
+                              className="flex-1 px-3 py-1.5 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer"
+                            >
+                              Thả giống & Chăm Ao Cá
+                            </button>
+                            {pond.status === 'rented' && (
+                              <button
+                                type="button"
+                                onClick={() => engineRef.current?.releaseFishPondLot(pond.id)}
+                                className="px-2.5 py-1.5 rounded-lg font-semibold bg-rose-700/85 hover:bg-rose-600 text-white cursor-pointer"
+                              >
+                                Trả đất
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Dedicated West Livestock Lot Modal */}
+      {activeShop === 'livestock_lot' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[420px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Hammer className="w-4 h-4 text-amber-400" />
+              <h2 className="text-sm font-semibold text-white">Lô Chăn Nuôi Khu Tây</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {(() => {
+            const lot =
+              livestockLotsList.find((l) => l.id === focusedLivestockLotId) ??
+              livestockLotsList[0] ??
+              null;
+            if (!lot) return null;
+            const builtPen = lot.penId
+              ? inspector.pens.find((p) => p.id === lot.penId) ?? null
+              : null;
+
+            return (
+              <div className="mt-3 space-y-3 text-xs">
+                <div className="flex flex-wrap gap-1">
+                  {livestockLotsList.map((item, idx) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setFocusedLivestockLotId(item.id)}
+                      className={`px-2.5 py-1 rounded-md border font-semibold cursor-pointer ${
+                        item.id === lot.id
+                          ? 'bg-amber-700 border-amber-400 text-white'
+                          : 'bg-[#202c24] border-white/10 text-slate-300'
+                      }`}
+                    >
+                      Lô #{idx + 1}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">{lot.label}</span>
+                    <span className="font-semibold text-amber-300">
+                      {lot.status === 'owned'
+                        ? 'Sở hữu vĩnh viễn'
+                        : lot.status === 'rented'
+                          ? `Đang thuê (${livestockLotRentFee}V/ng)`
+                          : 'Chưa mở khóa'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    {builtPen
+                      ? `${builtPen.label} · Cấp ${builtPen.level}/${MAX_PEN_LEVEL} · ${builtPen.animalCount}/${builtPen.maxAnimals} con`
+                      : 'Thuê (80V/ngày) hoặc Mua (4.000V) để tự do xây Chuồng Gà hoặc Chuồng Bò.'}
+                  </p>
+                </div>
+
+                {lot.status === 'locked' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.rentLivestockLot(lot.id)}
+                      disabled={resources.gold < livestockLotRentFee}
+                      className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      Thuê lô ({livestockLotRentFee}V/ngày)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
+                      disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                      className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      Mua đứt ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                    </button>
+                  </div>
+                )}
+
+                {lot.status !== 'locked' && !builtPen && (
+                  <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2.5">
+                    <div className="font-semibold text-amber-200">Chọn Công Trình Xây Dựng</div>
+                    <div className="grid grid-cols-1 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.buildPenOnLivestockLot(lot.id, 'chicken_coop')
+                        }
+                        disabled={
+                          resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.chicken_coop ||
+                          resources.gold < PEN_BUILD_COST.chicken_coop
+                        }
+                        className="w-full px-3 py-2.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer text-left flex items-center justify-between"
+                      >
+                        <span>
+                          {resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.chicken_coop
+                            ? '🔒 Xây Chuồng Gà (Mở ở Lv.2)'
+                            : 'Xây Chuồng Gà (Lv.1 · 5 con)'}
+                        </span>
+                        <span className="font-mono-num">{PEN_BUILD_COST.chicken_coop}V</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.buildPenOnLivestockLot(lot.id, 'cow_barn')
+                        }
+                        disabled={
+                          resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.cow_barn ||
+                          resources.gold < PEN_BUILD_COST.cow_barn
+                        }
+                        className="w-full px-3 py-2.5 rounded-lg font-semibold bg-orange-700 hover:bg-orange-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer text-left flex items-center justify-between"
+                      >
+                        <span>
+                          {resources.farmLevel < PEN_REQUIRED_FARM_LEVEL.cow_barn
+                            ? '🔒 Xây Chuồng Bò (Mở ở Lv.3)'
+                            : 'Xây Chuồng Bò (Lv.1 · 5 con)'}
+                        </span>
+                        <span className="font-mono-num">{PEN_BUILD_COST.cow_barn}V</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {builtPen && (
+                  <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white">
+                        {builtPen.label} · Cấp {builtPen.level}/{MAX_PEN_LEVEL}
+                      </span>
+                      <span className="font-mono-num text-amber-300 font-bold">
+                        {builtPen.animalCount}/{builtPen.maxAnimals} con
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-sky-200">{builtPen.statusText}</div>
+
+                    {builtPen.nextUpgradeCost !== null ? (
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.upgradeLivestockPen(builtPen.id)}
+                        disabled={resources.gold < builtPen.nextUpgradeCost}
+                        className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        <ArrowUpCircle className="w-4 h-4" />
+                        <span>
+                          Nâng cấp lên Cấp {builtPen.level + 1} (Sức chứa{' '}
+                          {PEN_UPGRADE_CONFIG[(builtPen.level + 1) as PenLevel].maxAnimals} con ·{' '}
+                          {builtPen.nextUpgradeCost}V)
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="px-3 py-2 rounded-lg bg-emerald-950/60 border border-emerald-400/35 text-center text-emerald-300 font-semibold">
+                        Chuồng đã đạt Cấp 4 tối đa (Sức chứa 20 con)
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.buyAnimal(builtPen.type, 'barn', 1, builtPen.id)
+                        }
+                        disabled={
+                          builtPen.animalCount >= builtPen.maxAnimals ||
+                          resources.gold < LIVESTOCK_CONFIG[builtPen.type].animalPrice
+                        }
+                        className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +1 {builtPen.type === 'chicken_coop' ? 'Gà (40V)' : 'Bò (120V)'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.buyAnimal(builtPen.type, 'barn', 5, builtPen.id)
+                        }
+                        disabled={
+                          builtPen.animalCount >= builtPen.maxAnimals ||
+                          resources.gold < LIVESTOCK_CONFIG[builtPen.type].animalPrice
+                        }
+                        className="px-3 py-2 rounded-lg font-semibold bg-orange-700 hover:bg-orange-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +5 {builtPen.type === 'chicken_coop' ? 'Gà' : 'Bò'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssignPenId(builtPen.id);
+                        openAssignModal('pen');
+                      }}
+                      className="w-full px-3 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer"
+                    >
+                      Phân công Nông dân chăm chuồng
+                    </button>
+                  </div>
+                )}
+
+                {lot.status === 'rented' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
+                      disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                      className="px-3 py-1.5 rounded-lg font-semibold bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 text-white cursor-pointer"
+                    >
+                      Mua đứt ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.releaseLivestockLot(lot.id)}
+                      className="px-3 py-1.5 rounded-lg font-semibold bg-rose-700 hover:bg-rose-600 text-white cursor-pointer"
+                    >
+                      Trả lô thuê
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Dedicated South Aquaculture Fish Pond Modal (Lv.6+) */}
+      {activeShop === 'fish_pond' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#132024]/96 border border-cyan-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Fish className="w-4 h-4 text-cyan-400" />
+              <h2 className="text-sm font-semibold text-white">
+                Ao Nuôi Cá Thủy Sản Phía Nam (Lv.{FISH_POND_REQUIRED_LEVEL}+)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {(() => {
+            const pond =
+              fishPondsList.find((p) => p.id === focusedFishPondId) ?? fishPondsList[0] ?? null;
+            if (!pond) return null;
+
+            return (
+              <div className="mt-3 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {fishPondsList.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setFocusedFishPondId(item.id)}
+                      className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                        item.id === pond.id
+                          ? 'bg-cyan-700 border-cyan-400 text-white'
+                          : 'bg-[#1a2b30] border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {pond.progressionLocked && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-200">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                    <div>
+                      <div className="font-semibold">
+                        Mở khóa ở Trang trại Lv.{FISH_POND_REQUIRED_LEVEL}
+                      </div>
+                      <div className="text-[11px] text-amber-100/80 mt-0.5">
+                        Hiện tại: Lv.{resources.farmLevel}. Nuôi Cá Tra & Cá Chép cho ăn bằng Cám,
+                        thu hoạch bán giá cao cho Siêu Thị (+12 EXP/con cá)!
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-lg bg-[#1a2b30] border border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">{pond.label}</span>
+                    <span className="font-semibold text-cyan-300">
+                      {pond.status === 'owned'
+                        ? 'Sở hữu vĩnh viễn'
+                        : pond.status === 'rented'
+                          ? `Đang thuê (${fishLotRentFee}V/ng)`
+                          : 'Chưa mở đất'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-cyan-200">{pond.statusText}</div>
+                  {pond.isDug && (
+                    <div className="text-[11px] text-slate-300">
+                      Cám trong kho: <strong className="text-amber-300">{resources.chickenFeedBags} bao</strong> · Cá Tra:{' '}
+                      <strong className="text-sky-300">{resources.pangasiusStored}</strong> · Cá Chép:{' '}
+                      <strong className="text-orange-300">{resources.carpStored}</strong>
+                    </div>
+                  )}
+                </div>
+
+                {pond.status === 'locked' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.rentFishPondLot(pond.id)}
+                      disabled={pond.progressionLocked || resources.gold < fishLotRentFee}
+                      className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      Thuê lô ({fishLotRentFee}V/ngày)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
+                      disabled={pond.progressionLocked || resources.gold < FISH_LOT_BUY_PRICE}
+                      className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      Mua đứt ({FISH_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                    </button>
+                  </div>
+                )}
+
+                {pond.status !== 'locked' && !pond.isDug && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.digFishPond(pond.id)}
+                    disabled={resources.gold < FISH_POND_DIG_COST}
+                    className="w-full px-4 py-2.5 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    Đào Ao Nuôi Cá ({FISH_POND_DIG_COST} Vàng)
+                  </button>
+                )}
+
+                {pond.isDug && (
+                  <div className="space-y-2.5">
+                    <div className="p-3 rounded-lg bg-[#1a2b30] border border-white/10 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-white">Chọn Loài Cá Nuôi</span>
+                        <span className="font-mono-num text-cyan-300">
+                          {pond.fishCount}/{MAX_FISH_PER_POND} con
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['pangasius', 'carp'] as FishSpecies[]).map((sp) => {
+                          const cfg = FISH_CONFIG[sp];
+                          const active = pond.species === sp;
+                          return (
+                            <button
+                              key={sp}
+                              type="button"
+                              onClick={() => engineRef.current?.changeFishPondSpecies(pond.id, sp)}
+                              disabled={pond.fishCount > 0 && !active}
+                              className={`p-2 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                                active
+                                  ? 'bg-cyan-800/70 border-cyan-400 text-white'
+                                  : 'bg-[#132024] border-white/10 text-slate-300 hover:border-white/30'
+                              }`}
+                            >
+                              <div className="font-semibold">{cfg.label}</div>
+                              <div className="text-[10px] text-amber-300 font-mono-num">
+                                Giống {cfg.fryCost}V · Siêu Thị {cfg.supermarketPrice}V
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.buyFishFry(pond.id, pond.species, 1)}
+                          disabled={
+                            pond.fishCount >= pond.maxFish ||
+                            resources.gold < FISH_CONFIG[pond.species].fryCost
+                          }
+                          className="px-3 py-2 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                        >
+                          +1 {FISH_CONFIG[pond.species].label} ({FISH_CONFIG[pond.species].fryCost}V)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.buyFishFry(pond.id, pond.species, 5)}
+                          disabled={
+                            pond.fishCount >= pond.maxFish ||
+                            resources.gold < FISH_CONFIG[pond.species].fryCost
+                          }
+                          className="px-3 py-2 rounded-lg font-semibold bg-teal-600 hover:bg-teal-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                        >
+                          +5 Cá giống
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssignPondId(pond.id);
+                        openAssignModal('fish');
+                      }}
+                      className="w-full px-4 py-2 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer"
+                    >
+                      {pond.assignedFarmerName
+                        ? `Đang phân công: ${pond.assignedFarmerName} (Đổi)`
+                        : 'Phân công Nông dân cho ăn & thu hoạch'}
+                    </button>
+                  </div>
+                )}
+
+                {pond.status === 'rented' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
+                      disabled={resources.gold < FISH_LOT_BUY_PRICE}
+                      className="px-3 py-1.5 rounded-lg font-semibold bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 text-white cursor-pointer"
+                    >
+                      Mua đứt ({FISH_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.releaseFishPondLot(pond.id)}
+                      className="px-3 py-1.5 rounded-lg font-semibold bg-rose-700 hover:bg-rose-600 text-white cursor-pointer"
+                    >
+                      Trả lô thuê
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Transport Company Modal (Công ty Vận Tải — Thuê / Mua 20x & Quản lý đội xe) */}
+      {activeShop === 'transport_company' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-blue-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Truck className="w-4 h-4 text-blue-400" />
+              <h2 className="text-sm font-semibold text-white">Công ty Vận Tải & Logistics</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-3 text-xs">
+            {resources.farmLevel < 4 && (
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-200">
+                <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                <div>
+                  <div className="font-semibold">
+                    Công ty Vận Tải mở khóa ở Trang trại Lv.4 — Công nghiệp hóa (800 EXP)
+                  </div>
+                  <div className="text-[11px] text-amber-100/80 mt-0.5">
+                    Hiện tại: Lv.{resources.farmLevel} ({resources.farmXp}/800 EXP). Xuất kho nông
+                    sản & thành phẩm vào Nhà Kho để đạt Lv.4!
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="p-3 rounded-lg bg-[#1d2834]/80 border border-blue-400/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-blue-200">
+                    Xe Tải Chở Hàng (Sức chứa {VEHICLE_CONFIG.truck.capacity} đơn vị)
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    Chỉ chạy trên tuyến đường nhựa · Cần Tài xế xe tải điều khiển
+                  </div>
+                </div>
+                <span className="font-mono-num text-amber-300 font-semibold shrink-0">
+                  Đội xe: {resources.truckCount}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('truck', 'rent', 'transport_company')}
+                  disabled={resources.farmLevel < 4 || resources.gold < truckRentFee}
+                  className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  {resources.farmLevel < 4 ? '🔒 Khóa (Lv.4)' : `Thuê Xe (${truckRentFee}V/ngày)`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('truck', 'buy', 'transport_company')}
+                  disabled={resources.farmLevel < 4 || resources.gold < SUPPLY_PRICES.truck}
+                  className="px-3 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  {resources.farmLevel < 4
+                    ? '🔒 Khóa (Lv.4)'
+                    : `Mua đứt (${SUPPLY_PRICES.truck.toLocaleString('vi-VN')}V)`}
+                </button>
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Mẹo AOE: Chọn <strong>Tài xế xe tải</strong> rồi chuột phải vào Xe Tải để lên cabin, hoặc bấm nút gọi tài xế bên dưới.
+              </div>
+            </div>
+
+            {trucksList.length === 0 ? (
+              <div className="p-4 rounded-lg bg-[#202c24] border border-white/10 text-center text-slate-300">
+                Chưa có Xe Tải nào. Hãy thuê (60V/ngày) hoặc mua đứt (1.200V) để bắt đầu giao hàng sỉ tới Siêu Thị (+30% giá bán)!
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {trucksList.map((truck, idx) => (
+                  <div
+                    key={truck.id}
+                    className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded-sm border border-white/40 shrink-0"
+                          style={{ backgroundColor: truck.paintColor ?? '#2563eb' }}
+                        />
+                        <span className="font-semibold text-white truncate">
+                          Xe Tải #{idx + 1} {truck.isRented ? '(Thuê)' : '(Sở hữu)'}
+                        </span>
+                      </div>
+                      <span className="font-mono-num text-amber-300 font-semibold shrink-0">
+                        {truck.totalCargo ?? 0}/{truck.capacity} hàng
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className={truck.driverName ? 'text-emerald-300' : 'text-amber-300'}>
+                        {truck.driverName ? `Tài xế: ${truck.driverName}` : 'Chưa có Tài xế trong cabin'}
+                      </span>
+                      {!truck.driverId && (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.boardIdleDriverOnTruck(truck.id)}
+                          className="px-2 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer"
+                        >
+                          Gọi Tài xế lên xe
+                        </button>
+                      )}
+                    </div>
+
+                    {!truck.isRented && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                        <span className="flex items-center gap-1 text-[11px] text-slate-300">
+                          <Palette className="w-3 h-3 text-sky-300" />
+                          <span>Sơn cabin:</span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {TRUCK_PAINT_PALETTE.map((c) => (
+                            <button
+                              key={c.hex}
+                              type="button"
+                              title={c.name}
+                              onClick={() => engineRef.current?.repaintTruck(truck.id, c.hex)}
+                              className={`w-5 h-5 rounded-full border-2 cursor-pointer transition-transform hover:scale-110 ${
+                                truck.paintColor === c.hex ? 'border-white scale-110' : 'border-white/25'
+                              }`}
+                              style={{ backgroundColor: c.hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.driveTruckToTarget(truck.id, 'loading_bay')}
+                        disabled={!truck.driverId || truck.impounded}
+                        className="px-2.5 py-1.5 rounded bg-amber-700 hover:bg-amber-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                      >
+                        Lái tới Bãi Bốc Hàng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.driveTruckToTarget(truck.id, 'supermarket')}
+                        disabled={!truck.driverId || truck.impounded}
+                        className="px-2.5 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                      >
+                        Chở tới Siêu Thị (+30%)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          engineRef.current?.selectTruckById(truck.id);
+                          openShopModal('truck_loading');
+                        }}
+                        className="px-2.5 py-1.5 rounded bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer"
+                      >
+                        Mở Bảng Xếp Hàng
+                      </button>
+                      {truck.isRented ? (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.returnRentedVehicle(truck.id)}
+                          disabled={truck.impounded}
+                          className="px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 text-white font-semibold cursor-pointer"
+                        >
+                          Trả xe thuê
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.driveTruckToTarget(truck.id, 'park')}
+                          disabled={!truck.driverId || truck.impounded}
+                          className="px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-slate-100 font-semibold cursor-pointer"
+                        >
+                          Đậu về bãi xe
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Truck Cargo Loading Modal (Bảng Xếp Hàng Lên Xe Tải) */}
+      {activeShop === 'truck_loading' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[490px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Package className="w-4 h-4 text-amber-400" />
+              <h2 className="text-sm font-semibold text-white">Bảng Xếp Hàng Lên Xe Tải</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!activeTruck ? (
+            <div className="mt-3 p-4 rounded-lg bg-[#202c24] border border-white/10 text-xs space-y-2">
+              <p className="text-slate-300">Chưa có Xe Tải nào trong đội xe.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  openShopModal('transport_company');
+                  engineRef.current?.focusTransport();
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
+              >
+                Tới Công ty Vận Tải
+              </button>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-3 text-xs">
+              {trucksList.length > 1 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {trucksList.map((t, i) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => engineRef.current?.selectTruckById(t.id)}
+                      className={`px-2.5 py-1 rounded-md border font-semibold cursor-pointer ${
+                        t.id === activeTruck.id
+                          ? 'bg-amber-700/70 border-amber-400 text-white'
+                          : 'bg-[#202c24] border-white/10 text-slate-300'
+                      }`}
+                    >
+                      Xe #{i + 1} ({t.totalCargo ?? 0}/20)
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Truck Status & Dispatch Controls */}
+              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-white">
+                      {activeTruck.name} ·{' '}
+                      <span
+                        className={
+                          activeTruck.atLoadingBay
+                            ? 'text-emerald-300'
+                            : activeTruck.atUnloadingZone
+                              ? 'text-sky-300'
+                              : 'text-amber-300'
+                        }
+                      >
+                        {activeTruck.atLoadingBay
+                          ? 'Đang ở Bãi Bốc Hàng'
+                          : activeTruck.atUnloadingZone
+                            ? 'Đang ở Bến Siêu Thị'
+                            : 'Đang trên bãi / đường nhựa'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {activeTruck.driverName
+                        ? `Tài xế: ${activeTruck.driverName}`
+                        : 'Chưa có Tài xế ngồi cabin'}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono-num">
+                    <div className="font-bold text-amber-300">
+                      {activeTruck.totalCargo ?? 0}/{activeTruck.capacity} trên thùng
+                    </div>
+                    {(activeTruck.pendingLoadTotal ?? 0) > 0 && (
+                      <div className="text-[11px] text-sky-300">
+                        +{activeTruck.pendingLoadTotal} đang bốc
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {!activeTruck.driverId && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.boardIdleDriverOnTruck(activeTruck.id)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold cursor-pointer"
+                  >
+                    Gọi Tài xế lên cabin Xe Tải
+                  </button>
+                )}
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.driveTruckToTarget(activeTruck.id, 'loading_bay')
+                    }
+                    disabled={!activeTruck.driverId || activeTruck.impounded}
+                    className="px-2 py-1.5 rounded bg-amber-700 hover:bg-amber-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                  >
+                    Tới Bãi Bốc Hàng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.driveTruckToTarget(activeTruck.id, 'supermarket')
+                    }
+                    disabled={!activeTruck.driverId || activeTruck.impounded}
+                    className="px-2 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                  >
+                    Chở tới Siêu Thị
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.driveTruckToTarget(activeTruck.id, 'park')}
+                    disabled={!activeTruck.driverId || activeTruck.impounded}
+                    className="px-2 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-slate-100 font-semibold cursor-pointer"
+                  >
+                    Đậu về bãi xe
+                  </button>
+                </div>
+              </div>
+
+              {/* Current Cargo on Flatbed */}
+              {(activeTruck.totalCargo ?? 0) > 0 && (
+                <div className="p-2.5 rounded-lg bg-[#1c2820] border border-emerald-400/30 space-y-1.5">
+                  <div className="font-semibold text-emerald-300">Kiện hàng đang xếp trên thùng xe</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {TRUCK_CARGO_ITEMS.map((item) => {
+                      const q = activeTruck.truckCargo?.[item.key] ?? 0;
+                      if (q <= 0) return null;
+                      return (
+                        <div
+                          key={item.key}
+                          className="flex items-center gap-1.5 px-2 py-1 rounded bg-[#141d17] border border-white/10"
+                        >
+                          <span className="text-slate-100">
+                            {item.label}: <strong className="text-amber-300">{q}</strong>
+                          </span>
+                          {activeTruck.atLoadingBay && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                engineRef.current?.unloadTruckItemToBarn(activeTruck.id, item.key, 1)
+                              }
+                              className="px-1.5 py-0.5 rounded bg-rose-800/80 hover:bg-rose-700 text-[10px] text-white cursor-pointer"
+                              title="Dỡ 1 kiện về lại Nhà Kho"
+                            >
+                              -1
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Active Loading Selector (Only when parked at Loading Bay) */}
+              {!activeTruck.atLoadingBay ? (
+                <div className="p-3 rounded-lg bg-[#251f14] border border-amber-400/35 space-y-2">
+                  <p className="text-amber-200 leading-relaxed">
+                    Hãy cho Tài xế lái Xe Tải vào <strong>Bãi Bốc Hàng</strong> ngay trước Nhà Kho
+                    Đỏ để Nông dân bưng kiện hàng từ kho chất lên xe.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.driveTruckToTarget(activeTruck.id, 'loading_bay')
+                    }
+                    disabled={!activeTruck.driverId || activeTruck.impounded}
+                    className="w-full px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                  >
+                    Điều Xe Tải tới Bãi Bốc Hàng ngay
+                  </button>
+                </div>
+              ) : (
+                (() => {
+                  const usedOnTruck =
+                    (activeTruck.totalCargo ?? 0) + (activeTruck.pendingLoadTotal ?? 0);
+                  const roomLeft = Math.max(0, activeTruck.capacity - usedOnTruck);
+                  const draftTotal = TRUCK_CARGO_ITEMS.reduce(
+                    (s, item) => s + (truckLoadDraft[item.key] ?? 0),
+                    0,
+                  );
+                  const remainingDraftRoom = Math.max(0, roomLeft - draftTotal);
+
+                  const setDraftQty = (key: TruckCargoKey, nextVal: number) => {
+                    const stock = getBarnStockForTruckKey(key);
+                    const otherSum = draftTotal - (truckLoadDraft[key] ?? 0);
+                    const maxForKey = Math.min(stock, Math.max(0, roomLeft - otherSum));
+                    const clamped = Math.max(0, Math.min(maxForKey, Math.floor(nextVal)));
+                    setTruckLoadDraft((prev) => ({ ...prev, [key]: clamped }));
+                  };
+
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="font-semibold text-amber-300">
+                          Chọn hàng trong Kho để bốc lên xe
+                        </span>
+                        <span className="font-mono-num text-sky-300">
+                          Chỗ trống: {remainingDraftRoom}/{activeTruck.capacity}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                        {TRUCK_CARGO_ITEMS.map((item) => {
+                          const stock = getBarnStockForTruckKey(item.key);
+                          const val = truckLoadDraft[item.key] ?? 0;
+                          return (
+                            <div
+                              key={item.key}
+                              className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#202c24] border border-white/10"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-100">
+                                  {item.label}{' '}
+                                  <span className="font-mono-num text-[11px] text-sky-300">
+                                    (Kho: {stock})
+                                  </span>
+                                </div>
+                                <div className="text-[10px] font-mono-num text-emerald-300">
+                                  Giá Siêu Thị: {item.supermarketPrice}V/{item.unit} (+30%)
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftQty(item.key, val - 1)}
+                                  disabled={val <= 0}
+                                  className="p-1.5 rounded bg-[#141d17] hover:bg-white/10 disabled:opacity-40 border border-white/10 text-white cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="w-7 text-center font-mono-num font-bold text-amber-300">
+                                  {val}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftQty(item.key, val + 1)}
+                                  disabled={stock <= val || remainingDraftRoom <= 0}
+                                  className="p-1.5 rounded bg-[#141d17] hover:bg-white/10 disabled:opacity-40 border border-white/10 text-white cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDraftQty(item.key, val + 5)}
+                                  disabled={stock <= val || remainingDraftRoom <= 0}
+                                  className="px-2 py-1 rounded bg-[#18241d] hover:bg-sky-700/60 disabled:opacity-40 border border-white/10 text-[11px] text-slate-200 cursor-pointer"
+                                >
+                                  +5
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={draftTotal <= 0}
+                        onClick={() => {
+                          if (engineRef.current?.confirmTruckLoadOrder(activeTruck.id, truckLoadDraft)) {
+                            setTruckLoadDraft({
+                              wheat: 0,
+                              corn: 0,
+                              eggs: 0,
+                              milk: 0,
+                              flour: 0,
+                              bread: 0,
+                              cheese: 0,
+                              pangasius: 0,
+                              carp: 0,
+                            });
+                          }
+                        }}
+                        className="w-full px-4 py-2.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        Xác nhận Bốc Hàng ({draftTotal} kiện — Nông dân sẽ ra bưng lên xe)
+                      </button>
+                    </div>
+                  );
+                })()
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modern Supermarket Modal (Khu Siêu Thị Hiện Đại — Bán Sỉ +30% & Hợp Đồng B2B) */}
+      {activeShop === 'supermarket' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[820px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-sm font-semibold text-white">
+                Khu Siêu Thị Hiện Đại (Thu Mua Giá Sỉ +30% & Hợp Đồng B2B)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {resources.farmLevel < 4 && (
+            <div className="mt-3 flex items-start gap-2 p-3 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-200 text-xs">
+              <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+              <div>
+                <div className="font-semibold">
+                  Siêu Thị Hiện Đại mở khóa ở Trang trại Lv.4 — Công nghiệp hóa (800 EXP)
+                </div>
+                <div className="text-[11px] text-amber-100/80 mt-0.5">
+                  Hiện tại: Lv.{resources.farmLevel} ({resources.farmXp}/800 EXP). Giao hàng sỉ & Hợp
+                  đồng B2B sẽ mở ngay khi trang trại lên Lv.4.
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {/* Left Column: Unloading Bay Wholesale Trading (+30%) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="font-semibold text-emerald-300 uppercase tracking-wide text-[11px]">
+                  Bến Dỡ Hàng & Bán Sỉ (+30% so với Chợ Quê)
+                </h3>
+              </div>
+
+              {!activeUnloadingTruck ? (
+                <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+                  <p className="text-slate-300 leading-relaxed">
+                    Hiện chưa có Xe Tải nào đậu tại <strong>Bến Dỡ Hàng</strong> của Siêu Thị. Hãy
+                    xếp hàng lên Xe Tải tại Nhà Kho rồi cho Tài xế lái tới đây để bán giá sỉ cao hơn{' '}
+                    <strong className="text-emerald-300">+30%</strong> và tự động giao Hợp đồng!
+                  </p>
+                  {trucksList.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {trucksList.map((t, i) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => engineRef.current?.driveTruckToTarget(t.id, 'supermarket')}
+                          disabled={!t.driverId || t.impounded}
+                          className="w-full px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                        >
+                          Điều Xe Tải #{i + 1} ({t.totalCargo ?? 0}/20 hàng) tới Bến Dỡ Hàng
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openShopModal('transport_company');
+                        engineRef.current?.focusTransport();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
+                    >
+                      Thuê / Mua Xe Tải tại Công ty Vận Tải
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg bg-[#202c24] border border-emerald-400/35 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">
+                      {activeUnloadingTruck.name} tại Bến Dỡ Hàng
+                    </span>
+                    <span className="font-mono-num text-amber-300 font-bold">
+                      {activeUnloadingTruck.totalCargo ?? 0}/20 kiện
+                    </span>
+                  </div>
+
+                  {(activeUnloadingTruck.totalCargo ?? 0) <= 0 ? (
+                    <div className="p-2.5 rounded bg-[#161f19] text-slate-300 space-y-2">
+                      <div>Thùng xe hiện đang trống (hoặc đã tự động giao hết cho Hợp đồng).</div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.driveTruckToTarget(activeUnloadingTruck.id, 'loading_bay')
+                        }
+                        className="w-full px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                      >
+                        Quay về Bãi Bốc Hàng lấy thêm hàng
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                        {TRUCK_CARGO_ITEMS.map((item) => {
+                          const qty = activeUnloadingTruck.truckCargo?.[item.key] ?? 0;
+                          if (qty <= 0) return null;
+                          return (
+                            <div
+                              key={item.key}
+                              className="p-2 rounded bg-[#161f19] border border-white/10 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-slate-100">
+                                  {item.label}: <span className="text-amber-300">{qty}</span>
+                                </span>
+                                <span className="font-mono-num text-emerald-300 font-semibold">
+                                  {item.supermarketPrice}V/{item.unit}{' '}
+                                  <span className="text-[10px] text-slate-400 line-through">
+                                    {item.marketPrice}V
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    engineRef.current?.sellTruckWholesaleItem(
+                                      activeUnloadingTruck.id,
+                                      item.key,
+                                      1,
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded bg-[#202c24] hover:bg-emerald-700 text-white border border-white/10 cursor-pointer"
+                                >
+                                  Bán 1
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    engineRef.current?.sellTruckWholesaleItem(
+                                      activeUnloadingTruck.id,
+                                      item.key,
+                                      5,
+                                    )
+                                  }
+                                  disabled={qty < 5}
+                                  className="px-2 py-1 rounded bg-[#202c24] hover:bg-emerald-700 disabled:opacity-40 text-white border border-white/10 cursor-pointer"
+                                >
+                                  Bán 5
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    engineRef.current?.sellTruckWholesaleItem(
+                                      activeUnloadingTruck.id,
+                                      item.key,
+                                      qty,
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer"
+                                >
+                                  Bán hết
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.sellAllTruckWholesale(activeUnloadingTruck.id)
+                        }
+                        className="w-full px-4 py-2.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                      >
+                        Bán Toàn Bộ Hàng Trên Xe (+30% Giá Sỉ)
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Wholesale Price Table */}
+              <div className="p-2.5 rounded-lg bg-[#1c261f] border border-white/10 space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-300">
+                  Bảng giá thu mua Siêu Thị (+30%)
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                  {TRUCK_CARGO_ITEMS.map((item) => (
+                    <div key={item.key} className="flex justify-between">
+                      <span className="text-slate-300">{item.label}</span>
+                      <span className="font-mono-num text-emerald-300 font-semibold">
+                        {item.supermarketPrice}V{' '}
+                        <span className="text-slate-500 font-normal">({item.marketPrice}V)</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: B2B Supply Contracts */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="font-semibold text-amber-300 uppercase tracking-wide text-[11px]">
+                  Hợp Đồng Cung Ứng B2B (Mới mỗi 2 ngày)
+                </h3>
+                <span className="text-[11px] text-slate-400">Giao tự động khi xe cập bến</span>
+              </div>
+
+              <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
+                {contracts.length === 0 ? (
+                  <div className="p-4 rounded-lg bg-[#202c24] border border-white/10 text-center text-slate-400">
+                    Các hợp đồng đợt này đã kết thúc — Chờ đợt hợp đồng mới vào đầu chu kỳ 2 ngày tiếp theo!
+                  </div>
+                ) : (
+                  contracts.map((contract) => (
+                    <div
+                      key={contract.id}
+                      className={`p-3 rounded-lg border space-y-2 ${
+                        contract.completed
+                          ? 'bg-[#172b20] border-emerald-400/50'
+                          : 'bg-[#202c24] border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5 flex-wrap font-semibold text-white">
+                            {contract.completed && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            )}
+                            <span>
+                              {contract.code}: {contract.title}
+                            </span>
+                            {!contract.completed && contract.acceptedBySales && (
+                              <span className="px-1.5 py-0.5 rounded bg-cyan-900/70 border border-cyan-400/50 text-[10px] font-semibold text-cyan-200">
+                                NV Bán hàng đã chốt
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            {contract.completed
+                              ? 'Đã hoàn thành & nhận thưởng!'
+                              : `Thời hạn còn: ${contract.daysRemaining} ngày`}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-amber-900/60 border border-amber-400/40 font-mono-num font-bold text-amber-300 shrink-0">
+                          +{contract.bonusGold}V thưởng
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {contract.requirements.map((req) => {
+                          const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
+                          const pct = Math.min(
+                            100,
+                            Math.round((req.delivered / Math.max(1, req.required)) * 100),
+                          );
+                          return (
+                            <div key={req.item} className="space-y-1">
+                              <div className="flex justify-between text-[11px]">
+                                <span className="text-slate-200">{def?.label ?? req.item}</span>
+                                <span
+                                  className={`font-mono-num font-semibold ${
+                                    req.delivered >= req.required
+                                      ? 'text-emerald-300'
+                                      : 'text-amber-200'
+                                  }`}
+                                >
+                                  {req.delivered} / {req.required} {def?.unit ?? ''}
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                <div
+                                  className={`h-full transition-all duration-200 ${
+                                    req.delivered >= req.required ? 'bg-emerald-400' : 'bg-amber-400'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* HR Dashboard Modal (Bảng Quản Lý Toàn Bộ Nhân Viên) */}
+      {hrOpen && (
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4">
+          <div className="w-[960px] max-w-[96vw] max-h-[86vh] flex flex-col rounded-xl bg-[#162019]/98 border border-sky-400/40 shadow-2xl overflow-hidden">
+            {/* Header */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#121a14]">
+              <div className="flex items-center gap-2.5">
+                <Users className="w-5 h-5 text-sky-400" />
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    Bảng Quản Lý Toàn Bộ Nhân Viên (HR Dashboard)
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Ngày {resources.gameDay} · {resources.clockText} · Theo dõi phân công, trạng
+                    thái và cắt giảm nhân sự
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDismissTarget(null);
+                  setHrOpen(false);
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Đóng bảng nhân sự"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Staff Table */}
+            <div className="flex-1 overflow-auto p-4">
+              {inspector.farmers.length === 0 ? (
+                <div className="p-8 rounded-xl bg-[#1e2a22] border border-white/10 text-center space-y-3">
+                  <p className="text-sm text-slate-300">
+                    Trang trại hiện không còn nhân viên nào đang làm việc.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openShopModal('labor_center');
+                      engineRef.current?.focusServices();
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>Tới Trung tâm Cung ứng Lao động tuyển mới</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-white/10 overflow-hidden bg-[#1a241d]">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-[#121914] text-[11px] font-semibold uppercase tracking-wide text-slate-300 border-b border-white/10">
+                        <th className="py-3 px-3.5">Tên & Nghề nghiệp</th>
+                        <th className="py-3 px-3">Mức lương ngày</th>
+                        <th className="py-3 px-3">Nhiệm vụ được phân công</th>
+                        <th className="py-3 px-3">Trạng thái hiện tại</th>
+                        <th className="py-3 px-3.5 text-right">Hành động</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {inspector.farmers.map((f) => {
+                        const statusTone = f.isOnStrike
+                          ? 'text-rose-300 bg-rose-950/60 border-rose-400/40'
+                          : f.taskState === 'resting' || f.taskState === 'movingToRest'
+                            ? 'text-amber-200 bg-amber-950/50 border-amber-400/35'
+                            : f.taskState === 'idle' && !f.hasVehicle
+                              ? 'text-slate-300 bg-slate-800/70 border-white/10'
+                              : 'text-emerald-200 bg-emerald-950/50 border-emerald-400/35';
+                        return (
+                          <tr
+                            key={f.id}
+                            className="hover:bg-white/[0.03] transition-colors"
+                          >
+                            {/* Col 1: Name, Level & Profession with Hat Color Icon */}
+                            <td className="py-2.5 px-3.5">
+                              <div className="flex items-center gap-2.5">
+                                <ProfessionHatIcon profession={f.profession} />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-semibold text-white truncate">{f.name}</span>
+                                    {isLeveledProfession(f.profession) && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-900/60 border border-amber-400/45 text-[10px] font-bold text-amber-200">
+                                        <span>{'★'.repeat(f.level)}</span>
+                                        <span>Lv.{f.level}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-slate-400">
+                                    {f.professionLabel}
+                                    {isLeveledProfession(f.profession) && (
+                                      <span className="text-emerald-300 ml-1.5">
+                                        · {f.workSpeedPct}% tốc độ (
+                                        {f.nextLevelXp !== null
+                                          ? `KN ${f.unitXp}/${f.nextLevelXp}`
+                                          : 'Tối đa'}
+                                        )
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Col 2: Daily Wage */}
+                            <td className="py-2.5 px-3 font-mono-num font-bold text-amber-300 whitespace-nowrap">
+                              {f.dailyWage} vàng/ngày
+                            </td>
+
+                            {/* Col 3: Assigned Task */}
+                            <td className="py-2.5 px-3 text-sky-200 font-medium">
+                              {f.profession === 'manager' ? (
+                                <div className="space-y-1">
+                                  <div>{f.assignmentText}</div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {MANAGER_ZONE_ORDER.map((zone) => {
+                                      const active = (f.managerZone ?? 'crops') === zone;
+                                      return (
+                                        <button
+                                          key={zone}
+                                          type="button"
+                                          onClick={() =>
+                                            engineRef.current?.setManagerZone(f.id, zone)
+                                          }
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer ${
+                                            active
+                                              ? 'bg-indigo-600 border-indigo-300/60 text-white'
+                                              : 'bg-[#121914] hover:bg-white/10 border-white/15 text-slate-300'
+                                          }`}
+                                        >
+                                          {MANAGER_ZONE_LABELS[zone]}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ) : f.profession === 'sales' ? (
+                                <div className="space-y-1">
+                                  <div>{f.assignmentText}</div>
+                                  <button
+                                    type="button"
+                                    onClick={openBarnReserveModal}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-400/45 text-[10px] font-semibold text-cyan-200 cursor-pointer"
+                                  >
+                                    <Warehouse className="w-3 h-3" />
+                                    <span>Hạn mức Kho An toàn</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                f.assignmentText
+                              )}
+                            </td>
+
+                            {/* Col 4: Live Status */}
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={`inline-block px-2 py-1 rounded-md border text-[11px] font-medium ${statusTone}`}
+                              >
+                                {f.statusText}
+                              </span>
+                            </td>
+
+                            {/* Col 5: Actions */}
+                            <td className="py-2.5 px-3.5">
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    engineRef.current?.focusFarmer(f.id);
+                                    setHrOpen(false);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-700/85 hover:bg-sky-600 text-white font-semibold cursor-pointer whitespace-nowrap"
+                                  title="Di chuyển góc nhìn tới nhân viên này"
+                                >
+                                  <Camera className="w-3.5 h-3.5" />
+                                  <span>Camera tới</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDismissTarget(f)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-semibold cursor-pointer whitespace-nowrap"
+                                  title="Thanh lý hợp đồng và trả nhân viên về Trung tâm Lao động"
+                                >
+                                  <UserMinus className="w-3.5 h-3.5" />
+                                  <span>Thanh lý hợp đồng</span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Footer Summary Row */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-white/10 bg-[#121a14] text-xs">
+              <div className="flex items-center gap-2 text-slate-200">
+                <Users className="w-4 h-4 text-sky-400" />
+                <span>
+                  Tổng số nhân viên:{' '}
+                  <strong className="font-mono-num text-white">
+                    {inspector.farmers.length} người
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-slate-200">
+                <Coins className="w-4 h-4 text-amber-400" />
+                <span>Tổng quỹ lương dự kiến cuối ngày:</span>
+                {resources.hasAccountant && (
+                  <span className="font-mono-num text-slate-400 line-through">
+                    {finance.projectedDailyWages}V
+                  </span>
+                )}
+                <strong className="font-mono-num text-amber-300 text-sm">
+                  {finance.projectedDiscountedWages} vàng/ngày
+                </strong>
+                {resources.hasAccountant && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-900/60 border border-emerald-400/40 text-[11px] font-semibold text-emerald-300">
+                    Đã trừ 15% Kế toán
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Small Confirmation Modal for Contract Termination */}
+          {dismissTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
+              {(() => {
+                const proratedWage = Math.round(
+                  (dismissTarget.dailyWage * resources.dayElapsed) / DAY_DURATION,
+                );
+                const dayPct = Math.round(
+                  Math.min(1, Math.max(0, resources.dayElapsed / DAY_DURATION)) * 100,
+                );
+                const blockedByStrike = resources.isOnStrike || resources.wageDebt > 0;
+                const insufficientGold = !blockedByStrike && resources.gold < proratedWage;
+
+                return (
+                  <div className="w-[430px] max-w-[94vw] rounded-xl bg-[#18211b] border border-rose-400/50 shadow-2xl p-4 space-y-3 text-xs">
+                    <div className="flex items-center justify-between pb-2 border-b border-white/10">
+                      <div className="flex items-center gap-2">
+                        <UserMinus className="w-4 h-4 text-rose-400" />
+                        <h3 className="text-sm font-bold text-white">Xác nhận Thanh lý Hợp đồng</h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDismissTarget(null)}
+                        className="p-1 rounded text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <p className="text-slate-100 leading-relaxed text-[13px]">
+                      Thanh lý <strong className="text-amber-300">{dismissTarget.name}</strong>? Cần
+                      trả khoản lương dở dang trong ngày là{' '}
+                      <strong className="font-mono-num text-amber-300">
+                        {proratedWage} vàng
+                      </strong>
+                      .
+                    </p>
+
+                    <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 space-y-1 text-[11px] text-slate-300">
+                      <div className="flex justify-between">
+                        <span>Thời gian làm việc trong Ngày {resources.gameDay}:</span>
+                        <span className="font-mono-num text-sky-300 font-semibold">
+                          {dayPct}% ngày ({dismissTarget.dailyWage}V/ngày)
+                        </span>
+                      </div>
+                      <div className="text-slate-400">
+                        Nhân viên sẽ lập tức hủy phân công, cất công cụ/hàng hóa vào Nhà Kho (nếu
+                        đang cầm) rồi đi bộ về Trung tâm Lao động.
+                      </div>
+                    </div>
+
+                    {blockedByStrike && (
+                      <div className="p-2.5 rounded-lg bg-rose-950/70 border border-rose-400/50 text-rose-200 space-y-2">
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                          <span>
+                            Đang nợ lương đình công ({resources.wageDebt}V) — Phải trả đủ nợ lương
+                            trước khi thanh lý!
+                          </span>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.payWageDebt()}
+                            disabled={resources.gold < resources.wageDebt}
+                            className="flex-1 px-2.5 py-1.5 rounded bg-rose-600 hover:bg-rose-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                          >
+                            Trả nợ lương ({resources.wageDebt}V)
+                          </button>
+                          {!resources.bankDefaulted && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                openShopModal('bank');
+                                engineRef.current?.focusBank();
+                              }}
+                              className="px-2.5 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                            >
+                              Tới Ngân Hàng
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {insufficientGold && (
+                      <div className="p-2.5 rounded-lg bg-rose-950/70 border border-rose-400/50 text-rose-200 font-medium">
+                        Không đủ vàng trong quỹ (Hiện có {resources.gold}V, cần {proratedWage}V).
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setDismissTarget(null)}
+                        className="px-3.5 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold cursor-pointer"
+                      >
+                        Hủy bỏ
+                      </button>
+                      <button
+                        type="button"
+                        disabled={blockedByStrike || insufficientGold}
+                        onClick={() => {
+                          if (engineRef.current?.dismissFarmer(dismissTarget.id)) {
+                            setDismissTarget(null);
+                          }
+                        }}
+                        className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                      >
+                        Xác nhận thanh lý ({proratedWage}V)
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Slim & Grouped Bottom Control Dock */}
+      <div
+        className={`pointer-events-auto fixed bottom-1.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center transition-transform duration-200 ease-out ${
+          dockCollapsed ? 'translate-y-[calc(100%-24px)]' : 'translate-y-0'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setDockCollapsed((v) => !v)}
+          className="flex items-center gap-1 px-2.5 py-0.5 rounded-t-lg bg-[#121b15]/80 backdrop-blur-md border border-b-0 border-white/15 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+        >
+          {dockCollapsed ? (
+            <>
+              <ChevronUp className="w-3 h-3" />
+              <span>Mở thanh điều khiển (H)</span>
+            </>
+          ) : (
+            <>
+              <ChevronDown className="w-3 h-3" />
+              <span>Thu gọn (H)</span>
+            </>
+          )}
+        </button>
+
+        <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#121b15]/80 backdrop-blur-md border border-white/15 shadow-xl max-w-[96vw] overflow-x-auto whitespace-nowrap">
+          {/* Group 1: Camera Quick Jump */}
+          <button
+            type="button"
+            onClick={() => engineRef.current?.focusFarm()}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/15 text-slate-100 border border-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <MapPin className="w-3.5 h-3.5 text-lime-400 shrink-0" />
+            <span>Trang trại</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              openShopModal('land_expansion');
+              engineRef.current?.focusExpansionLots();
+            }}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/15 text-slate-100 border border-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <MapIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>
+              Quy hoạch ({resources.unlockedPlotCount}/{resources.maxPlotsForLevel} ô)
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              openShopModal('fish_pond');
+              engineRef.current?.focusFishPonds();
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                ? 'bg-white/[0.02] hover:bg-white/10 text-slate-400 border-white/10'
+                : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+            title={
+              resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                ? `Mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL}`
+                : 'Tới Ao Nuôi Cá phía Nam'
+            }
+          >
+            {resources.farmLevel < FISH_POND_REQUIRED_LEVEL ? (
+              <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Fish className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            )}
+            <span>Ao Cá</span>
+            {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+              <span className="text-[10px] font-mono-num text-amber-300">
+                Lv.{FISH_POND_REQUIRED_LEVEL}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => engineRef.current?.focusProcessing()}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.farmLevel < 4
+                ? 'bg-white/[0.02] hover:bg-white/10 text-slate-400 border-white/10'
+                : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+            title={
+              resources.farmLevel < 4 ? 'Mở khóa ở Trang trại Lv.4 (800 EXP)' : 'Tới Xưởng chế biến'
+            }
+          >
+            {resources.farmLevel < 4 ? (
+              <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Factory className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+            )}
+            <span>Xưởng chế biến</span>
+            {resources.farmLevel < 4 && (
+              <span className="text-[10px] font-mono-num text-amber-300">Lv.4</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => engineRef.current?.focusMarket()}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/15 text-slate-100 border border-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <Store className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span>Chợ Quê</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => engineRef.current?.focusServices()}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/15 text-slate-100 border border-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <Briefcase className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>Khu Dịch vụ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              openShopModal('supermarket');
+              engineRef.current?.focusSupermarket();
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.farmLevel < 4
+                ? 'bg-white/[0.02] hover:bg-white/10 text-slate-400 border-white/10'
+                : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+            title={
+              resources.farmLevel < 4
+                ? 'Mở khóa ở Trang trại Lv.4 (800 EXP)'
+                : 'Mở Siêu Thị Hiện Đại'
+            }
+          >
+            {resources.farmLevel < 4 ? (
+              <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Building2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            )}
+            <span>Siêu Thị</span>
+            {resources.farmLevel < 4 && (
+              <span className="text-[10px] font-mono-num text-amber-300">Lv.4</span>
+            )}
+          </button>
+
+          {/* Vertical Divider */}
+          <span className="h-4 w-px bg-white/20 mx-1 shrink-0" aria-hidden="true" />
+
+          {/* Group 2: Quick Management Modals */}
+          <button
+            type="button"
+            onClick={() => (hrOpen ? setHrOpen(false) : openHrModal())}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              hrOpen
+                ? 'bg-sky-700/80 border-sky-400/60 text-white'
+                : 'bg-white/5 hover:bg-white/15 text-sky-100 border-sky-400/30'
+            }`}
+            title="Mở Bảng Quản Lý Nhân Sự"
+          >
+            <Users className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span>Nhân Sự ({resources.farmerCount})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => (activeShop === 'barn' ? setActiveShop(null) : openShopModal('barn'))}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              activeShop === 'barn'
+                ? 'bg-rose-800/80 border-rose-400/60 text-white'
+                : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+            title="Mở Nhà Kho Trang Trại"
+          >
+            <Warehouse className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span>Nhà Kho</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              openShopModal('bank');
+              engineRef.current?.focusBank();
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.bankDefaulted
+                ? 'bg-rose-900/75 hover:bg-rose-800/80 text-rose-100 border-rose-400/50'
+                : activeShop === 'bank'
+                  ? 'bg-amber-700/75 border-amber-400/60 text-white'
+                  : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Ngân Hàng</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              openShopModal('tax_office');
+              engineRef.current?.focusTaxOffice();
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.taxOverdue
+                ? 'bg-rose-900/75 hover:bg-rose-800/80 text-rose-100 border-rose-400/50'
+                : resources.taxOwed > 0
+                  ? 'bg-blue-900/75 hover:bg-blue-800/80 text-blue-100 border-blue-400/50'
+                  : activeShop === 'tax_office'
+                    ? 'bg-blue-700/75 border-blue-400/60 text-white'
+                    : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+            <span>Thuế{resources.taxOwed > 0 ? ` (${resources.taxOwed}V)` : ''}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

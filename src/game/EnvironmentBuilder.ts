@@ -1,0 +1,624 @@
+import * as THREE from 'three';
+import { NavigationGrid } from './Pathfinder';
+
+/**
+ * EnvironmentBuilder - Builds the expanded grass terrain extending North & East
+ * covering the Farmyard, Livestock Pens, Water Pond, Dirt Roads, Rural Market,
+ * and the 3 new Service Centers (Labor, Agri-Service, Veterinary), while marking
+ * static obstacle cells on the 1x1 A* NavigationGrid.
+ */
+export class EnvironmentBuilder {
+  public static build(
+    scene: THREE.Scene,
+    maxAnisotropy: number,
+    navGrid?: NavigationGrid,
+  ): THREE.Mesh {
+    const grassTex = this.createGrassTexture(maxAnisotropy);
+    const roadTex = this.createDirtRoadTexture(maxAnisotropy);
+
+    // Wide grass ground covering West livestock zone, Farm, Market, Service Centers, Highway & Supermarket
+    const groundGeo = new THREE.PlaneGeometry(290, 220, 46, 36);
+    groundGeo.rotateX(-Math.PI / 2);
+    groundGeo.translate(16, 0, -10);
+
+    const pos = groundGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      const inPlayZone = vx > -48 && vx < 86 && vz > -45 && vz < 28;
+      if (!inPlayZone) {
+        const dx = Math.max(0, Math.max(-48 - vx, vx - 86));
+        const dz = Math.max(0, Math.max(-45 - vz, vz - 28));
+        const edgeFactor = Math.min(1, Math.hypot(dx, dz) / 30);
+        const hill =
+          (Math.sin(vx * 0.09) * Math.cos(vz * 0.09) * 1.45 +
+            Math.sin(vx * 0.2 + vz * 0.14) * 0.45) *
+          edgeFactor;
+        pos.setY(i, Math.max(-0.15, hill));
+      }
+    }
+    groundGeo.computeVertexNormals();
+
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: grassTex,
+      roughness: 0.94,
+      metalness: 0.0,
+    });
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.receiveShadow = true;
+    groundMesh.name = 'Ground';
+    scene.add(groundMesh);
+
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      roughness: 0.95,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    const addRoadStrip = (cx: number, cz: number, width: number, depth: number, y = 0.03) => {
+      const geo = new THREE.PlaneGeometry(width, depth);
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, roadMat);
+      mesh.position.set(cx, y, cz);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    };
+
+    // Main Eastward dirt road from Farmyard (x=6) to Rural Market plaza (x=31) along z=5.5
+    addRoadStrip(19, 5.5, 28, 3.8, 0.03);
+
+    // Farmyard dirt apron around Barn & Farm plots entrance
+    addRoadStrip(6.5, 1.5, 11.5, 11, 0.025);
+
+    // Main West livestock boulevard from plots (-8) through west fence gate (-14.2) past all 6 livestock lots (-41.5)
+    addRoadStrip(-24.5, -0.2, 34.0, 3.2, 0.026);
+
+    // Northward Avenue branching from main road (x=14, z=5.5) up to Labor Center (z=-25)
+    addRoadStrip(14.0, -9.8, 3.4, 30.8, 0.028);
+
+    // North Service Boulevard (z=-23.5) connecting Vet Center (x=-8), Labor Center (x=14), and East Ave (x=44)
+    addRoadStrip(17.5, -23.5, 55.0, 3.4, 0.029);
+
+    // Eastward Boulevard (x=44) connecting North Service Blvd (z=-23.5) down past Agri-Center (x=50, z=-11) to Market Ave (z=5.5)
+    addRoadStrip(44.0, -9.0, 3.4, 31.0, 0.028);
+    addRoadStrip(37.5, 5.5, 13.5, 3.2, 0.027);
+
+    // Short connecting path from Vet Center (-8, -23.5) south toward Livestock yard (-14.2, -5)
+    addRoadStrip(-14.2, -16.0, 3.0, 17.0, 0.026);
+    addRoadStrip(-11.0, -23.5, 8.5, 3.0, 0.027);
+
+    // Processing Zone courtyard (Khu Chế Biến Nông Sản) beside Red Barn & North Avenue
+    addRoadStrip(24.8, -6.2, 18.0, 9.6, 0.025);
+
+    // Rest Area connecting walkway (from North Avenue west into the Gazebo entrance)
+    addRoadStrip(11.1, -10.3, 5.8, 2.2, 0.025);
+
+    // Bank & Tax Office entrance plaza aprons connecting to North Service Boulevard
+    addRoadStrip(26.5, -25.0, 5.2, 2.4, 0.026);
+    addRoadStrip(36.5, -25.0, 4.8, 2.4, 0.026);
+
+    // South Fish Pond Lots approach aprons branching south from Main Dirt Road (z=5.5) down to pond docks (z=10)
+    addRoadStrip(14.5, 8.2, 3.2, 3.6, 0.026);
+    addRoadStrip(28.0, 8.2, 3.2, 3.6, 0.026);
+
+    this.buildAsphaltHighwayAndBays(scene, maxAnisotropy, navGrid);
+    this.buildSouthCanal(scene, navGrid);
+    this.buildWoodenFences(scene, navGrid);
+    this.buildRoadMarkers(scene, navGrid);
+    this.buildPerimeterTreesAndRocks(scene, navGrid);
+
+    return groundMesh;
+  }
+
+  private static createAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+
+    // Dark charcoal asphalt base
+    ctx.fillStyle = '#2b303a';
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Subtle aggregate grit
+    const grit = ['#242932', '#333945', '#3c4352', '#1f242c'];
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = grit[i % grit.length];
+      const gx = Math.abs((Math.sin(i * 31.71) * 29183.3) % 1) * 512;
+      const gy = Math.abs((Math.sin(i * 67.19) * 41923.7) % 1) * 256;
+      ctx.fillRect(gx, gy, 3, 2);
+    }
+
+    // Crisp white edge shoulder lines
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 12, 512, 8);
+    ctx.fillRect(0, 236, 512, 8);
+
+    // Dashed yellow center lane divider (two-way highway)
+    ctx.fillStyle = '#facc15';
+    for (let dx = 18; dx < 512; dx += 86) {
+      ctx.fillRect(dx, 124, 48, 8);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.repeat.set(10, 1);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = maxAnisotropy;
+    return texture;
+  }
+
+  private static createBaySignTexture(title: string, bg: string, border: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 384;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 384, 96);
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(6, 6, 372, 84);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 192, 50);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private static buildAsphaltHighwayAndBays(
+    scene: THREE.Scene,
+    maxAnisotropy: number,
+    navGrid?: NavigationGrid,
+  ): void {
+    const asphaltTex = this.createAsphaltRoadTexture(maxAnisotropy);
+    const highwayMat = new THREE.MeshStandardMaterial({
+      map: asphaltTex,
+      roughness: 0.85,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const padAsphaltMat = new THREE.MeshStandardMaterial({
+      color: 0x2c323d,
+      roughness: 0.86,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 });
+    const yellowPaintMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
+    const whitePaintMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 });
+    const bollardMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
+
+    // 1. Main 2-way Asphalt Highway (3 grid cells wide along z=-0.5 -> z=-2..+1, x=10..71)
+    const highwayGeo = new THREE.PlaneGeometry(61.0, 3.15);
+    highwayGeo.rotateX(-Math.PI / 2);
+    const highwayMesh = new THREE.Mesh(highwayGeo, highwayMat);
+    highwayMesh.position.set(40.5, 0.042, -0.5);
+    highwayMesh.receiveShadow = true;
+    scene.add(highwayMesh);
+
+    // Concrete road shoulders (split north curb at x=47.4..51.6 for Agri-Center Service Truck apron)
+    [
+      [31.075, 32.65],
+      [60.925, 18.65],
+    ].forEach(([cx, len]) => {
+      const northCurb = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.22), curbMat);
+      northCurb.position.set(cx, 0.04, -2.14);
+      scene.add(northCurb);
+    });
+
+    [
+      [30.5, 31.0],
+      [60.8, 7.2],
+    ].forEach(([cx, len]) => {
+      const southCurb = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.22), curbMat);
+      southCurb.position.set(cx, 0.04, 1.14);
+      scene.add(southCurb);
+    });
+
+    // 2. Loading Bay beside Red Barn (x=10..15, z=-2.2..+1.2)
+    const loadBay = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.06, 3.5), padAsphaltMat);
+    loadBay.position.set(12.5, 0.03, -0.5);
+    loadBay.receiveShadow = true;
+    scene.add(loadBay);
+
+    // Yellow loading bay outline markings
+    const bayStripeTop = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.02, 0.14), yellowPaintMat);
+    bayStripeTop.position.set(12.5, 0.065, -2.0);
+    const bayStripeBot = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.02, 0.14), yellowPaintMat);
+    bayStripeBot.position.set(12.5, 0.065, 1.0);
+    const bayStripeLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 3.1), yellowPaintMat);
+    bayStripeLeft.position.set(10.2, 0.065, -0.5);
+    scene.add(bayStripeTop, bayStripeBot, bayStripeLeft);
+
+    // Loading Bay Signpost (clear of road)
+    const loadPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.9, 8), postMat);
+    loadPost.position.set(10.3, 0.95, -2.45);
+    loadPost.castShadow = true;
+    const loadBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 0.56, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('BÃI BỐC HÀNG', '#1e293b', '#facc15'),
+        roughness: 0.45,
+      }),
+    );
+    loadBoard.position.set(10.3, 1.95, -2.45);
+    scene.add(loadPost, loadBoard);
+
+    // 3. Transport Company Driveway & 3-stall Truck Parking Apron (x=47..57, z=0.8..4.8)
+    const transportYard = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.06, 4.2), padAsphaltMat);
+    transportYard.position.set(52.0, 0.03, 2.75);
+    transportYard.receiveShadow = true;
+    scene.add(transportYard);
+
+    [47.5, 50.5, 53.5, 56.5].forEach((sx) => {
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 3.2), whitePaintMat);
+      divider.position.set(sx, 0.065, 2.9);
+      scene.add(divider);
+    });
+
+    // 4. Supermarket Unloading Zone (x=64.5..71.5, z=-3.2..+2.2)
+    const unloadBay = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.06, 5.4), padAsphaltMat);
+    unloadBay.position.set(68.0, 0.03, -0.5);
+    unloadBay.receiveShadow = true;
+    scene.add(unloadBay);
+
+    const unloadTop = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.02, 0.16), yellowPaintMat);
+    unloadTop.position.set(68.0, 0.065, -2.85);
+    const unloadBot = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.02, 0.16), yellowPaintMat);
+    unloadBot.position.set(68.0, 0.065, 1.85);
+    const unloadRight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 4.8), yellowPaintMat);
+    unloadRight.position.set(71.15, 0.065, -0.5);
+    scene.add(unloadTop, unloadBot, unloadRight);
+
+    [
+      [64.8, -2.85],
+      [64.8, 1.85],
+    ].forEach(([bx, bz]) => {
+      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.65, 8), bollardMat);
+      bollard.position.set(bx, 0.34, bz);
+      bollard.castShadow = true;
+      scene.add(bollard);
+    });
+
+    const unloadPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.0, 8), postMat);
+    unloadPost.position.set(64.8, 1.0, -3.55);
+    unloadPost.castShadow = true;
+    const unloadBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.58, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('BẾN DỠ HÀNG', '#064e3b', '#34d399'),
+        roughness: 0.45,
+      }),
+    );
+    unloadBoard.position.set(64.8, 2.02, -3.55);
+    scene.add(unloadPost, unloadBoard);
+
+    // 5. Agri-Center Green Service Delivery Truck Apron (x=47.4..51.6, z=-6.2..-1.0)
+    const greenPaintMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.45 });
+    const serviceBay = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.06, 5.2), padAsphaltMat);
+    serviceBay.position.set(49.5, 0.03, -3.6);
+    serviceBay.receiveShadow = true;
+    scene.add(serviceBay);
+
+    const svcLeft = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 4.4), greenPaintMat);
+    svcLeft.position.set(47.65, 0.065, -3.9);
+    const svcRight = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 4.4), greenPaintMat);
+    svcRight.position.set(51.35, 0.065, -3.9);
+    const svcBack = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.02, 0.14), greenPaintMat);
+    svcBack.position.set(49.5, 0.065, -6.05);
+    scene.add(svcLeft, svcRight, svcBack);
+
+    const svcPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.9, 8), postMat);
+    svcPost.position.set(47.2, 0.95, -6.3);
+    svcPost.castShadow = true;
+    const svcBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.3, 0.56, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('XE GIAO VẬT TƯ', '#14532d', '#4ade80'),
+        roughness: 0.45,
+      }),
+    );
+    svcBoard.position.set(47.2, 1.95, -6.3);
+    scene.add(svcPost, svcBoard);
+
+    // Register Truck-allowed asphalt cells in A* NavigationGrid
+    if (navGrid) {
+      navGrid.markTruckRoadRect(40.5, -0.5, 61.0, 3.0);
+      navGrid.markTruckRoadRect(12.5, -0.5, 5.0, 3.0);
+      navGrid.markTruckRoadRect(52.0, 2.2, 10.0, 4.4);
+      navGrid.markTruckRoadRect(68.0, -0.5, 7.0, 5.0);
+      navGrid.markTruckRoadRect(49.5, -3.2, 4.2, 5.8);
+    }
+  }
+
+  private static createGrassTexture(maxAnisotropy: number): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#5c9642';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const shades = ['#548b3b', '#66a34a', '#4f8236', '#70ae52'];
+    for (let i = 0; i < 2400; i++) {
+      ctx.fillStyle = shades[i % shades.length];
+      const x = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+      const y = (Math.sin(i * 78.233) * 43758.5453) % 1;
+      ctx.fillRect(Math.abs(x) * 512, Math.abs(y) * 512, 4 + (i % 6), 3 + (i % 5));
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(24, 20);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = maxAnisotropy;
+    return texture;
+  }
+
+  private static createDirtRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#b48a5a';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const pebbles = ['#9c7448', '#c49b6c', '#8a643d', '#caa478'];
+    for (let i = 0; i < 900; i++) {
+      ctx.fillStyle = pebbles[i % pebbles.length];
+      const px = Math.abs((Math.sin(i * 45.164) * 19283.4) % 1) * 256;
+      const py = Math.abs((Math.sin(i * 91.732) * 38192.1) % 1) * 256;
+      ctx.fillRect(px, py, 3 + (i % 4), 3 + (i % 3));
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(4, 2);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = maxAnisotropy;
+    return texture;
+  }
+
+  private static buildWoodenFences(scene: THREE.Scene, navGrid?: NavigationGrid): void {
+    const woodMat = new THREE.MeshStandardMaterial({
+      color: 0x855a36,
+      roughness: 0.88,
+      metalness: 0.03,
+    });
+
+    const addFenceSegment = (x1: number, z1: number, x2: number, z2: number, posts: number) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      const angle = Math.atan2(dx, dz);
+
+      for (let i = 0; i <= posts; i++) {
+        const t = i / posts;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, 0.16), woodMat);
+        post.position.set(x1 + dx * t, 0.475, z1 + dz * t);
+        post.castShadow = true;
+        scene.add(post);
+      }
+
+      [0.36, 0.72].forEach((railY) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, len), woodMat);
+        rail.position.set((x1 + x2) / 2, railY, (z1 + z2) / 2);
+        rail.rotation.y = angle;
+        rail.castShadow = true;
+        scene.add(rail);
+      });
+
+      if (navGrid) {
+        const cx = (x1 + x2) / 2;
+        const cz = (z1 + z2) / 2;
+        navGrid.markRectObstacle(cx, cz, Math.max(0.8, Math.abs(dx)), Math.max(0.8, Math.abs(dz)));
+      }
+    };
+
+    // Farmyard back, left (with wide gateway at z=-2.6..2.2 to Livestock yard) & bottom fence
+    addFenceSegment(-14.2, -12.8, 4.5, -12.8, 6);
+    addFenceSegment(-14.2, -12.8, -14.2, -2.6, 4);
+    addFenceSegment(-14.2, 2.2, -14.2, 12.2, 4);
+    addFenceSegment(-14.2, 12.2, 6.5, 12.2, 6);
+  }
+
+  private static buildSouthCanal(scene: THREE.Scene, navGrid?: NavigationGrid): void {
+    const canalGroup = new THREE.Group();
+    canalGroup.position.set(24.0, 0, 22.8);
+
+    const bankMat = new THREE.MeshStandardMaterial({ color: 0x7c8694, roughness: 0.88 });
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      roughness: 0.18,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.8 });
+
+    const water = new THREE.Mesh(new THREE.BoxGeometry(36.0, 0.08, 3.8), waterMat);
+    water.position.y = 0.04;
+    water.receiveShadow = true;
+    canalGroup.add(water);
+
+    const northBank = new THREE.Mesh(new THREE.BoxGeometry(36.8, 0.24, 0.45), bankMat);
+    northBank.position.set(0, 0.12, -2.05);
+    northBank.castShadow = true;
+    northBank.receiveShadow = true;
+
+    const southBank = new THREE.Mesh(new THREE.BoxGeometry(36.8, 0.24, 0.45), bankMat);
+    southBank.position.set(0, 0.12, 2.05);
+    southBank.castShadow = true;
+    southBank.receiveShadow = true;
+    canalGroup.add(northBank, southBank);
+
+    for (let rx = -15; rx <= 15; rx += 5) {
+      const reed = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.72, 5), reedMat);
+      reed.position.set(rx, 0.36, -1.85);
+      canalGroup.add(reed);
+    }
+
+    scene.add(canalGroup);
+    navGrid?.markRectObstacle(24.0, 22.8, 36.4, 4.4);
+  }
+
+  private static buildRoadMarkers(scene: THREE.Scene, navGrid?: NavigationGrid): void {
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.88 });
+    const lanternMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.35 });
+
+    const signPositions: [number, number][] = [
+      [16.2, 2.8],
+      [11.5, -20.8],
+      [41.5, -20.8],
+    ];
+    signPositions.forEach(([sx, sz]) => {
+      const signGroup = new THREE.Group();
+      signGroup.position.set(sx, 0, sz);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 1.8, 7), postMat);
+      pole.position.y = 0.9;
+      pole.castShadow = true;
+      const arrow = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.32, 0.08), postMat);
+      arrow.position.set(0.3, 1.55, 0);
+      arrow.castShadow = true;
+      signGroup.add(pole, arrow);
+      scene.add(signGroup);
+      navGrid?.markCircleObstacle(sx, sz, 0.6);
+    });
+
+    const lamps: [number, number][] = [
+      [18.5, 2.9],
+      [18.5, 8.1],
+      [25.5, 2.9],
+      [25.5, 8.1],
+      [11.5, -7.5],
+      [11.5, -15.5],
+      [3.5, -21.2],
+      [28.5, -21.2],
+      [41.6, -5.5],
+    ];
+    lamps.forEach(([lx, lz]) => {
+      const lamp = new THREE.Group();
+      lamp.position.set(lx, 0, lz);
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.55, 6), postMat);
+      stand.position.y = 0.77;
+      stand.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.22), lanternMat);
+      head.position.y = 1.62;
+      lamp.add(stand, head);
+      scene.add(lamp);
+      navGrid?.markCircleObstacle(lx, lz, 0.55);
+    });
+  }
+
+  private static buildPerimeterTreesAndRocks(
+    scene: THREE.Scene,
+    navGrid?: NavigationGrid,
+  ): void {
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6c4628, roughness: 0.92 });
+    const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x2f6e33, roughness: 0.82 });
+    const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x3e883e, roughness: 0.82 });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8c939b, roughness: 0.88 });
+
+    const treeSpots: [number, number, number][] = [
+      [-47, -16, 1.15],
+      [-48, -5, 1.05],
+      [-47, 7, 1.1],
+      [-46, 17, 1.25],
+      [-12, 18, 1.0],
+      [-2, 19, 1.2],
+      [7, 27.8, 1.05],
+      [17, 28.0, 1.15],
+      [28, 28.0, 1.15],
+      [39, 27.6, 1.25],
+      [50, 14, 1.2],
+      [66, 14, 1.2],
+      [84, 10, 1.25],
+      [85, -8, 1.3],
+      [83, -22, 1.25],
+      [70, -35, 1.3],
+      [42, -39, 1.2],
+      [28, -40, 1.15],
+      [12, -41, 1.25],
+      [-4, -40, 1.2],
+      [-20, -37, 1.25],
+      [-47, -28, 1.2],
+      [-49, -18, 1.35],
+      [-49, 13, 1.25],
+      // Scenic interior obstacles near road shoulders to demonstrate A* detouring
+      [32.8, -14.5, 1.05],
+      [36.5, 13.5, 1.1],
+      [24.0, -15.5, 1.1],
+      [35.0, -13.0, 1.05],
+    ];
+
+    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 1.6, 7);
+    const cone1Geo = new THREE.ConeGeometry(1.45, 2.2, 7);
+    const cone2Geo = new THREE.ConeGeometry(1.08, 1.8, 7);
+
+    treeSpots.forEach(([tx, tz, scale], idx) => {
+      const tree = new THREE.Group();
+      tree.position.set(tx, 0, tz);
+      tree.scale.setScalar(scale);
+
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.y = 0.8;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      tree.add(trunk);
+
+      const lower = new THREE.Mesh(cone1Geo, idx % 2 === 0 ? leafMat1 : leafMat2);
+      lower.position.y = 2.25;
+      lower.castShadow = true;
+      lower.receiveShadow = true;
+      tree.add(lower);
+
+      const upper = new THREE.Mesh(cone2Geo, idx % 2 === 0 ? leafMat2 : leafMat1);
+      upper.position.y = 3.45;
+      upper.castShadow = true;
+      tree.add(upper);
+
+      scene.add(tree);
+      navGrid?.markCircleObstacle(tx, tz, 1.05 * scale);
+    });
+
+    const rockGeo = new THREE.DodecahedronGeometry(0.65, 0);
+    const rockSpots: [number, number, number][] = [
+      [-46, -13.5, 1.1],
+      [-46.8, -12.6, 0.7],
+      [43.5, 17.5, 0.9],
+      [81, 12, 1.15],
+      [78, -28, 1.1],
+      [2, -37, 1.1],
+      [-46, 14, 1.0],
+      [33.2, -3.8, 1.05],
+      [27.0, -12.0, 1.0],
+    ];
+
+    rockSpots.forEach(([rx, rz, rs], i) => {
+      const rock = new THREE.Mesh(rockGeo, rockMat);
+      rock.position.set(rx, 0.3 * rs, rz);
+      rock.scale.set(rs * 1.2, rs * 0.85, rs);
+      rock.rotation.set(i * 0.4, i * 1.1, 0);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      scene.add(rock);
+      navGrid?.markCircleObstacle(rx, rz, 0.9 * rs);
+    });
+  }
+}

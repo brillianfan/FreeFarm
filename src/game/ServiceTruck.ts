@@ -1,0 +1,493 @@
+import * as THREE from 'three';
+import { NavigationGrid } from './Pathfinder';
+import { AgriSupplyOrder, SavedServiceTruckData, ServiceTruckState } from './types';
+
+function mergeSupplyOrders(target: AgriSupplyOrder, add: AgriSupplyOrder): void {
+  if (add.wheatSeeds) target.wheatSeeds = (target.wheatSeeds ?? 0) + add.wheatSeeds;
+  if (add.cornSeeds) target.cornSeeds = (target.cornSeeds ?? 0) + add.cornSeeds;
+  if (add.fertilizerBags) target.fertilizerBags = (target.fertilizerBags ?? 0) + add.fertilizerBags;
+  if (add.wateringCans) target.wateringCans = (target.wateringCans ?? 0) + add.wateringCans;
+  if (add.chickenFeedBags) target.chickenFeedBags = (target.chickenFeedBags ?? 0) + add.chickenFeedBags;
+  if (add.strawStored) target.strawStored = (target.strawStored ?? 0) + add.strawStored;
+}
+
+export function countSupplyOrderItems(order: AgriSupplyOrder | null | undefined): number {
+  if (!order) return 0;
+  return (
+    (order.wheatSeeds ?? 0) +
+    (order.cornSeeds ?? 0) +
+    (order.fertilizerBags ?? 0) +
+    (order.wateringCans ?? 0) +
+    (order.chickenFeedBags ?? 0) +
+    (order.strawStored ?? 0)
+  );
+}
+
+/**
+ * ServiceDeliveryTruck (Xe Tải Dịch Vụ - Màu Xanh Lá)
+ * Parked at the Agri-Center green apron (49.5, -4.6), automatically dispatches
+ * along the asphalt highway via A* truck road cells to Barn Loading Bay (12.5, -0.5)
+ * whenever wholesale orders >= 10 units are purchased.
+ */
+export class ServiceDeliveryTruck {
+  public readonly group: THREE.Group;
+  public readonly parkPos = new THREE.Vector3(49.5, 0, -4.6);
+  public readonly parkRotationY = 0; // Faces +Z directly onto the main asphalt highway
+  public readonly barnBayPos = new THREE.Vector3(12.5, 0, -0.5);
+
+  public state: ServiceTruckState = 'parked';
+  public activeCargo: AgriSupplyOrder | null = null;
+  public queuedCargo: AgriSupplyOrder[] = [];
+
+  private path: THREE.Vector3[] = [];
+  private pathIndex = 0;
+  private waitTimer = 0;
+  private driveSpeed = 8.4;
+  private wheelMeshes: THREE.Object3D[] = [];
+  private cargoVisuals: THREE.Group;
+
+  constructor() {
+    this.group = new THREE.Group();
+    this.group.position.copy(this.parkPos);
+    this.group.rotation.y = this.parkRotationY;
+
+    this.cargoVisuals = new THREE.Group();
+    this.group.add(this.cargoVisuals);
+
+    this.buildServiceTruckMesh();
+  }
+
+  private createServiceSignTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 80;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#14532d';
+    ctx.fillRect(0, 0, 256, 80);
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 248, 72);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DỊCH VỤ', 128, 42);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private buildServiceTruckMesh(): void {
+    const greenCabMat = new THREE.MeshStandardMaterial({
+      color: 0x16a34a,
+      roughness: 0.36,
+      metalness: 0.28,
+    });
+    const darkGreenTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x15803d,
+      roughness: 0.48,
+      metalness: 0.2,
+    });
+    const chassisMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.65 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.85 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      roughness: 0.15,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.52,
+    });
+    const bedWoodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.82 });
+    const bedRailMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.55 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
+    const headLightMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfde047,
+      emissiveIntensity: 0.4,
+      roughness: 0.25,
+    });
+    const tailLightMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35 });
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0x4ade80,
+      emissive: 0x22c55e,
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
+    });
+
+    // Chassis & bumpers
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.24, 4.15), chassisMat);
+    chassis.position.set(0, 0.46, -0.05);
+    chassis.castShadow = true;
+    this.group.add(chassis);
+
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.26, 0.22), chromeMat);
+    frontBumper.position.set(0, 0.44, 2.02);
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.22, 0.2), chassisMat);
+    rearBumper.position.set(0, 0.44, -2.18);
+    this.group.add(frontBumper, rearBumper);
+
+    // Green Cab (+Z front)
+    const cabLower = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.96, 1.34), greenCabMat);
+    cabLower.position.set(0, 1.04, 1.22);
+    cabLower.castShadow = true;
+    cabLower.receiveShadow = true;
+    this.group.add(cabLower);
+
+    const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.16, 1.18), greenCabMat);
+    cabRoof.position.set(0, 2.18, 1.15);
+    cabRoof.castShadow = true;
+    this.group.add(cabRoof);
+
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.16, 10), beaconMat);
+    beacon.position.set(0, 2.33, 1.22);
+    this.group.add(beacon);
+
+    [
+      [-0.76, 1.82, 1.72],
+      [0.76, 1.82, 1.72],
+      [-0.76, 1.82, 0.62],
+      [0.76, 1.82, 0.62],
+    ].forEach(([px, py, pz]) => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.68, 0.14), greenCabMat);
+      pillar.position.set(px, py, pz);
+      this.group.add(pillar);
+    });
+
+    const cabBackWall = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.68, 0.12), greenCabMat);
+    cabBackWall.position.set(0, 1.82, 0.6);
+    this.group.add(cabBackWall);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.62, 0.08), glassMat);
+    windshield.position.set(0, 1.82, 1.8);
+    this.group.add(windshield);
+
+    // Driver silhouette inside service cab
+    const driverHead = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.75 }),
+    );
+    driverHead.position.set(-0.32, 1.78, 1.22);
+    const driverCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.21, 0.22, 0.11, 10),
+      darkGreenTrimMat,
+    );
+    driverCap.position.set(-0.32, 1.94, 1.22);
+    this.group.add(driverHead, driverCap);
+
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.54, 0.08), chromeMat);
+    grille.position.set(0, 0.96, 1.91);
+    this.group.add(grille);
+
+    [-0.66, 0.66].forEach((lx) => {
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.08), headLightMat);
+      head.position.set(lx, 0.84, 1.91);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 0.16), chassisMat);
+      mirror.position.set(lx > 0 ? 0.96 : -0.96, 1.66, 1.58);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), tailLightMat);
+      tail.position.set(lx, 0.64, -2.14);
+      this.group.add(head, mirror, tail);
+    });
+
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 1.6, 8), chromeMat);
+    exhaust.position.set(0.84, 1.56, 0.52);
+    this.group.add(exhaust);
+
+    // Flatbed with "DỊCH VỤ" side plates
+    const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.16, 2.65), bedWoodMat);
+    bedFloor.position.set(0, 0.78, -0.84);
+    bedFloor.castShadow = true;
+    bedFloor.receiveShadow = true;
+    this.group.add(bedFloor);
+
+    const bedFrontWall = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.72, 0.12), bedRailMat);
+    bedFrontWall.position.set(0, 1.21, 0.42);
+    const bedTailgate = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.5, 0.1), bedRailMat);
+    bedTailgate.position.set(0, 1.1, -2.12);
+    this.group.add(bedFrontWall, bedTailgate);
+
+    const sideTex = this.createServiceSignTexture();
+    const sideSignMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.45 });
+
+    [-0.89, 0.89].forEach((sx) => {
+      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.46, 2.62), darkGreenTrimMat);
+      sideRail.position.set(sx, 1.08, -0.84);
+      sideRail.castShadow = true;
+      this.group.add(sideRail);
+
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.36, 1.3), sideSignMat);
+      plate.position.set(sx + (sx > 0 ? 0.045 : -0.045), 1.08, -0.84);
+      this.group.add(plate);
+    });
+
+    // 6 Heavy Wheels
+    const addWheel = (wx: number, wy: number, wz: number) => {
+      const wg = new THREE.Group();
+      wg.position.set(wx, wy, wz);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 14), tireMat);
+      tire.rotation.z = Math.PI / 2;
+      tire.castShadow = true;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10), chromeMat);
+      hub.rotation.z = Math.PI / 2;
+      wg.add(tire, hub);
+      this.wheelMeshes.push(wg);
+      this.group.add(wg);
+    };
+
+    addWheel(-0.82, 0.38, 1.22);
+    addWheel(0.82, 0.38, 1.22);
+    addWheel(-0.82, 0.38, -0.62);
+    addWheel(0.82, 0.38, -0.62);
+    addWheel(-0.82, 0.38, -1.6);
+    addWheel(0.82, 0.38, -1.6);
+  }
+
+  private rebuildCargoVisuals(): void {
+    while (this.cargoVisuals.children.length > 0) {
+      this.cargoVisuals.remove(this.cargoVisuals.children[0]);
+    }
+    const cargo = this.activeCargo;
+    if (!cargo) return;
+
+    const palette: Array<{ key: keyof AgriSupplyOrder; color: number }> = [
+      { key: 'wheatSeeds', color: 0x22c55e },
+      { key: 'cornSeeds', color: 0xfacc15 },
+      { key: 'fertilizerBags', color: 0x92400e },
+      { key: 'wateringCans', color: 0x38bdf8 },
+      { key: 'chickenFeedBags', color: 0xf59e0b },
+      { key: 'strawStored', color: 0xeab308 },
+    ];
+    const crateEntries: number[] = [];
+    for (const p of palette) {
+      const qty = cargo[p.key] ?? 0;
+      const visualBlocks = qty > 0 ? Math.max(1, Math.min(4, Math.ceil(qty / 5))) : 0;
+      for (let i = 0; i < visualBlocks; i++) {
+        crateEntries.push(p.color);
+      }
+    }
+    if (crateEntries.length === 0) return;
+
+    crateEntries.slice(0, 12).forEach((hex, idx) => {
+      const layer = Math.floor(idx / 6);
+      const inLayer = idx % 6;
+      const row = Math.floor(inLayer / 2);
+      const col = inLayer % 2;
+
+      const mat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.6 });
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.38, 0.56), mat);
+      crate.position.set((col - 0.5) * 0.72, 1.06 + layer * 0.42, -0.1 - row * 0.68);
+      crate.castShadow = true;
+      this.cargoVisuals.add(crate);
+    });
+  }
+
+  public isBusy(): boolean {
+    return this.state !== 'parked' || this.queuedCargo.length > 0;
+  }
+
+  public getStatusText(): string {
+    switch (this.state) {
+      case 'delivering_to_barn':
+        return 'Đang giao vật tư đến Bãi bốc hàng Nhà Kho';
+      case 'unloading_at_barn':
+        return 'Đang dỡ vật tư vào Nhà Kho';
+      case 'returning_to_agri':
+        return 'Đang quay về Trung tâm Dịch vụ';
+      default:
+        return 'Đang đỗ sẵn sàng tại Trung tâm Dịch vụ';
+    }
+  }
+
+  public getPendingTotals(): Required<AgriSupplyOrder> {
+    const totals: Required<AgriSupplyOrder> = {
+      wheatSeeds: 0,
+      cornSeeds: 0,
+      fertilizerBags: 0,
+      wateringCans: 0,
+      chickenFeedBags: 0,
+      strawStored: 0,
+    };
+    const addFrom = (o: AgriSupplyOrder | null) => {
+      if (!o) return;
+      totals.wheatSeeds += o.wheatSeeds ?? 0;
+      totals.cornSeeds += o.cornSeeds ?? 0;
+      totals.fertilizerBags += o.fertilizerBags ?? 0;
+      totals.wateringCans += o.wateringCans ?? 0;
+      totals.chickenFeedBags += o.chickenFeedBags ?? 0;
+      totals.strawStored += o.strawStored ?? 0;
+    };
+    addFrom(this.activeCargo);
+    for (const q of this.queuedCargo) addFrom(q);
+    return totals;
+  }
+
+  public dispatchOrder(order: AgriSupplyOrder, navGrid: NavigationGrid): void {
+    const clean: AgriSupplyOrder = {};
+    if (order.wheatSeeds && order.wheatSeeds > 0) clean.wheatSeeds = Math.floor(order.wheatSeeds);
+    if (order.cornSeeds && order.cornSeeds > 0) clean.cornSeeds = Math.floor(order.cornSeeds);
+    if (order.fertilizerBags && order.fertilizerBags > 0) clean.fertilizerBags = Math.floor(order.fertilizerBags);
+    if (order.wateringCans && order.wateringCans > 0) clean.wateringCans = Math.floor(order.wateringCans);
+    if (order.chickenFeedBags && order.chickenFeedBags > 0) clean.chickenFeedBags = Math.floor(order.chickenFeedBags);
+    if (order.strawStored && order.strawStored > 0) clean.strawStored = Math.floor(order.strawStored);
+
+    if (countSupplyOrderItems(clean) <= 0) return;
+
+    if (this.state === 'parked' && !this.activeCargo) {
+      this.activeCargo = clean;
+      this.state = 'delivering_to_barn';
+      this.path = navGrid.findTruckPath(this.group.position, this.barnBayPos);
+      this.pathIndex = 0;
+      this.rebuildCargoVisuals();
+    } else if (this.state === 'delivering_to_barn' && this.activeCargo) {
+      mergeSupplyOrders(this.activeCargo, clean);
+      this.rebuildCargoVisuals();
+    } else {
+      this.queuedCargo.push(clean);
+    }
+  }
+
+  private moveAlongPath(simDelta: number): boolean {
+    if (this.pathIndex >= this.path.length) return true;
+    let remaining = this.driveSpeed * simDelta;
+    while (remaining > 0.0001 && this.pathIndex < this.path.length) {
+      const target = this.path[this.pathIndex];
+      const dx = target.x - this.group.position.x;
+      const dz = target.z - this.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.14) {
+        this.group.position.x = target.x;
+        this.group.position.z = target.z;
+        this.pathIndex++;
+        continue;
+      }
+
+      const targetRot = Math.atan2(dx, dz);
+      let diff = targetRot - this.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.group.rotation.y += diff * Math.min(1, simDelta * 12);
+
+      const step = Math.min(remaining, dist);
+      this.group.position.x += (dx / dist) * step;
+      this.group.position.z += (dz / dist) * step;
+      remaining -= step;
+
+      for (const w of this.wheelMeshes) {
+        w.rotation.x += step * 2.2;
+      }
+      if (step < remaining) break;
+    }
+    return this.pathIndex >= this.path.length;
+  }
+
+  public update(
+    simDelta: number,
+    navGrid: NavigationGrid,
+    onDeliverToBarn: (order: AgriSupplyOrder) => void,
+  ): void {
+    if (this.state === 'parked') {
+      if (this.queuedCargo.length > 0) {
+        this.activeCargo = this.queuedCargo.shift()!;
+        this.state = 'delivering_to_barn';
+        this.path = navGrid.findTruckPath(this.group.position, this.barnBayPos);
+        this.pathIndex = 0;
+        this.rebuildCargoVisuals();
+      }
+      return;
+    }
+
+    if (this.state === 'delivering_to_barn') {
+      if (this.path.length === 0) {
+        this.path = navGrid.findTruckPath(this.group.position, this.barnBayPos);
+        this.pathIndex = 0;
+      }
+      const arrived = this.moveAlongPath(simDelta);
+      if (arrived) {
+        this.state = 'unloading_at_barn';
+        this.waitTimer = 1.05;
+      }
+      return;
+    }
+
+    if (this.state === 'unloading_at_barn') {
+      this.waitTimer -= simDelta;
+      if (this.waitTimer <= 0) {
+        if (this.activeCargo) {
+          onDeliverToBarn(this.activeCargo);
+          this.activeCargo = null;
+          this.rebuildCargoVisuals();
+        }
+        this.state = 'returning_to_agri';
+        this.path = navGrid.findTruckPath(this.group.position, this.parkPos);
+        this.pathIndex = 0;
+      }
+      return;
+    }
+
+    if (this.state === 'returning_to_agri') {
+      if (this.path.length === 0) {
+        this.path = navGrid.findTruckPath(this.group.position, this.parkPos);
+        this.pathIndex = 0;
+      }
+      const arrived = this.moveAlongPath(simDelta);
+      if (arrived) {
+        this.group.position.copy(this.parkPos);
+        this.group.rotation.y = this.parkRotationY;
+        this.path = [];
+        this.pathIndex = 0;
+        this.state = 'parked';
+      }
+    }
+  }
+
+  public serialize(): SavedServiceTruckData {
+    return {
+      state: this.state,
+      x: Number(this.group.position.x.toFixed(2)),
+      z: Number(this.group.position.z.toFixed(2)),
+      rotationY: Number(this.group.rotation.y.toFixed(3)),
+      waitTimer: Number(this.waitTimer.toFixed(2)),
+      activeCargo: this.activeCargo ? { ...this.activeCargo } : null,
+      queuedCargo: this.queuedCargo.map((o) => ({ ...o })),
+    };
+  }
+
+  public restore(data: SavedServiceTruckData | undefined, navGrid: NavigationGrid): void {
+    if (!data) {
+      this.reset();
+      return;
+    }
+    this.state = data.state ?? 'parked';
+    this.group.position.set(
+      data.x ?? this.parkPos.x,
+      0,
+      data.z ?? this.parkPos.z,
+    );
+    this.group.rotation.y = data.rotationY ?? this.parkRotationY;
+    this.waitTimer = Math.max(0, data.waitTimer ?? 0);
+    this.activeCargo = data.activeCargo ? { ...data.activeCargo } : null;
+    this.queuedCargo = Array.isArray(data.queuedCargo)
+      ? data.queuedCargo.map((o) => ({ ...o }))
+      : [];
+    this.path = [];
+    this.pathIndex = 0;
+
+    if (this.state === 'delivering_to_barn') {
+      this.path = navGrid.findTruckPath(this.group.position, this.barnBayPos);
+    } else if (this.state === 'returning_to_agri') {
+      this.path = navGrid.findTruckPath(this.group.position, this.parkPos);
+    }
+    this.rebuildCargoVisuals();
+  }
+
+  public reset(): void {
+    this.state = 'parked';
+    this.group.position.copy(this.parkPos);
+    this.group.rotation.y = this.parkRotationY;
+    this.waitTimer = 0;
+    this.activeCargo = null;
+    this.queuedCargo = [];
+    this.path = [];
+    this.pathIndex = 0;
+    this.rebuildCargoVisuals();
+  }
+}

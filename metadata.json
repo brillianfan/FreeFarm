@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Nông Trại Low-Poly 3D — MVP",
+  "description": "Game vận hành trang trại 3D phong cách Low-Poly điều khiển kiểu Đế Chế (AOE) với nhân vật Stickman, trồng lúa và quản lý kho.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

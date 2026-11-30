@@ -1,0 +1,1215 @@
+import * as THREE from 'three';
+
+export type CropType = 'wheat' | 'corn';
+export type PenType = 'chicken_coop' | 'cow_barn';
+export type PenLevel = 1 | 2 | 3 | 4;
+export type FishSpecies = 'pangasius' | 'carp';
+export type ProcessingLineType = 'windmill' | 'bakery' | 'cheese_factory';
+export type ProcessingRecipeId = 'flour' | 'bread' | 'cheese';
+export type ProfessionType = 'farmer' | 'worker' | 'driver' | 'accountant' | 'manager' | 'sales';
+export type ManagerZone = 'crops' | 'livestock' | 'aquaculture_factory';
+export const MANAGER_ZONE_ORDER: ManagerZone[] = ['crops', 'livestock', 'aquaculture_factory'];
+export const MANAGER_ZONE_LABELS: Record<ManagerZone, string> = {
+  crops: 'Khu Trồng trọt',
+  livestock: 'Khu Chăn nuôi',
+  aquaculture_factory: 'Khu Ao cá & Xưởng',
+};
+export const MANAGER_MAX_COUNT = 3;
+export const SALES_MAX_COUNT = 2;
+export type BuildingType =
+  | 'barn'
+  | 'market'
+  | 'labor_center'
+  | 'agri_center'
+  | 'vet_center'
+  | 'bank'
+  | 'tax_office'
+  | 'transport_company'
+  | 'supermarket';
+export type PlotState = 'UNPLOWED' | 'PLOWED' | 'growing' | 'ripe';
+export type VehicleType = 'wheelbarrow' | 'tiller' | 'tractor' | 'truck';
+export type LandExpansionStatus = 'locked' | 'rented' | 'owned';
+export type MarketSellItemKey =
+  | 'wheat'
+  | 'corn'
+  | 'eggs'
+  | 'milk'
+  | 'straw'
+  | 'chickenFeed'
+  | 'flour'
+  | 'bread'
+  | 'cheese'
+  | 'pangasius'
+  | 'carp';
+
+export type TruckCargoKey =
+  | 'wheat'
+  | 'corn'
+  | 'eggs'
+  | 'milk'
+  | 'flour'
+  | 'bread'
+  | 'cheese'
+  | 'pangasius'
+  | 'carp';
+
+export const TRUCK_CARGO_ITEMS: Array<{
+  key: TruckCargoKey;
+  label: string;
+  unit: string;
+  marketPrice: number;
+  supermarketPrice: number;
+}> = [
+  { key: 'wheat', label: 'Lúa mì', unit: 'bó', marketPrice: 15, supermarketPrice: Math.round(15 * 1.3) },
+  { key: 'corn', label: 'Ngô', unit: 'bắp', marketPrice: 45, supermarketPrice: Math.round(45 * 1.3) },
+  { key: 'eggs', label: 'Trứng gà', unit: 'vỉ', marketPrice: 35, supermarketPrice: Math.round(35 * 1.3) },
+  { key: 'milk', label: 'Sữa bò', unit: 'thùng', marketPrice: 90, supermarketPrice: Math.round(90 * 1.3) },
+  { key: 'flour', label: 'Bột mì', unit: 'bao', marketPrice: 75, supermarketPrice: Math.round(75 * 1.3) },
+  { key: 'bread', label: 'Bánh mì', unit: 'khay', marketPrice: 180, supermarketPrice: Math.round(180 * 1.3) },
+  { key: 'cheese', label: 'Phô mai', unit: 'bánh', marketPrice: 320, supermarketPrice: Math.round(320 * 1.3) },
+  { key: 'pangasius', label: 'Cá Tra', unit: 'con', marketPrice: 95, supermarketPrice: Math.round(95 * 1.3) },
+  { key: 'carp', label: 'Cá Chép', unit: 'con', marketPrice: 140, supermarketPrice: Math.round(140 * 1.3) },
+];
+
+export const TRUCK_PAINT_PALETTE: Array<{ name: string; hex: string }> = [
+  { name: 'Xanh Dương', hex: '#2563eb' },
+  { name: 'Đỏ Đô', hex: '#dc2626' },
+  { name: 'Cam Năng Động', hex: '#ea580c' },
+  { name: 'Xanh Ngọc', hex: '#0d9488' },
+  { name: 'Trắng Sứ', hex: '#e2e8f0' },
+  { name: 'Tím Than', hex: '#4338ca' },
+];
+
+export interface SupermarketContractRequirement {
+  item: TruckCargoKey;
+  required: number;
+  delivered: number;
+}
+
+export interface SupermarketContract {
+  id: string;
+  code: string;
+  title: string;
+  requirements: SupermarketContractRequirement[];
+  bonusGold: number;
+  durationDays: number;
+  daysRemaining: number;
+  issuedDay: number;
+  completed: boolean;
+  acceptedBySales?: boolean;
+}
+
+export type ReserveLimits = Record<MarketSellItemKey, number>;
+
+export const DEFAULT_RESERVE_LIMITS: ReserveLimits = {
+  wheat: 10,
+  corn: 15,
+  straw: 20,
+  chickenFeed: 10,
+  eggs: 0,
+  milk: 0,
+  flour: 0,
+  bread: 0,
+  cheese: 0,
+  pangasius: 0,
+  carp: 0,
+};
+
+export const RESERVE_LIMIT_ITEMS: Array<{
+  key: MarketSellItemKey;
+  label: string;
+  unit: string;
+  hint: string;
+}> = [
+  { key: 'wheat', label: 'Lúa mì', unit: 'bó', hint: 'Xay bột mì' },
+  { key: 'corn', label: 'Ngô', unit: 'bắp', hint: 'Thức ăn Gà' },
+  { key: 'straw', label: 'Rơm rạ', unit: 'bó', hint: 'Thức ăn Bò' },
+  { key: 'chickenFeed', label: 'Cám (Phụ phẩm)', unit: 'bao', hint: 'Thức ăn Gà / Cá' },
+  { key: 'eggs', label: 'Trứng gà', unit: 'vỉ', hint: 'Làm Bánh mì' },
+  { key: 'milk', label: 'Sữa bò', unit: 'thùng', hint: 'Làm Phô mai' },
+  { key: 'flour', label: 'Bột mì', unit: 'bao', hint: 'Làm Bánh mì' },
+  { key: 'bread', label: 'Bánh mì', unit: 'khay', hint: 'Thành phẩm' },
+  { key: 'cheese', label: 'Phô mai', unit: 'bánh', hint: 'Thành phẩm' },
+  { key: 'pangasius', label: 'Cá Tra', unit: 'con', hint: 'Thủy sản' },
+  { key: 'carp', label: 'Cá Chép', unit: 'con', hint: 'Thủy sản' },
+];
+
+export const DAY_DURATION = 420; // 1 game day = 7 minutes (420 seconds)
+export const REST_DURATION = 60; // Post-harvest farmer rest duration = 1 minute (60 seconds)
+export const VET_CHECKUP_INTERVAL = DAY_DURATION * 2; // Every 2 game days (840s)
+export const VET_OVERDUE_LIMIT = DAY_DURATION; // 1 game day grace period (420s)
+export const VET_BASE_FEE = 50;
+export const ACCOUNTANT_DISCOUNT_RATE = 0.15; // 15% operating & payroll reduction
+export const BANK_MAX_CREDIT = 1500;
+export const BANK_BASE_INTEREST_RATE = 0.1; // 10% / game day
+export const BANK_ACCOUNTANT_INTEREST_RATE = 0.07; // 7% / game day with Accountant
+export const BANK_LOAN_TERM_DAYS = 3; // Maximum 3 game days per loan
+export const BANK_LOAN_PACKAGES = [200, 500, 1000] as const;
+export const STARTER_PLOT_COUNT = 4;
+export const TOTAL_PLOT_SLOTS = 13;
+export const PLOT_RENT_DAILY = 25;
+export const PLOT_BUY_PRICE = 1250; // 50x daily rent
+
+export const TOTAL_LIVESTOCK_LOTS = 6;
+export const LIVESTOCK_LOT_RENT_DAILY = 80;
+export const LIVESTOCK_LOT_BUY_PRICE = 4000;
+export const PEN_BUILD_COST: Record<PenType, number> = {
+  chicken_coop: 150,
+  cow_barn: 300,
+};
+export const PEN_REQUIRED_FARM_LEVEL: Record<PenType, number> = {
+  chicken_coop: 2,
+  cow_barn: 3,
+};
+export const MAX_PEN_LEVEL: PenLevel = 4;
+export const PEN_UPGRADE_CONFIG: Record<
+  PenLevel,
+  { maxAnimals: number; upgradeCost: number; label: string }
+> = {
+  1: { maxAnimals: 5, upgradeCost: 0, label: 'Cấp 1 (Cơ bản)' },
+  2: { maxAnimals: 10, upgradeCost: 250, label: 'Cấp 2 (Mở rộng)' },
+  3: { maxAnimals: 15, upgradeCost: 500, label: 'Cấp 3 (Quy mô lớn)' },
+  4: { maxAnimals: 20, upgradeCost: 900, label: 'Cấp 4 (Tối đa)' },
+};
+
+export const FISH_POND_REQUIRED_LEVEL = 6;
+export const TOTAL_FISH_POND_LOTS = 2;
+export const FISH_LOT_RENT_DAILY = 100;
+export const FISH_LOT_BUY_PRICE = 5000;
+export const FISH_POND_DIG_COST = 400;
+export const MAX_FISH_PER_POND = 10;
+export const FISH_EXP_PER_FISH = 12;
+
+export const FISH_CONFIG: Record<
+  FishSpecies,
+  {
+    label: string;
+    fryCost: number;
+    growDuration: number;
+    marketPrice: number;
+    supermarketPrice: number;
+    expPerFish: number;
+  }
+> = {
+  pangasius: {
+    label: 'Cá Tra',
+    fryCost: 45,
+    growDuration: 120,
+    marketPrice: 95,
+    supermarketPrice: Math.round(95 * 1.3),
+    expPerFish: 12,
+  },
+  carp: {
+    label: 'Cá Chép',
+    fryCost: 65,
+    growDuration: 120,
+    marketPrice: 140,
+    supermarketPrice: Math.round(140 * 1.3),
+    expPerFish: 12,
+  },
+};
+
+export const LAND_EXPANSION_RENT_DAILY = PLOT_RENT_DAILY;
+export const LAND_EXPANSION_BUY_PRICE = PLOT_BUY_PRICE;
+export const TAX_RATE = 0.1; // 10% on gross sales revenue (Market & Supermarket)
+export const TAX_CYCLE_DAYS = 3; // Tax assessment finalized every 3 game days
+export const TAX_ACCOUNTANT_DISCOUNT = 0.2; // Accountant reduces tax payable by 20%
+export const TAX_LATE_PENALTY_DAILY = 0.05; // +5% penalty per day when overdue > 1 day
+export const TAX_GRACE_DAYS = 1; // 1 game day grace window before late penalty applies
+
+export interface BankLoanRecord {
+  id: string;
+  principal: number;
+  accruedInterest: number;
+  daysElapsed: number;
+  createdDay: number;
+}
+
+export interface SeizedAssetInfo {
+  kind: 'pen' | 'vehicle';
+  targetId: string;
+  label: string;
+}
+
+export interface BankSummary {
+  creditLimit: number;
+  principalDebt: number;
+  accruedInterest: number;
+  totalDebt: number;
+  availableCredit: number;
+  interestRate: number;
+  hasAccountant: boolean;
+  isDefaulted: boolean;
+  maxTermDays: number;
+  maxDaysOverdue: number;
+  loans: BankLoanRecord[];
+  seizedAsset: SeizedAssetInfo | null;
+}
+
+export interface ProcessingRecipeConfig {
+  id: ProcessingRecipeId;
+  line: ProcessingLineType;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  duration: number;
+  sellPrice: number;
+  inputs: {
+    wheat: number;
+    flour: number;
+    eggs: number;
+    milk: number;
+  };
+  inputSummary: string;
+}
+
+export const PROCESSING_RECIPES: Record<ProcessingRecipeId, ProcessingRecipeConfig> = {
+  flour: {
+    id: 'flour',
+    line: 'windmill',
+    label: 'Bao Bột mì',
+    shortLabel: 'Bột mì',
+    icon: '🌾',
+    duration: 30,
+    sellPrice: 75,
+    inputs: { wheat: 2, flour: 0, eggs: 0, milk: 0 },
+    inputSummary: '2 Lúa mì',
+  },
+  bread: {
+    id: 'bread',
+    line: 'bakery',
+    label: 'Khay Bánh mì nướng',
+    shortLabel: 'Bánh mì',
+    icon: '🍞',
+    duration: 45,
+    sellPrice: 180,
+    inputs: { wheat: 0, flour: 1, eggs: 1, milk: 0 },
+    inputSummary: '1 Bột mì + 1 Trứng',
+  },
+  cheese: {
+    id: 'cheese',
+    line: 'cheese_factory',
+    label: 'Bánh Phô mai',
+    shortLabel: 'Phô mai',
+    icon: '🧀',
+    duration: 60,
+    sellPrice: 320,
+    inputs: { wheat: 0, flour: 0, eggs: 0, milk: 2 },
+    inputSummary: '2 Sữa bò',
+  },
+};
+
+export const PROFESSION_CONFIG: Record<
+  ProfessionType,
+  {
+    label: string;
+    brokerageFee: number;
+    dailyWage: number;
+    hatDesc: string;
+    roleDesc: string;
+  }
+> = {
+  farmer: {
+    label: 'Nông dân',
+    brokerageFee: 30,
+    dailyWage: 12,
+    hatDesc: 'Nón lá vàng',
+    roleDesc: 'Trồng trọt ô ruộng, chăm sóc Gà/Bò, đẩy xe & vận hành máy xới',
+  },
+  worker: {
+    label: 'Công nhân xưởng',
+    brokerageFee: 45,
+    dailyWage: 18,
+    hatDesc: 'Mũ bảo hộ cam',
+    roleDesc: 'Vận hành Cối Xay Gió, Xưởng Bánh Mì & Phô Mai (tối đa 3 người/xưởng); khi rảnh hỗ trợ bốc hàng lên Xe Tải',
+  },
+  driver: {
+    label: 'Tài xế xe tải',
+    brokerageFee: 55,
+    dailyWage: 22,
+    hatDesc: 'Mũ lưỡi trai xanh',
+    roleDesc: 'Vận chuyển nông sản ra Chợ Quê nhanh & lái Máy cày/máy xới',
+  },
+  accountant: {
+    label: 'Kế toán',
+    brokerageFee: 70,
+    dailyWage: 28,
+    hatDesc: 'Đeo kính · Áo vest xám',
+    roleDesc: 'Giảm 15% lương & chi phí vận hành, giảm lãi Ngân hàng 7%, mở Sổ Thu - Chi',
+  },
+  manager: {
+    label: 'Quản lý trang trại',
+    brokerageFee: 150,
+    dailyWage: 35,
+    hatDesc: 'Sơ mi trắng · Cà vạt · Sổ ghi chép',
+    roleDesc: 'Phụ trách tuần tra từng khu vực (Trồng trọt / Chăn nuôi / Ao & Xưởng), tự mua bổ sung 200% vật tư thiếu (giữ quỹ lương ≥ 200V) · Tối đa 3 người',
+  },
+  sales: {
+    label: 'Nhân viên bán hàng',
+    brokerageFee: 90,
+    dailyWage: 24,
+    hatDesc: 'Sơ mi trắng · Thẻ nhân viên · Bảng kẹp hồ sơ',
+    roleDesc: 'Tự bán hàng dư vượt hạn mức an toàn ra Chợ Quê & tự chốt/giao Hợp đồng Siêu Thị (từ Lv.4) · Tối đa 2 người',
+  },
+};
+
+export const CROP_CONFIG: Record<
+  CropType,
+  {
+    label: string;
+    seedCost: number;
+    growDuration: number;
+    careInterval: number;
+    careCycles: number;
+    harvestYield: number;
+    strawYield: number;
+    sellPrice: number;
+  }
+> = {
+  wheat: {
+    label: 'Lúa mì',
+    seedCost: 5,
+    growDuration: 180.0, // 3 phút (3 đợt x 60s)
+    careInterval: 60.0,
+    careCycles: 3,
+    harvestYield: 5,
+    strawYield: 3,
+    sellPrice: 15,
+  },
+  corn: {
+    label: 'Ngô',
+    seedCost: 15,
+    growDuration: 180.0, // 3 phút (3 đợt x 60s)
+    careInterval: 60.0,
+    careCycles: 3,
+    harvestYield: 5,
+    strawYield: 0,
+    sellPrice: 45,
+  },
+};
+
+export const LIVESTOCK_CONFIG: Record<
+  PenType,
+  {
+    label: string;
+    animalName: string;
+    animalPrice: number;
+    maxAnimals: number;
+    productName: string;
+    productPrice: number;
+    produceDuration: number;
+    feedLabel: string;
+  }
+> = {
+  chicken_coop: {
+    label: 'Chuồng Gà',
+    animalName: 'Gà giống',
+    animalPrice: 40,
+    maxAnimals: 6,
+    productName: 'Vỉ trứng',
+    productPrice: 35,
+    produceDuration: 120.0, // 2 phút
+    feedLabel: 'Cám / Ngô',
+  },
+  cow_barn: {
+    label: 'Chuồng Bò',
+    animalName: 'Bò giống',
+    animalPrice: 120,
+    maxAnimals: 4,
+    productName: 'Thùng sữa',
+    productPrice: 90,
+    produceDuration: 120.0, // 2 phút
+    feedLabel: 'Rơm rạ',
+  },
+};
+
+export const VEHICLE_CONFIG: Record<
+  VehicleType,
+  {
+    label: string;
+    rentDaily: number;
+    buyPrice: number;
+    capacity: number;
+  }
+> = {
+  wheelbarrow: {
+    label: 'Xe cút kít',
+    rentDaily: 10,
+    buyPrice: 200,
+    capacity: 5,
+  },
+  tiller: {
+    label: 'Máy xới đất cầm tay',
+    rentDaily: 25,
+    buyPrice: 500,
+    capacity: 8,
+  },
+  tractor: {
+    label: 'Xe máy cày đa năng',
+    rentDaily: 50,
+    buyPrice: 1000,
+    capacity: 12,
+  },
+  truck: {
+    label: 'Xe tải chở hàng',
+    rentDaily: 60,
+    buyPrice: 1200,
+    capacity: 20,
+  },
+};
+
+export const SUPPLY_PRICES = {
+  wateringCan: 30,
+  fertilizer: 10,
+  chickenFeed: 12,
+  chickenFeedSell: 8,
+  straw: 8,
+  strawSell: 5,
+  farmer: 30,
+  wheelbarrow: VEHICLE_CONFIG.wheelbarrow.buyPrice,
+  wheelbarrowRentDaily: VEHICLE_CONFIG.wheelbarrow.rentDaily,
+  tiller: VEHICLE_CONFIG.tiller.buyPrice,
+  tillerRentDaily: VEHICLE_CONFIG.tiller.rentDaily,
+  tractor: VEHICLE_CONFIG.tractor.buyPrice,
+  tractorRentDaily: VEHICLE_CONFIG.tractor.rentDaily,
+  truck: VEHICLE_CONFIG.truck.buyPrice,
+  truckRentDaily: VEHICLE_CONFIG.truck.rentDaily,
+};
+
+export const MAX_UNIT_LEVEL = 5;
+export const UNIT_XP_THRESHOLDS = [0, 2, 5, 9, 14] as const;
+export const UNIT_SPEED_BONUS_PER_LEVEL = 0.15;
+export const UNIT_HIRE_BROKERAGE_STEP = 0.25;
+export const UNIT_HIRE_WAGE_STEP = 0.2;
+export const UNIT_LEVELUP_WAGE_STEP = 0.15;
+
+export interface UnitCandidateOffer {
+  profession: 'farmer' | 'worker';
+  level: 1 | 2 | 3;
+  brokerageFee: number;
+  dailyWage: number;
+  workSpeedPct: number;
+}
+
+export function getUnitXpForLevel(level: number): number {
+  const clamped = Math.max(1, Math.min(MAX_UNIT_LEVEL, Math.floor(level)));
+  return UNIT_XP_THRESHOLDS[clamped - 1] ?? 0;
+}
+
+export function getUnitNextLevelXp(level: number): number | null {
+  const clamped = Math.max(1, Math.min(MAX_UNIT_LEVEL, Math.floor(level)));
+  if (clamped >= MAX_UNIT_LEVEL) return null;
+  return UNIT_XP_THRESHOLDS[clamped] ?? null;
+}
+
+export function getUnitWorkSpeedMultiplier(level: number): number {
+  const clamped = Math.max(1, Math.min(MAX_UNIT_LEVEL, Math.floor(level)));
+  return 1 + (clamped - 1) * UNIT_SPEED_BONUS_PER_LEVEL;
+}
+
+export function isLeveledProfession(profession: ProfessionType | null): boolean {
+  return profession === 'farmer' || profession === 'worker';
+}
+
+export const MAX_FARM_LEVEL = 10;
+export const FARM_LEVEL_THRESHOLDS = [0, 100, 350, 800, 1400, 2100, 3000, 4100, 5400, 7000] as const;
+
+export function getMaxFarmPlotsForLevel(level: number): number {
+  return Math.min(TOTAL_PLOT_SLOTS, Math.max(STARTER_PLOT_COUNT, Math.floor(level) + 3));
+}
+
+export const FARM_LEVEL_TITLES: Record<number, string> = {
+  1: 'Khởi nghiệp',
+  2: 'Mở rộng chăn nuôi',
+  3: 'Chăn nuôi quy mô',
+  4: 'Công nghiệp hóa',
+  5: 'Trang trại chuyên canh',
+  6: 'Kinh tế thủy sản',
+  7: 'Nông trang trù phú',
+  8: 'Tập đoàn nông nghiệp',
+  9: 'Đô thị sinh thái',
+  10: 'Đế chế Nông nghiệp',
+};
+
+export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
+  1: 'Tối đa 4 ô đất trồng, Chợ Quê, Nhà Kho, Nông dân, Kế toán, Ngân Hàng & Chi Cục Thuế',
+  2: 'Tối đa 5 ô đất (+1 ô), mở khóa Chuồng Gà & Quản lý trang trại (tối đa 3 người)',
+  3: 'Tối đa 6 ô đất (+1 ô), mở khóa Chuồng Bò, Thú y & Nhân viên bán hàng (tối đa 2 người)',
+  4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến, Công nhân xưởng, Tài xế, Vận tải & Siêu Thị',
+  5: 'Tối đa 8 ô đất (+1 ô), tăng năng lực tích lũy mở rộng canh tác',
+  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 2 Lô Ao Nuôi Cá Tra & Cá Chép ở phía Nam',
+  7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
+  8: 'Tối đa 11 ô đất (+1 ô), tối ưu chuỗi cung ứng liên hoàn',
+  9: 'Tối đa 12 ô đất (+1 ô), tiệm cận quy hoạch trang trại tối đa',
+  10: 'Đạt cấp tối đa: Toàn bộ 13 ô đất trồng, 6 lô chăn nuôi & 2 ao cá',
+};
+
+export const BARN_EXP_VALUES = {
+  wheat: 1,
+  straw: 1,
+  chickenFeed: 1,
+  corn: 2,
+  eggs: 4,
+  milk: 8,
+  flour: 10,
+  bread: 15,
+  cheese: 20,
+  pangasius: 12,
+  carp: 12,
+} as const;
+
+export function getFarmLevelInfo(farmXp: number): {
+  level: number;
+  title: string;
+  prevThreshold: number;
+  nextThreshold: number | null;
+  progressPct: number;
+  nextUnlockText: string | null;
+} {
+  const xp = Math.max(0, Math.floor(farmXp));
+  let level = 1;
+  for (let i = FARM_LEVEL_THRESHOLDS.length - 1; i >= 0; i--) {
+    if (xp >= FARM_LEVEL_THRESHOLDS[i]) {
+      level = i + 1;
+      break;
+    }
+  }
+  const prevThreshold = FARM_LEVEL_THRESHOLDS[level - 1] ?? 0;
+  const nextThreshold = level < MAX_FARM_LEVEL ? FARM_LEVEL_THRESHOLDS[level] : null;
+  const progressPct =
+    nextThreshold === null
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(((xp - prevThreshold) / (nextThreshold - prevThreshold)) * 100)));
+
+  return {
+    level,
+    title: FARM_LEVEL_TITLES[level] ?? FARM_LEVEL_TITLES[1],
+    prevThreshold,
+    nextThreshold,
+    progressPct,
+    nextUnlockText: level < MAX_FARM_LEVEL ? FARM_LEVEL_UNLOCKS[level + 1] ?? null : null,
+  };
+}
+
+export type FinanceIncomeCategory = 'market_retail' | 'supermarket_wholesale' | 'bank_loan';
+export type FinanceExpenseCategory =
+  | 'wages'
+  | 'vehicle_rent'
+  | 'land_rent'
+  | 'tax'
+  | 'supplies_livestock'
+  | 'bank_repay';
+export type FinanceCategoryKey = FinanceIncomeCategory | FinanceExpenseCategory;
+
+export interface FinanceCategoryBreakdown {
+  income: Record<FinanceIncomeCategory, number>;
+  expense: Record<FinanceExpenseCategory, number>;
+}
+
+export interface DailyLedgerRecord {
+  day: number;
+  totalRevenue: number;
+  totalExpenses: number;
+  netProfit: number;
+  income: Record<FinanceIncomeCategory, number>;
+  expense: Record<FinanceExpenseCategory, number>;
+}
+
+export interface TaxSummary {
+  taxRate: number;
+  cycleDays: number;
+  accountantDiscountRate: number;
+  latePenaltyDailyRate: number;
+  graceDays: number;
+  taxableRevenuePeriod: number;
+  estimatedNextTax: number;
+  daysRemainingInCycle: number;
+  nextTaxDay: number;
+  pendingTaxPrincipal: number;
+  pendingTaxPenalty: number;
+  totalTaxOwed: number;
+  accountantDiscountedPayable: number;
+  totalTaxPaid: number;
+  taxNoticeDay: number | null;
+  daysSinceNotice: number;
+  isOverdue: boolean;
+  hasActiveAccountant: boolean;
+  accountantFilingNow: boolean;
+}
+
+export interface FinanceEntry {
+  id: number;
+  day: number;
+  timeStr: string;
+  type: 'income' | 'expense';
+  categoryKey?: FinanceCategoryKey;
+  category: string;
+  amount: number;
+  note: string;
+}
+
+export interface FinanceSummary {
+  hasAccountant: boolean;
+  discountActive: boolean;
+  totalRevenue: number;
+  totalExpenses: number;
+  netProfit: number;
+  categoryBreakdown: FinanceCategoryBreakdown;
+  dailyLedgers: DailyLedgerRecord[];
+  projectedDailyWages: number;
+  projectedDiscountedWages: number;
+  projectedVehicleRent: number;
+  projectedLandRent: number;
+  wageDebt: number;
+  transactions: FinanceEntry[];
+}
+
+export interface VehicleSummary {
+  id: string;
+  type: VehicleType;
+  name: string;
+  capacity: number;
+  isRented: boolean;
+  dailyRent: number;
+  impounded: boolean;
+  driverId: string | null;
+  driverName?: string | null;
+  paintColor?: string;
+  totalCargo?: number;
+  pendingLoadTotal?: number;
+  atLoadingBay?: boolean;
+  atUnloadingZone?: boolean;
+  truckCargo?: Partial<Record<TruckCargoKey, number>>;
+  pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
+}
+
+export interface ExpansionLotSummary {
+  id: string;
+  label: string;
+  status: LandExpansionStatus;
+  plotCount: number;
+  rentDaily: number;
+  buyPrice: number;
+}
+
+export interface AgriSupplyOrder {
+  wheatSeeds?: number;
+  cornSeeds?: number;
+  fertilizerBags?: number;
+  wateringCans?: number;
+  chickenFeedBags?: number;
+  strawStored?: number;
+}
+
+export type ServiceTruckState =
+  | 'parked'
+  | 'delivering_to_barn'
+  | 'unloading_at_barn'
+  | 'returning_to_agri';
+
+export interface SavedServiceTruckData {
+  state: ServiceTruckState;
+  x: number;
+  z: number;
+  rotationY: number;
+  waitTimer: number;
+  activeCargo: AgriSupplyOrder | null;
+  queuedCargo: AgriSupplyOrder[];
+}
+
+export interface GameResources {
+  gold: number;
+  wheatSeeds: number;
+  cornSeeds: number;
+  wateringCansTotal: number;
+  wateringCansAvailable: number;
+  wateringCansInUse: number;
+  fertilizerBags: number;
+  strawStored: number;
+  chickenFeedBags: number;
+  wheatStored: number;
+  cornStored: number;
+  eggsStored: number;
+  milkStored: number;
+  flourStored: number;
+  breadStored: number;
+  cheeseStored: number;
+  pangasiusStored: number;
+  carpStored: number;
+  chickenCount: number;
+  cowCount: number;
+  fishCount: number;
+  farmerCount: number;
+  staffCounts: Record<ProfessionType, number>;
+  vehicleCount: number;
+  wheelbarrowsOwned: number;
+  wheelbarrowsRented: number;
+  wheelbarrowsInUse: number;
+  wheelbarrowsIdle: number;
+  tillerCount: number;
+  tillersOwned: number;
+  tillersRented: number;
+  tillersInUse: number;
+  tillersIdle: number;
+  tractorCount: number;
+  tractorsOwned: number;
+  tractorsRented: number;
+  tractorsInUse: number;
+  tractorsIdle: number;
+  truckCount: number;
+  serviceTruckBusy: boolean;
+  serviceTruckStatus: string;
+  activeSeedType: CropType;
+  gameDay: number;
+  dayElapsed: number;
+  clockText: string;
+  dailyWagesRaw: number;
+  dailyWagesNet: number;
+  dailyVehicleRent: number;
+  dailyLandRent: number;
+  unlockedLandCount: number;
+  unlockedPlotCount: number;
+  maxPlotsForLevel: number;
+  unlockedLivestockLotCount: number;
+  unlockedFishLotCount: number;
+  wageDebt: number;
+  isOnStrike: boolean;
+  hasAccountant: boolean;
+  vetNeededCount: number;
+  bankDebt: number;
+  bankDefaulted: boolean;
+  bankMaxDaysElapsed: number;
+  taxableRevenuePeriod: number;
+  estimatedNextTax: number;
+  taxOwed: number;
+  taxPenalty: number;
+  taxOverdue: boolean;
+  daysUntilNextTax: number;
+  farmXp: number;
+  farmLevel: number;
+  farmLevelTitle: string;
+  farmLevelPrevXp: number;
+  farmNextLevelXp: number | null;
+  farmLevelProgressPct: number;
+  farmNextUnlockText: string | null;
+  reserveLimits: ReserveLimits;
+}
+
+export type FloatingTextTone = 'gold' | 'seed' | 'rice' | 'corn' | 'farmer' | 'water' | 'warn';
+
+export interface FloatingTextItem {
+  id: number;
+  text: string;
+  tone: FloatingTextTone;
+  x: number;
+  y: number;
+  worldPos: THREE.Vector3;
+  createdAt: number;
+}
+
+export interface FarmerSummary {
+  id: string;
+  name: string;
+  profession: ProfessionType;
+  professionLabel: string;
+  level: number;
+  unitXp: number;
+  prevLevelXp: number;
+  nextLevelXp: number | null;
+  workSpeedPct: number;
+  dailyWage: number;
+  isOnStrike: boolean;
+  taskState: string;
+  statusText: string;
+  assignmentText: string;
+  assignedPlot: string | null;
+  assignedPlotId: string | null;
+  assignedPenId: string | null;
+  assignedProcessorId: string | null;
+  assignedFishPondId: string | null;
+  restTimer: number;
+  hasWateringCan: boolean;
+  canFilled: boolean;
+  carryingFertilizer: boolean;
+  holdingShovel: boolean;
+  hasVehicle: boolean;
+  vehicleType: VehicleType | null;
+  managerZone?: ManagerZone;
+}
+
+export interface PlotSummary {
+  id: string;
+  index: number;
+  label: string;
+  state: PlotState;
+  cropType: CropType;
+  assignedCropType: CropType;
+  growthTimer: number;
+  growDuration: number;
+  careCycle: number;
+  needsWater: boolean;
+  needsFertilizer: boolean;
+  assignedFarmerId: string | null;
+  assignedFarmerName: string | null;
+  statusText: string;
+  locked?: boolean;
+  ownershipStatus: LandExpansionStatus;
+  isStarter: boolean;
+}
+
+export interface PenSummary {
+  id: string;
+  lotId: string;
+  type: PenType;
+  label: string;
+  level: PenLevel;
+  nextUpgradeCost: number | null;
+  animalCount: number;
+  maxAnimals: number;
+  needsFeed: boolean;
+  needsWater: boolean;
+  needsClean: boolean;
+  needsVet: boolean;
+  healthBlocked: boolean;
+  bankLocked: boolean;
+  progressionLocked: boolean;
+  requiredFarmLevel: number;
+  vetTimer: number;
+  vetOverdueTimer: number;
+  readyToCollect: boolean;
+  productionTimer: number;
+  produceDuration: number;
+  assignedFarmerId: string | null;
+  assignedFarmerName: string | null;
+  statusText: string;
+}
+
+export interface LivestockLotSummary {
+  id: string;
+  label: string;
+  status: LandExpansionStatus;
+  rentDaily: number;
+  buyPrice: number;
+  penId: string | null;
+  penType: PenType | null;
+  penLevel: PenLevel | null;
+  animalCount: number;
+  maxAnimals: number;
+}
+
+export interface FishPondSummary {
+  id: string;
+  label: string;
+  status: LandExpansionStatus;
+  isDug: boolean;
+  progressionLocked: boolean;
+  requiredFarmLevel: number;
+  rentDaily: number;
+  buyPrice: number;
+  digCost: number;
+  species: FishSpecies;
+  fishCount: number;
+  maxFish: number;
+  needsFeed: boolean;
+  readyToHarvest: boolean;
+  growthTimer: number;
+  growDuration: number;
+  assignedFarmerId: string | null;
+  assignedFarmerName: string | null;
+  statusText: string;
+}
+
+export type ProcessorMachineState = 'idle' | 'processing' | 'output_ready';
+
+export interface ProcessorSummary {
+  id: string;
+  type: ProcessingLineType;
+  label: string;
+  activeRecipe: ProcessingRecipeId;
+  pendingRecipe: ProcessingRecipeId | null;
+  machineState: ProcessorMachineState;
+  progressTimer: number;
+  duration: number;
+  assignedWorkerIds: string[];
+  assignedWorkerNames: string[];
+  maxWorkers: number;
+  activeWorkerCount: number;
+  speedMultiplier: number;
+  progressionLocked: boolean;
+  requiredFarmLevel: number;
+  statusText: string;
+}
+
+export interface SavedFarmerData {
+  id: string;
+  profession?: ProfessionType;
+  name?: string;
+  level?: number;
+  unitXp?: number;
+  dailyWage?: number;
+  x: number;
+  z: number;
+  rotationY: number;
+  carryingWheat: number;
+  carryingCorn: number;
+  vehicleId: string | null;
+  assignedPlot?: string | null;
+  assignedPlotId: string | null;
+  assignedPenId?: string | null;
+  assignedProcessorId?: string | null;
+  assignedFishPondId?: string | null;
+  assignedCropType: CropType;
+  taskState: string;
+  restTimer?: number;
+  hasWateringCan: boolean;
+  canFilled: boolean;
+  carryingFertilizer: boolean;
+  holdingShovel?: boolean;
+  carryingWaste?: boolean;
+  carryingEggs?: number;
+  carryingMilk?: number;
+  carryingFishSpecies?: FishSpecies | null;
+  carryingFishCount?: number;
+  carryingProcInput?: ProcessingRecipeId | null;
+  carryingProcOutput?: ProcessingRecipeId | null;
+  managerPatrolIdx?: number;
+  managerZone?: ManagerZone;
+  managerPendingOrder?: AgriSupplyOrder | null;
+  managerPendingWheelbarrows?: number;
+  salesCarryBundle?: Partial<Record<MarketSellItemKey, number>> | null;
+  salesActiveContractId?: string | null;
+}
+
+export interface SavedLeavingFarmerData {
+  id: string;
+  profession: ProfessionType;
+  name: string;
+  x: number;
+  z: number;
+  rotationY: number;
+  taskState: 'dismissingToBarn' | 'dismissingToLaborCenter';
+  hasWateringCan: boolean;
+  canFilled: boolean;
+  carryingFertilizer: boolean;
+  carryingCrop: CropType | null;
+  carryingPenFeed: boolean;
+  carryingPenFeedType: PenType | null;
+  holdingShovel: boolean;
+  holdingHoe: boolean;
+  carryingWaste: boolean;
+  carryingEggs: number;
+  carryingMilk: number;
+  carryingFishSpecies?: FishSpecies | null;
+  carryingFishCount?: number;
+  carryingProcInput: ProcessingRecipeId | null;
+  carryingProcOutput: ProcessingRecipeId | null;
+  carryingSeedCrop: CropType | null;
+  carryingTruckLoad: { item: TruckCargoKey; qty: number } | null;
+  salesCarryBundle?: Partial<Record<MarketSellItemKey, number>> | null;
+}
+
+export interface SavedVehicleData {
+  id: string;
+  type: VehicleType;
+  isRented?: boolean;
+  dailyRent?: number;
+  paintColor?: string;
+  x: number;
+  z: number;
+  rotationY: number;
+  parkX: number;
+  parkZ: number;
+  parkRotationY: number;
+  cargoWheat: number;
+  cargoCorn: number;
+  truckCargo?: Partial<Record<TruckCargoKey, number>>;
+  pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
+  impounded?: boolean;
+}
+
+export interface SavedPlotData {
+  id: string;
+  ownershipStatus?: LandExpansionStatus;
+  cropType: CropType;
+  state: PlotState;
+  growthTimer: number;
+  currentStage: number;
+  careCycle: number;
+  needsWater: boolean;
+  needsFertilizer: boolean;
+  assignedFarmerId: string | null;
+  assignedCropType: CropType;
+}
+
+export interface SavedPenData {
+  id: string;
+  lotId?: string;
+  type: PenType;
+  level?: PenLevel;
+  gateSide?: 'south' | 'north';
+  animalCount: number;
+  needsFeed: boolean;
+  needsWater: boolean;
+  needsClean: boolean;
+  needsVet?: boolean;
+  healthBlocked?: boolean;
+  bankLocked?: boolean;
+  vetTimer?: number;
+  vetOverdueTimer?: number;
+  readyToCollect: boolean;
+  productionTimer: number;
+  assignedFarmerId: string | null;
+}
+
+export interface SavedLivestockLotData {
+  id: string;
+  status: LandExpansionStatus;
+}
+
+export interface SavedFishPondData {
+  id: string;
+  status: LandExpansionStatus;
+  isDug: boolean;
+  species: FishSpecies;
+  fishCount: number;
+  needsFeed: boolean;
+  readyToHarvest: boolean;
+  growthTimer: number;
+  assignedFarmerId: string | null;
+}
+
+export interface SavedProcessorData {
+  id: string;
+  type: ProcessingLineType | 'food_factory';
+  activeRecipe: ProcessingRecipeId;
+  pendingRecipe?: ProcessingRecipeId | null;
+  machineState: ProcessorMachineState;
+  progressTimer: number;
+  assignedWorkerIds?: string[];
+  assignedWorkerId?: string | null;
+}
+
+export interface SavedExpansionLotData {
+  id: string;
+  status: LandExpansionStatus;
+}
+
+export interface SavedGameState {
+  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
+  savedAt: number;
+  farmXp?: number;
+  reserveLimits?: Partial<ReserveLimits>;
+  hireCandidates?: Partial<Record<'farmer' | 'worker', UnitCandidateOffer>>;
+  gold: number;
+  wheatSeeds: number;
+  cornSeeds: number;
+  wateringCansTotal: number;
+  fertilizerBags: number;
+  strawStored: number;
+  chickenFeedBags: number;
+  wheatStored: number;
+  cornStored: number;
+  eggsStored: number;
+  milkStored: number;
+  flourStored?: number;
+  breadStored?: number;
+  cheeseStored?: number;
+  pangasiusStored?: number;
+  carpStored?: number;
+  activeSeedType: CropType;
+  nextFarmerSeq: number;
+  nextVehicleSeq: number;
+  gameDay: number;
+  dayElapsed: number;
+  wageDebt: number;
+  isOnStrike: boolean;
+  totalRevenue: number;
+  totalExpenses: number;
+  transactions: FinanceEntry[];
+  dailyLedgers?: DailyLedgerRecord[];
+  taxableRevenuePeriod?: number;
+  pendingTaxPrincipal?: number;
+  pendingTaxPenalty?: number;
+  taxNoticeDay?: number | null;
+  totalTaxPaid?: number;
+  bankLoans?: BankLoanRecord[];
+  bankDefaulted?: boolean;
+  seizedAsset?: SeizedAssetInfo | null;
+  nextLoanSeq?: number;
+  expansionLots?: SavedExpansionLotData[];
+  livestockLots?: SavedLivestockLotData[];
+  fishPonds?: SavedFishPondData[];
+  boss: {
+    x: number;
+    z: number;
+    rotationY: number;
+  };
+  farmers: SavedFarmerData[];
+  leavingFarmers?: SavedLeavingFarmerData[];
+  vehicles: SavedVehicleData[];
+  plots: SavedPlotData[];
+  pens: SavedPenData[];
+  processors?: SavedProcessorData[];
+  supermarketContracts?: SupermarketContract[];
+  nextContractSeq?: number;
+  serviceTruck?: SavedServiceTruckData;
+}
+
+export type ServiceModalType =
+  | 'barn'
+  | 'market'
+  | 'labor_center'
+  | 'agri_center'
+  | 'vet_center'
+  | 'bank'
+  | 'tax_office'
+  | 'land_expansion'
+  | 'livestock_lot'
+  | 'fish_pond'
+  | 'transport_company'
+  | 'supermarket'
+  | 'truck_loading';
+
+export interface GameCallbacks {
+  onStateChange: (resources: GameResources) => void;
+  onFinanceChange?: (finance: FinanceSummary) => void;
+  onBankChange?: (bank: BankSummary) => void;
+  onTaxChange?: (tax: TaxSummary) => void;
+  onExpansionChange?: (
+    lots: ExpansionLotSummary[],
+    vehicles: VehicleSummary[],
+    livestockLots?: LivestockLotSummary[],
+    fishPonds?: FishPondSummary[],
+  ) => void;
+  onContractsChange?: (contracts: SupermarketContract[]) => void;
+  onTruckSelect?: (truckId: string | null) => void;
+  onOpenLandModal?: (lotId: string) => void;
+  onOpenLivestockLotModal?: (lotId: string) => void;
+  onOpenFishPondModal?: (pondId: string) => void;
+  onSelectionChange: (
+    selectedIds: string[],
+    hasBoss: boolean,
+    farmerCount: number,
+    hasVehicleAttached: boolean,
+    attachedVehicleType: VehicleType | null,
+  ) => void;
+  onInspectorChange: (inspector: {
+    selectedPlot: PlotSummary | null;
+    selectedPen: PenSummary | null;
+    selectedProcessor: ProcessorSummary | null;
+    selectedFishPond: FishPondSummary | null;
+    selectedFarmer: FarmerSummary | null;
+    farmers: FarmerSummary[];
+    plots: PlotSummary[];
+    pens: PenSummary[];
+    processors: ProcessorSummary[];
+    livestockLots: LivestockLotSummary[];
+    fishPonds: FishPondSummary[];
+  }) => void;
+  onOpenShop: (shop: ServiceModalType) => void;
+  onOpenHrDashboard?: () => void;
+  onCloseShops: () => void;
+  onFloatingText: (worldPos: THREE.Vector3, text: string, tone: FloatingTextTone) => void;
+  onAutoSave?: (savedAt: number | null) => void;
+  onCandidatesChange?: (candidates: Record<'farmer' | 'worker', UnitCandidateOffer>) => void;
+}
