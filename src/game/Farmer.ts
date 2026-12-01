@@ -127,6 +127,7 @@ export type FarmerTaskState =
   | 'salesCoordinatingContract'
   | 'salesVipMarketing'
   | 'salesVipReturning'
+  | 'salesNegotiatingSeafood'
   | 'dismissingToBarn'
   | 'dismissingToLaborCenter';
 
@@ -1549,7 +1550,7 @@ export class Farmer extends Unit {
           world.playSound('warn');
           world.spawnFloatingText(
             this.getHeadWorldPosition(),
-            'Thiếu Cám cho Ao Cá!',
+            'Thiếu Thức ăn nuôi cá!',
             'warn',
           );
         }
@@ -3024,6 +3025,10 @@ export class Farmer extends Unit {
       demands.chickenFeedBags > 0
         ? Math.max(0, Math.min(50 - snap.chickenFeedBags - snap.pendingChickenFeedBags, demands.chickenFeedBags * 2 - snap.pendingChickenFeedBags))
         : 0;
+    let wantFishFeed =
+      demands.fishFeedBags > 0
+        ? Math.max(0, Math.min(50 - snap.fishFeedBags - snap.pendingFishFeedBags, demands.fishFeedBags * 2 - snap.pendingFishFeedBags))
+        : 0;
     let wantStraw =
       demands.strawStored > 0
         ? Math.max(0, Math.min(50 - snap.strawStored - snap.pendingStrawStored, demands.strawStored * 2 - snap.pendingStrawStored))
@@ -3040,7 +3045,7 @@ export class Farmer extends Unit {
         : 0;
 
     let totalItems =
-      wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantStraw + wantWheelbarrows;
+      wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantFishFeed + wantStraw + wantWheelbarrows;
     if (totalItems <= 0) return false;
 
     const calcTotalCost = (wholesale: boolean) => {
@@ -3049,6 +3054,7 @@ export class Farmer extends Unit {
       const fPrice = wholesale ? Math.round(SUPPLY_PRICES.fertilizer * 0.8) : SUPPLY_PRICES.fertilizer;
       const canPrice = wholesale ? Math.round(SUPPLY_PRICES.wateringCan * 0.8) : SUPPLY_PRICES.wateringCan;
       const feedCost = wholesale ? Math.round(9.6 * wantFeed) : SUPPLY_PRICES.chickenFeed * wantFeed;
+      const fishFeedCost = (wholesale ? Math.round(SUPPLY_PRICES.fishFeed * 0.8) : SUPPLY_PRICES.fishFeed) * wantFishFeed;
       const strawCost = wholesale ? Math.round(6.4 * wantStraw) : SUPPLY_PRICES.straw * wantStraw;
       const wbCost = SUPPLY_PRICES.wheelbarrow * wantWheelbarrows;
       return (
@@ -3057,6 +3063,7 @@ export class Farmer extends Unit {
         wantFert * fPrice +
         wantCans * canPrice +
         feedCost +
+        fishFeedCost +
         strawCost +
         wbCost
       );
@@ -3067,6 +3074,7 @@ export class Farmer extends Unit {
         if (wantWheelbarrows > 0) wantWheelbarrows--;
         else if (wantCans > 0) wantCans--;
         else if (wantCorn > 0) wantCorn--;
+        else if (wantFishFeed > 0) wantFishFeed--;
         else if (wantFeed > 0) wantFeed--;
         else if (wantFert > 0) wantFert--;
         else if (wantStraw > 0) wantStraw--;
@@ -3077,12 +3085,12 @@ export class Farmer extends Unit {
 
     let useWholesale = totalItems >= 10;
     trimToBudget(useWholesale);
-    totalItems = wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantStraw + wantWheelbarrows;
+    totalItems = wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantFishFeed + wantStraw + wantWheelbarrows;
     if (useWholesale && totalItems < 10) {
       // Re-evaluate against retail prices if budget trimmed order below 10
       useWholesale = false;
       trimToBudget(false);
-      totalItems = wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantStraw + wantWheelbarrows;
+      totalItems = wantWheat + wantCorn + wantFert + wantCans + wantFeed + wantFishFeed + wantStraw + wantWheelbarrows;
     }
 
     if (totalItems <= 0 || calcTotalCost(useWholesale) > availableBudget) {
@@ -3095,6 +3103,7 @@ export class Farmer extends Unit {
     if (wantFert > 0) order.fertilizerBags = wantFert;
     if (wantCans > 0) order.wateringCans = wantCans;
     if (wantFeed > 0) order.chickenFeedBags = wantFeed;
+    if (wantFishFeed > 0) order.fishFeedBags = wantFishFeed;
     if (wantStraw > 0) order.strawStored = wantStraw;
 
     this.managerPendingOrder = order;
@@ -3240,6 +3249,27 @@ export class Farmer extends Unit {
     this.taskState = 'salesVipMarketing';
     this.activity = 'moving';
     this.syncPropsVisibility();
+  }
+
+  public commandSalesNegotiateSeafood(world: WorldBridge): void {
+    if (this.profession !== 'sales' || this.isOnStrike || this.isDismissing()) return;
+    if (this.hasSalesCarryBundle() && this.salesCarryBundle) {
+      world.refundSalesBundleToBarn(this.salesCarryBundle);
+      this.salesCarryBundle = null;
+    }
+    this.cancelAction();
+    const plant = world.getSeafoodPlant();
+    this.taskState = 'salesNegotiatingSeafood';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(plant.interactPoint, 1.0, () => {
+      const lookDir = new THREE.Vector3().subVectors(plant.group.position, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+      plant.triggerPulse();
+      world.completeSalesSeafoodNegotiation(this);
+      this.commandSalesStartWork(world);
+    });
   }
 
   private dispatchSalesRetailToMarket(world: WorldBridge): void {
@@ -3402,7 +3432,8 @@ export class Farmer extends Unit {
         building.type === 'supermarket' ||
         building.type === 'residential_area' ||
         building.type === 'fine_dining' ||
-        building.type === 'grand_hotel'
+        building.type === 'grand_hotel' ||
+        building.type === 'seafood_plant'
       ) {
         const bay =
           building.type === 'supermarket'
@@ -3411,7 +3442,9 @@ export class Farmer extends Unit {
               ? EAST_TOWN_BAYS.residentialArea
               : building.type === 'fine_dining'
                 ? EAST_TOWN_BAYS.fineDining
-                : EAST_TOWN_BAYS.grandHotel;
+                : building.type === 'grand_hotel'
+                  ? EAST_TOWN_BAYS.grandHotel
+                  : EAST_TOWN_BAYS.seafoodPlant;
         this.commandDriveTruckTo(
           new THREE.Vector3(bay.x, 0, bay.z),
           building.type === 'supermarket' ? 'supermarket' : 'delivery_bay',
@@ -3423,7 +3456,7 @@ export class Farmer extends Unit {
         world.playSound('warn');
         world.spawnFloatingText(
           this.getHeadWorldPosition(),
-          'Xe tải chỉ di chuyển tới Bãi bốc hàng, Công ty Vận Tải & Siêu Thị!',
+          'Xe tải chỉ di chuyển tới Bãi bốc hàng, Công ty Vận Tải, Siêu Thị & Nhà Máy Thủy Sản!',
           'warn',
         );
       }
@@ -3701,13 +3734,13 @@ export class Farmer extends Unit {
       case 'waitingFishPond':
         return pond ? pond.getStatusText() : 'Đang trông Ao Nuôi Cá';
       case 'fetchingFishFeed':
-        return 'Đang về Kho lấy Cám nuôi cá';
+        return 'Đang về Kho lấy Thức ăn nuôi cá';
       case 'waitingFishFeed':
-        return 'Thiếu Cám cho Ao Cá';
+        return 'Thiếu Thức ăn nuôi cá';
       case 'movingToFeedPond':
-        return `Đang mang Cám ra ${pond?.label ?? 'Ao cá'}`;
+        return `Đang mang Thức ăn cá ra ${pond?.label ?? 'Ao cá'}`;
       case 'feedingPond':
-        return `Đang rải Cám cho ${pond ? FISH_CONFIG[pond.species].label : 'cá'}`;
+        return `Đang rải Thức ăn cho ${pond ? FISH_CONFIG[pond.species].label : 'cá'}`;
       case 'movingToHarvestPond':
         return `Đang ra ${pond?.label ?? 'Ao cá'} vớt cá`;
       case 'harvestingPond':
@@ -3749,11 +3782,13 @@ export class Farmer extends Unit {
       case 'salesSellingAtMarket':
         return 'Đang mang hàng dư ra Chợ Quê bán lấy vàng';
       case 'salesCoordinatingContract':
-        return 'Đang chốt Hợp đồng Siêu Thị & điều phối Xe Tải giao hàng';
+        return 'Đang chốt Hợp đồng & điều phối Xe Tải giao hàng';
       case 'salesVipMarketing':
         return `Đang tiếp thị tìm Hợp đồng VIP (${Math.ceil(this.salesVipMarketingRemaining)}s)`;
       case 'salesVipReturning':
         return 'Đang mang Hợp đồng VIP về Nhà Kho';
+      case 'salesNegotiatingSeafood':
+        return 'Đang tới Nhà Máy Thủy Sản đàm phán hợp đồng cá';
       case 'dismissingToBarn':
         return 'Đang mang đồ về cất Nhà Kho trước khi nghỉ';
       case 'dismissingToLaborCenter':
@@ -3958,6 +3993,8 @@ export class Farmer extends Unit {
     } else if (this.profession === 'sales' && !this.attachedVehicle) {
       if (savedTaskState === 'salesVipMarketing') {
         this.resumeSalesVipMarketing(world, this.salesVipMarketingRemaining);
+      } else if (savedTaskState === 'salesNegotiatingSeafood') {
+        this.commandSalesNegotiateSeafood(world);
       } else if (savedTaskState === 'salesVipReturning') {
         this.taskState = 'salesVipReturning';
         this.activity = 'moving';
@@ -4455,7 +4492,7 @@ export class Farmer extends Unit {
           this.activity = 'working';
         }
       }
-    } else if (this.taskState === 'salesVipReturning') {
+    } else if (this.taskState === 'salesVipReturning' || this.taskState === 'salesNegotiatingSeafood') {
       this.updateMovement(delta, speedMult);
     } else if (this.taskState === 'operatingProcessor') {
       this.activity = 'working';
@@ -4515,7 +4552,7 @@ export class Farmer extends Unit {
           world.playSound('plant');
           world.spawnFloatingText(
             pond.interactPoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
-            `Đã cho ${FISH_CONFIG[pond.species].label} ăn Cám`,
+            `Đã cho ${FISH_CONFIG[pond.species].label} ăn Thức ăn cá`,
             'water',
           );
           this.advanceFishPondPipeline(pond, world);

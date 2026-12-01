@@ -90,6 +90,7 @@ export class Boss extends Unit {
       tax_office: 'Đang đi tới Chi Cục Thuế',
       transport_company: 'Đang đi tới Công ty Vận Tải',
       supermarket: 'Đang đi tới Siêu Thị Hiện Đại',
+      seafood_plant: 'Đang đi tới Nhà Máy Chế Biến Thủy Sản',
     };
     this.statusText = targetLabels[building.type] ?? `Đang đi tới ${building.name}`;
 
@@ -109,7 +110,8 @@ export class Boss extends Unit {
         building.type === 'bank' ||
         building.type === 'tax_office' ||
         building.type === 'transport_company' ||
-        building.type === 'supermarket'
+        building.type === 'supermarket' ||
+        building.type === 'seafood_plant'
       ) {
         world.openShop(building.type);
       }

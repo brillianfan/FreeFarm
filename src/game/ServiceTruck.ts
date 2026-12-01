@@ -11,7 +11,10 @@ function mergeSupplyOrders(target: AgriSupplyOrder, add: AgriSupplyOrder): void 
   if (add.fertilizerBags) target.fertilizerBags = (target.fertilizerBags ?? 0) + add.fertilizerBags;
   if (add.wateringCans) target.wateringCans = (target.wateringCans ?? 0) + add.wateringCans;
   if (add.chickenFeedBags) target.chickenFeedBags = (target.chickenFeedBags ?? 0) + add.chickenFeedBags;
+  if (add.fishFeedBags) target.fishFeedBags = (target.fishFeedBags ?? 0) + add.fishFeedBags;
   if (add.strawStored) target.strawStored = (target.strawStored ?? 0) + add.strawStored;
+  if (add.pangasiusFry) target.pangasiusFry = (target.pangasiusFry ?? 0) + add.pangasiusFry;
+  if (add.carpFry) target.carpFry = (target.carpFry ?? 0) + add.carpFry;
 }
 
 export function countSupplyOrderItems(order: AgriSupplyOrder | null | undefined): number {
@@ -25,7 +28,10 @@ export function countSupplyOrderItems(order: AgriSupplyOrder | null | undefined)
     (order.fertilizerBags ?? 0) +
     (order.wateringCans ?? 0) +
     (order.chickenFeedBags ?? 0) +
-    (order.strawStored ?? 0)
+    (order.fishFeedBags ?? 0) +
+    (order.strawStored ?? 0) +
+    (order.pangasiusFry ?? 0) +
+    (order.carpFry ?? 0)
   );
 }
 
@@ -263,6 +269,7 @@ export class ServiceDeliveryTruck {
       { key: 'fertilizerBags', color: 0x92400e },
       { key: 'wateringCans', color: 0x38bdf8 },
       { key: 'chickenFeedBags', color: 0xf59e0b },
+      { key: 'fishFeedBags', color: 0x0284c7 },
       { key: 'strawStored', color: 0xeab308 },
     ];
     const crateEntries: number[] = [];
@@ -273,9 +280,51 @@ export class ServiceDeliveryTruck {
         crateEntries.push(p.color);
       }
     }
+
+    const totalFry = (cargo.pangasiusFry ?? 0) + (cargo.carpFry ?? 0);
+    let slotOffset = 0;
+
+    if (totalFry > 0) {
+      // Render 1..2 translucent cyan oxygenated live-fish tanks (Thùng chứa oxy) with aerator valves
+      const tankCount = totalFry >= 15 ? 2 : 1;
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.6 });
+      const tankWaterMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        roughness: 0.12,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.68,
+      });
+      const oxygenBottleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.78 });
+      const fishAccentMat = new THREE.MeshStandardMaterial({
+        color: (cargo.carpFry ?? 0) > (cargo.pangasiusFry ?? 0) ? 0xf97316 : 0x0ea5e9,
+        roughness: 0.35,
+      });
+
+      for (let t = 0; t < tankCount; t++) {
+        const tz = -0.25 - t * 1.1;
+        const tankGroup = new THREE.Group();
+        tankGroup.position.set(0, 1.18, tz);
+
+        const tankShell = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.56, 0.88), tankWaterMat);
+        tankShell.castShadow = true;
+        const tankLid = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.08, 0.94), frameMat);
+        tankLid.position.y = 0.3;
+        const oxyCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.52, 10), oxygenBottleMat);
+        oxyCyl.position.set(0.56, 0.45, 0.28);
+        const hose = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.05, 0.05), fishAccentMat);
+        hose.position.set(0.32, 0.42, 0.22);
+
+        tankGroup.add(tankShell, tankLid, oxyCyl, hose);
+        this.cargoVisuals.add(tankGroup);
+        slotOffset += 2;
+      }
+    }
+
     if (crateEntries.length === 0) return;
 
-    crateEntries.slice(0, 12).forEach((hex, idx) => {
+    crateEntries.slice(0, Math.max(0, 12 - slotOffset)).forEach((hex, i) => {
+      const idx = i + slotOffset;
       const layer = Math.floor(idx / 6);
       const inLayer = idx % 6;
       const row = Math.floor(inLayer / 2);
@@ -316,7 +365,10 @@ export class ServiceDeliveryTruck {
       fertilizerBags: 0,
       wateringCans: 0,
       chickenFeedBags: 0,
+      fishFeedBags: 0,
       strawStored: 0,
+      pangasiusFry: 0,
+      carpFry: 0,
     };
     const addFrom = (o: AgriSupplyOrder | null) => {
       if (!o) return;
@@ -328,7 +380,10 @@ export class ServiceDeliveryTruck {
       totals.fertilizerBags += o.fertilizerBags ?? 0;
       totals.wateringCans += o.wateringCans ?? 0;
       totals.chickenFeedBags += o.chickenFeedBags ?? 0;
+      totals.fishFeedBags += o.fishFeedBags ?? 0;
       totals.strawStored += o.strawStored ?? 0;
+      totals.pangasiusFry += o.pangasiusFry ?? 0;
+      totals.carpFry += o.carpFry ?? 0;
     };
     addFrom(this.activeCargo);
     for (const q of this.queuedCargo) addFrom(q);
@@ -345,7 +400,10 @@ export class ServiceDeliveryTruck {
     if (order.fertilizerBags && order.fertilizerBags > 0) clean.fertilizerBags = Math.floor(order.fertilizerBags);
     if (order.wateringCans && order.wateringCans > 0) clean.wateringCans = Math.floor(order.wateringCans);
     if (order.chickenFeedBags && order.chickenFeedBags > 0) clean.chickenFeedBags = Math.floor(order.chickenFeedBags);
+    if (order.fishFeedBags && order.fishFeedBags > 0) clean.fishFeedBags = Math.floor(order.fishFeedBags);
     if (order.strawStored && order.strawStored > 0) clean.strawStored = Math.floor(order.strawStored);
+    if (order.pangasiusFry && order.pangasiusFry > 0) clean.pangasiusFry = Math.floor(order.pangasiusFry);
+    if (order.carpFry && order.carpFry > 0) clean.carpFry = Math.floor(order.carpFry);
 
     if (countSupplyOrderItems(clean) <= 0) return;
 

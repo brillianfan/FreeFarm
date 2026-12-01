@@ -42,7 +42,8 @@ export type BuildingType =
   | 'supermarket'
   | 'residential_area'
   | 'fine_dining'
-  | 'grand_hotel';
+  | 'grand_hotel'
+  | 'seafood_plant';
 export type PlotState = 'UNPLOWED' | 'PLOWED' | 'growing' | 'ripe';
 export type VehicleType = 'wheelbarrow' | 'tiller' | 'tractor' | 'truck';
 export type LandExpansionStatus = 'locked' | 'rented' | 'owned';
@@ -56,6 +57,7 @@ export type MarketSellItemKey =
   | 'milk'
   | 'straw'
   | 'chickenFeed'
+  | 'fishFeed'
   | 'flour'
   | 'bread'
   | 'cheese'
@@ -126,8 +128,15 @@ export interface SupermarketContract {
   acceptedBySalesId?: string;
   isVip?: boolean;
   vipPriority?: boolean;
-  targetArea?: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area';
+  isSeafood?: boolean;
+  largeLotBonusRate?: number;
+  deliveredValueGold?: number;
+  targetArea?: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area' | 'seafood_plant';
 }
+
+export const SEAFOOD_WHOLESALE_MULTIPLIER = 1.25;
+export const SEAFOOD_LARGE_LOT_BONUS = 0.15;
+export const SEAFOOD_LARGE_LOT_MIN_QTY = 25;
 
 export type ReserveLimits = Record<MarketSellItemKey, number>;
 
@@ -139,6 +148,7 @@ export const DEFAULT_RESERVE_LIMITS: ReserveLimits = {
   potato: 0,
   straw: 20,
   chickenFeed: 10,
+  fishFeed: 10,
   eggs: 0,
   milk: 0,
   flour: 0,
@@ -160,7 +170,8 @@ export const RESERVE_LIMIT_ITEMS: Array<{
   { key: 'tomato', label: 'Cà chua', unit: 'quả', hint: 'Nông sản' },
   { key: 'potato', label: 'Khoai tây', unit: 'củ', hint: 'Nông sản' },
   { key: 'straw', label: 'Rơm rạ', unit: 'bó', hint: 'Thức ăn Bò' },
-  { key: 'chickenFeed', label: 'Cám (Phụ phẩm)', unit: 'bao', hint: 'Thức ăn Gà / Cá' },
+  { key: 'chickenFeed', label: 'Cám gà', unit: 'bao', hint: 'Thức ăn Gà' },
+  { key: 'fishFeed', label: 'Thức ăn nuôi cá', unit: 'bao', hint: 'Nuôi Ao Cá' },
   { key: 'eggs', label: 'Trứng gà', unit: 'vỉ', hint: 'Làm Bánh mì' },
   { key: 'milk', label: 'Sữa bò', unit: 'thùng', hint: 'Làm Phô mai' },
   { key: 'flour', label: 'Bột mì', unit: 'bao', hint: 'Làm Bánh mì' },
@@ -542,6 +553,8 @@ export const SUPPLY_PRICES = {
   fertilizer: 10,
   chickenFeed: 12,
   chickenFeedSell: 8,
+  fishFeed: 16,
+  fishFeedSell: 11,
   straw: 8,
   strawSell: 5,
   farmer: 30,
@@ -626,7 +639,7 @@ export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   3: 'Tối đa 6 ô đất (+1 ô), mở khóa Cà chua, Chuồng Bò, Thú y & Nhân viên bán hàng',
   4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến, Công nhân xưởng, Tài xế, Vận tải & Siêu Thị',
   5: 'Tối đa 8 ô đất (+1 ô), mở khóa Khoai tây',
-  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 6 Lô Ao Nuôi Cá Tra & Cá Chép ở phía Nam',
+  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 6 Lô Ao Cá ở phía Nam & Nhà Máy Chế Biến Thủy Sản',
   7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
   8: 'Tối đa 11 ô đất (+1 ô), tối ưu chuỗi cung ứng liên hoàn',
   9: 'Tối đa 12 ô đất (+1 ô), tiệm cận quy hoạch trang trại tối đa',
@@ -778,6 +791,7 @@ export interface VehicleSummary {
   pendingLoadTotal?: number;
   atLoadingBay?: boolean;
   atUnloadingZone?: boolean;
+  atSeafoodPlant?: boolean;
   truckCargo?: Partial<Record<TruckCargoKey, number>>;
   pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
 }
@@ -800,7 +814,10 @@ export interface AgriSupplyOrder {
   fertilizerBags?: number;
   wateringCans?: number;
   chickenFeedBags?: number;
+  fishFeedBags?: number;
   strawStored?: number;
+  pangasiusFry?: number;
+  carpFry?: number;
 }
 
 export type ServiceTruckState =
@@ -832,6 +849,7 @@ export interface GameResources {
   fertilizerBags: number;
   strawStored: number;
   chickenFeedBags: number;
+  fishFeedBags: number;
   wheatStored: number;
   cornStored: number;
   carrotStored: number;
@@ -844,6 +862,10 @@ export interface GameResources {
   cheeseStored: number;
   pangasiusStored: number;
   carpStored: number;
+  pangasiusFryStored: number;
+  carpFryStored: number;
+  reservedPangasius: number;
+  reservedCarp: number;
   chickenCount: number;
   cowCount: number;
   fishCount: number;
@@ -1220,7 +1242,7 @@ export interface SavedExpansionLotData {
 }
 
 export interface SavedGameState {
-  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
+  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21;
   savedAt: number;
   farmXp?: number;
   reserveLimits?: Partial<ReserveLimits>;
@@ -1235,6 +1257,7 @@ export interface SavedGameState {
   fertilizerBags: number;
   strawStored: number;
   chickenFeedBags: number;
+  fishFeedBags?: number;
   wheatStored: number;
   cornStored: number;
   carrotStored?: number;
@@ -1247,6 +1270,8 @@ export interface SavedGameState {
   cheeseStored?: number;
   pangasiusStored?: number;
   carpStored?: number;
+  pangasiusFryStored?: number;
+  carpFryStored?: number;
   activeSeedType: CropType;
   nextFarmerSeq: number;
   nextVehicleSeq: number;
@@ -1299,6 +1324,7 @@ export type ServiceModalType =
   | 'fish_pond'
   | 'transport_company'
   | 'supermarket'
+  | 'seafood_plant'
   | 'truck_loading';
 
 export interface GameCallbacks {

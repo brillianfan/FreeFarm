@@ -736,7 +736,7 @@ export class Truck extends Vehicle {
   }
 
   public isAtDeliveryZone(
-    targetArea: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area',
+    targetArea: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area' | 'seafood_plant',
   ): boolean {
     const bay = getEastTownDeliveryBay(targetArea);
     const dx = this.group.position.x - bay.x;

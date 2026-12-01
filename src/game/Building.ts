@@ -42,9 +42,11 @@ export class Building {
       config.interactRadius ??
       (config.type === 'supermarket'
         ? 6.4
-        : config.type === 'market' || config.type === 'agri_center' || config.type === 'transport_company'
-          ? 4.8
-          : 4.0);
+        : config.type === 'seafood_plant'
+          ? 5.8
+          : config.type === 'market' || config.type === 'agri_center' || config.type === 'transport_company'
+            ? 4.8
+            : 4.0);
 
     this.group = new THREE.Group();
     this.group.position.copy(config.position);
@@ -76,12 +78,14 @@ export class Building {
       this.buildFineDining();
     } else if (this.type === 'grand_hotel') {
       this.buildGrandHotel();
+    } else if (this.type === 'seafood_plant') {
+      this.buildSeafoodPlant();
     }
 
     const ringInner =
       this.type === 'supermarket'
         ? 6.6
-        : this.type === 'grand_hotel'
+        : this.type === 'grand_hotel' || this.type === 'seafood_plant'
           ? 5.8
           : this.type === 'fine_dining' || this.type === 'residential_area'
             ? 4.8
@@ -110,6 +114,8 @@ export class Building {
         ? new THREE.BoxGeometry(6.8, 5.4, 6.4)
         : this.type === 'supermarket'
           ? new THREE.BoxGeometry(13.2, 6.6, 8.8)
+          : this.type === 'seafood_plant'
+            ? new THREE.BoxGeometry(13.0, 6.4, 8.4)
           : this.type === 'grand_hotel'
             ? new THREE.BoxGeometry(10.5, 12.0, 8.0)
             : this.type === 'fine_dining'
@@ -132,6 +138,8 @@ export class Building {
     this.hitMesh.position.y =
       this.type === 'supermarket'
         ? 3.2
+        : this.type === 'seafood_plant'
+          ? 3.1
         : this.type === 'grand_hotel'
           ? 6.0
           : this.type === 'fine_dining'
@@ -148,8 +156,8 @@ export class Building {
     const forwardDist =
       this.type === 'supermarket'
         ? 7.2
-        : this.type === 'grand_hotel'
-          ? 5.8
+        : this.type === 'grand_hotel' || this.type === 'seafood_plant'
+          ? 5.6
           : this.type === 'fine_dining' || this.type === 'residential_area'
             ? 5.2
         : this.type === 'barn'
@@ -1448,6 +1456,137 @@ export class Building {
     this.group.add(corralRail);
   }
 
+  /**
+   * Nhà Máy Chế Biến Thủy Sản (Modern Blue/White Corrugated Waterfront Processing Plant)
+   * Local +Z faces North toward asphalt truck bay; local -Z opens to a wooden/concrete river pier.
+   */
+  private buildSeafoodPlant(): void {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.84, metalness: 0.06 });
+    const whiteWallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.52, metalness: 0.08 });
+    const blueRoofMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.36, metalness: 0.35 });
+    const navyTrimMat = new THREE.MeshStandardMaterial({ color: 0x0c4a6e, roughness: 0.45, metalness: 0.25 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.72 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      roughness: 0.14,
+      metalness: 0.4,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const pierWoodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
+    const iceBoxMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.32 });
+
+    // 1. Concrete industrial slab foundation
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.22, 6.8), concreteMat);
+    slab.position.set(0, 0.11, -0.2);
+    slab.receiveShadow = true;
+    this.group.add(slab);
+
+    // 2. Main Processing Hall + Cold Storage Wing
+    const mainHall = new THREE.Mesh(new THREE.BoxGeometry(8.2, 3.6, 5.2), whiteWallMat);
+    mainHall.position.set(-1.4, 2.02, -0.2);
+    mainHall.castShadow = true;
+    mainHall.receiveShadow = true;
+    this.group.add(mainHall);
+
+    const coldWing = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.8, 4.6), whiteWallMat);
+    coldWing.position.set(4.5, 1.62, -0.2);
+    coldWing.castShadow = true;
+    coldWing.receiveShadow = true;
+    this.group.add(coldWing);
+
+    // Corrugated blue pitched industrial roof + ridges
+    const roofBase = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.36, 5.8), blueRoofMat);
+    roofBase.position.set(-1.4, 3.98, -0.2);
+    roofBase.castShadow = true;
+    const roofPeak = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.52, 3.2), blueRoofMat);
+    roofPeak.position.set(-1.4, 4.38, -0.2);
+    roofPeak.castShadow = true;
+    const wingRoof = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.32, 5.0), blueRoofMat);
+    wingRoof.position.set(4.5, 3.16, -0.2);
+    wingRoof.castShadow = true;
+    this.group.add(roofBase, roofPeak, wingRoof);
+
+    for (let rx = -5.2; rx <= 2.4; rx += 1.25) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 5.75), navyTrimMat);
+      rib.position.set(rx, 4.18, -0.2);
+      this.group.add(rib);
+    }
+
+    // Blue accent fascia stripe
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.24, 5.4), navyTrimMat);
+    fascia.position.set(1.5, 3.72, -0.2);
+    this.group.add(fascia);
+
+    // 3. Industrial chimney stack & rooftop cold chillers
+    const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 2.8, 12), steelMat);
+    chimney.position.set(-4.3, 5.5, -1.5);
+    chimney.castShadow = true;
+    const chimneyRing = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.22, 12), blueRoofMat);
+    chimneyRing.position.set(-4.3, 6.72, -1.5);
+    this.group.add(chimney, chimneyRing);
+
+    [3.8, 5.1].forEach((cx) => {
+      const chiller = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.72, 1.3), steelMat);
+      chiller.position.set(cx, 3.68, -0.2);
+      chiller.castShadow = true;
+      this.group.add(chiller);
+    });
+
+    // 4. North Truck Loading Canopy & Doors (+Z local -> North facing bay)
+    const loadingCanopy = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.22, 1.8), blueRoofMat);
+    loadingCanopy.position.set(-1.0, 2.95, 3.1);
+    loadingCanopy.castShadow = true;
+    this.group.add(loadingCanopy);
+
+    const shutterDoor = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.3, 0.18), steelMat);
+    shutterDoor.position.set(-1.6, 1.35, 2.45);
+    const officeWindow = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.1, 0.16), glassMat);
+    officeWindow.position.set(1.6, 1.8, 2.45);
+    this.group.add(shutterDoor, officeWindow);
+
+    // Signboard: NHÀ MÁY THỦY SẢN
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(6.8, 1.0, 0.2),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#0c4a6e', '#38bdf8', 'NHÀ MÁY THỦY SẢN', '#ffffff'),
+        roughness: 0.38,
+      }),
+    );
+    sign.position.set(0.4, 4.75, 2.6);
+    sign.castShadow = true;
+    this.group.add(sign);
+
+    // 5. Waterfront River Pier extending out on local -Z (World +Z directly onto river)
+    const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.2, 3.8), pierWoodMat);
+    pierDeck.position.set(-0.5, 0.28, -5.0);
+    pierDeck.castShadow = true;
+    pierDeck.receiveShadow = true;
+    this.group.add(pierDeck);
+
+    [-3.2, -0.5, 2.2].forEach((px) => {
+      [-3.5, -6.5].forEach((pz) => {
+        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.1, 8), navyTrimMat);
+        piling.position.set(px, 0.35, pz);
+        piling.castShadow = true;
+        this.group.add(piling);
+      });
+    });
+
+    // Insulated fish crates on pier & dockside
+    [
+      [-2.2, 0.62, -4.6],
+      [-1.3, 0.62, -5.2],
+      [1.2, 0.62, -4.8],
+      [4.5, 0.45, 2.5],
+    ].forEach(([ix, iy, iz]) => {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.48, 0.56), iceBoxMat);
+      box.position.set(ix, iy, iz);
+      box.castShadow = true;
+      this.group.add(box);
+    });
+  }
+
   public setLockedRequiredLevel(level: number | null): void {
     if (this.lockedRequiredLevel === level) return;
     this.lockedRequiredLevel = level;
@@ -1481,7 +1620,12 @@ export class Building {
     if (!this.lockBadgeSprite) {
       const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
       this.lockBadgeSprite = new THREE.Sprite(mat);
-      const yPos = this.type === 'supermarket' ? 7.3 : this.type === 'transport_company' ? 5.6 : 5.2;
+      const yPos =
+        this.type === 'supermarket' || this.type === 'seafood_plant'
+          ? 7.3
+          : this.type === 'transport_company'
+            ? 5.6
+            : 5.2;
       this.lockBadgeSprite.position.set(0, yPos, 0);
       this.lockBadgeSprite.scale.set(3.4, 0.9, 1);
       this.group.add(this.lockBadgeSprite);

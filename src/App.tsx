@@ -102,6 +102,9 @@ import {
   ProfessionType,
   RESERVE_LIMIT_ITEMS,
   SALES_MAX_COUNT,
+  SEAFOOD_LARGE_LOT_BONUS,
+  SEAFOOD_LARGE_LOT_MIN_QTY,
+  SEAFOOD_WHOLESALE_MULTIPLIER,
   ServiceModalType,
   SupermarketContract,
   SUPPLY_PRICES,
@@ -300,6 +303,7 @@ export default function App() {
     fertilizerBags: 10,
     strawStored: 0,
     chickenFeedBags: 0,
+    fishFeedBags: 0,
     wheatStored: 0,
     cornStored: 0,
     carrotStored: 0,
@@ -312,6 +316,10 @@ export default function App() {
     cheeseStored: 0,
     pangasiusStored: 0,
     carpStored: 0,
+    pangasiusFryStored: 0,
+    carpFryStored: 0,
+    reservedPangasius: 0,
+    reservedCarp: 0,
     chickenCount: 0,
     cowCount: 0,
     fishCount: 0,
@@ -492,6 +500,7 @@ export default function App() {
     milk: 1,
     straw: 1,
     chickenFeed: 1,
+    fishFeed: 1,
     flour: 1,
     bread: 1,
     cheese: 1,
@@ -507,7 +516,10 @@ export default function App() {
     fertilizerBags: 0,
     wateringCans: 0,
     chickenFeedBags: 0,
+    fishFeedBags: 0,
     strawStored: 0,
+    pangasiusFry: 0,
+    carpFry: 0,
   });
 
   const [selectionInfo, setSelectionInfo] = useState<{
@@ -982,6 +994,9 @@ export default function App() {
   const unloadingTrucks = trucksList.filter((t) => t.atUnloadingZone);
   const activeUnloadingTruck =
     unloadingTrucks.find((t) => t.id === selectedTruckId) ?? unloadingTrucks[0] ?? null;
+  const seafoodTrucks = trucksList.filter((t) => t.atSeafoodPlant);
+  const activeSeafoodTruck =
+    seafoodTrucks.find((t) => t.id === selectedTruckId) ?? seafoodTrucks[0] ?? null;
 
   const getBarnStockForTruckKey = (key: TruckCargoKey): number => {
     switch (key) {
@@ -1094,11 +1109,19 @@ export default function App() {
     },
     {
       key: 'chickenFeed',
-      label: 'Cám (Phụ phẩm)',
+      label: 'Cám gà',
       unit: 'bao',
       stock: resources.chickenFeedBags,
       price: SUPPLY_PRICES.chickenFeedSell,
-      feedNote: 'Thức ăn Gà / Cá',
+      feedNote: 'Thức ăn Gà',
+    },
+    {
+      key: 'fishFeed',
+      label: 'Thức ăn nuôi cá',
+      unit: 'bao',
+      stock: resources.fishFeedBags,
+      price: SUPPLY_PRICES.fishFeedSell,
+      feedNote: 'Thức ăn Cá',
     },
     {
       key: 'flour',
@@ -1964,13 +1987,13 @@ export default function App() {
                   </button>
                 )}
                 {inspector.selectedFarmer.vehicleType === 'truck' && activeTruck && (
-                  <>
+                  <div className="grid grid-cols-3 gap-1 w-full">
                     <button
                       type="button"
                       onClick={() =>
                         engineRef.current?.driveTruckToTarget(activeTruck.id, 'loading_bay')
                       }
-                      className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer whitespace-nowrap"
+                      className="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer whitespace-nowrap"
                     >
                       Bãi hàng
                     </button>
@@ -1979,11 +2002,26 @@ export default function App() {
                       onClick={() =>
                         engineRef.current?.driveTruckToTarget(activeTruck.id, 'supermarket')
                       }
-                      className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer whitespace-nowrap"
+                      className="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer whitespace-nowrap"
                     >
                       Siêu Thị
                     </button>
-                  </>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        engineRef.current?.driveTruckToTarget(
+                          activeTruck.id,
+                          'vip_delivery',
+                          false,
+                          'seafood_plant',
+                        )
+                      }
+                      disabled={resources.farmLevel < FISH_POND_REQUIRED_LEVEL}
+                      className="px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      Thủy Sản
+                    </button>
+                  </div>
                 )}
                 {inspector.selectedFarmer.profession === 'driver' &&
                   inspector.selectedFarmer.vehicleType !== 'truck' && (
@@ -2026,7 +2064,7 @@ export default function App() {
                   </div>
                 )}
                 {inspector.selectedFarmer.profession === 'sales' && (
-                  <>
+                  <div className="flex flex-wrap gap-1.5 w-full">
                     <button
                       type="button"
                       onClick={() =>
@@ -2046,18 +2084,40 @@ export default function App() {
                       <span>
                         {inspector.selectedFarmer.taskState === 'salesVipMarketing'
                           ? 'Đang tiếp thị VIP'
-                          : 'Đi Tiếp Thị (Tìm Hợp Đồng VIP)'}
+                          : 'Tiếp Thị VIP'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        engineRef.current?.negotiateSeafoodContractWithSales(
+                          inspector.selectedFarmer!.id,
+                        )
+                      }
+                      disabled={
+                        resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                        inspector.selectedFarmer.taskState === 'salesNegotiatingSeafood' ||
+                        inspector.selectedFarmer.isOnStrike
+                      }
+                      className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-700 hover:bg-sky-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer whitespace-nowrap"
+                      title={`Đàm phán hợp đồng Thủy sản tại Nhà Máy (Mở ở Lv.${FISH_POND_REQUIRED_LEVEL})`}
+                    >
+                      <Fish className="w-3 h-3 shrink-0" />
+                      <span>
+                        {inspector.selectedFarmer.taskState === 'salesNegotiatingSeafood'
+                          ? 'Đang đàm phán...'
+                          : 'Đàm phán Thủy sản'}
                       </span>
                     </button>
                     <button
                       type="button"
                       onClick={openBarnReserveModal}
-                      className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer whitespace-nowrap"
+                      className="w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer whitespace-nowrap"
                     >
                       <Warehouse className="w-3 h-3 shrink-0" />
                       <span>Hạn mức Kho An toàn</span>
                     </button>
-                  </>
+                  </div>
                 )}
                 {(inspector.selectedFarmer.profession === 'farmer' ||
                   inspector.selectedFarmer.profession === 'worker') && (
@@ -3118,144 +3178,281 @@ export default function App() {
           </div>
 
           {barnTab === 'inventory' ? (
-            <div className="mt-3 space-y-2.5 text-xs">
-              {/* Stored Harvest & Processed Goods */}
-              <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-300 mb-1">
-                  Tồn Kho Nông Sản & Thành Phẩm
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-300">Nông sản thô</span>
-                  <span className="font-mono-num text-yellow-200 font-semibold">
-                    {resources.wheatStored} Lúa · {resources.cornStored} Ngô
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-300">Thành phẩm chuồng</span>
-                  <span className="font-mono-num text-amber-200 font-semibold">
-                    {resources.eggsStored} Trứng · {resources.milkStored} Sữa
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-300">Thủy sản (+12 EXP)</span>
-                  <span className="font-mono-num text-cyan-200 font-semibold">
-                    {resources.pangasiusStored} Cá Tra · {resources.carpStored} Cá Chép
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-300">Chế biến (75–320V)</span>
-                  <span className="font-mono-num text-orange-200 font-semibold">
-                    {resources.flourStored} Bột · {resources.breadStored} Bánh · {resources.cheeseStored}{' '}
-                    Phô mai
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-300">Thức ăn chăn nuôi</span>
-                  <span className="font-mono-num text-cyan-200">
-                    {resources.strawStored} Rơm · {resources.chickenFeedBags} Cám
-                  </span>
-                </div>
-              </div>
+            (() => {
+              const estGoodsValue =
+                resources.wheatStored * CROP_CONFIG.wheat.sellPrice +
+                resources.cornStored * CROP_CONFIG.corn.sellPrice +
+                resources.carrotStored * CROP_CONFIG.carrot.sellPrice +
+                resources.tomatoStored * CROP_CONFIG.tomato.sellPrice +
+                resources.potatoStored * CROP_CONFIG.potato.sellPrice +
+                resources.eggsStored * LIVESTOCK_CONFIG.chicken_coop.productPrice +
+                resources.milkStored * LIVESTOCK_CONFIG.cow_barn.productPrice +
+                resources.pangasiusStored * FISH_CONFIG.pangasius.marketPrice +
+                resources.carpStored * FISH_CONFIG.carp.marketPrice +
+                resources.flourStored * PROCESSING_RECIPES.flour.sellPrice +
+                resources.breadStored * PROCESSING_RECIPES.bread.sellPrice +
+                resources.cheeseStored * PROCESSING_RECIPES.cheese.sellPrice;
 
-              {/* Farm Equipment & Agricultural Supplies Inventory */}
-              <div className="p-3 rounded-lg bg-[#202c24] border border-emerald-400/25 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
-                    Trang Thiết Bị & Vật Tư Nông Nghiệp
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5">
-                  <div className="p-2 rounded-md bg-[#161f19] border border-white/10">
-                    <div className="text-[10px] text-slate-400">Hạt giống Lúa</div>
-                    <div className="font-mono-num text-sm font-bold text-lime-300">
-                      {resources.wheatSeeds}
-                    </div>
-                  </div>
-                  <div className="p-2 rounded-md bg-[#161f19] border border-white/10">
-                    <div className="text-[10px] text-slate-400">Hạt giống Ngô</div>
-                    <div className="font-mono-num text-sm font-bold text-amber-300">
-                      {resources.cornSeeds}
-                    </div>
-                  </div>
-                  <div className="p-2 rounded-md bg-[#161f19] border border-white/10">
-                    <div className="text-[10px] text-slate-400">Phân bón</div>
-                    <div className="font-mono-num text-sm font-bold text-teal-300">
-                      {resources.fertilizerBags}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 pt-1 border-t border-white/10">
-                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
-                    <div>
-                      <div className="font-medium text-slate-100">Bình tưới nước</div>
-                      <div className="text-[11px] text-slate-400">
-                        Tổng: <strong className="text-cyan-300">{resources.wateringCansTotal}</strong>
-                      </div>
-                    </div>
-                    <div className="text-right font-mono-num text-[11px]">
-                      <span className="text-emerald-300">
-                        Rảnh: {resources.wateringCansAvailable}
+              return (
+                <div className="mt-3 space-y-2.5 text-xs">
+                  {/* 1. Nông sản & Hàng thành phẩm */}
+                  <div className="p-3 rounded-lg bg-[#202c24] border border-amber-400/25 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-300">
+                        1. Nông sản & Hàng thành phẩm
                       </span>
-                      <span className="text-slate-500 mx-1">·</span>
-                      <span className="text-amber-300">
-                        Đang dùng: {resources.wateringCansInUse}
+                      <span className="font-mono-num text-[11px] text-emerald-300 font-semibold">
+                        Ước tính ~{estGoodsValue.toLocaleString('vi-VN')}V
                       </span>
                     </div>
-                  </div>
 
-                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
-                    <div>
-                      <div className="font-medium text-slate-100">Xe cút kít</div>
-                      <div className="text-[11px] text-slate-400">
-                        Tổng:{' '}
-                        <strong className="text-sky-300">
-                          {resources.wheelbarrowsOwned + resources.wheelbarrowsRented}
-                        </strong>{' '}
-                        (Sở hữu {resources.wheelbarrowsOwned} / Thuê {resources.wheelbarrowsRented})
+                    <div className="grid grid-cols-5 gap-1">
+                      {[
+                        { label: 'Lúa mì', val: resources.wheatStored, cls: 'text-yellow-200' },
+                        { label: 'Ngô', val: resources.cornStored, cls: 'text-amber-300' },
+                        { label: 'Cà rốt', val: resources.carrotStored, cls: 'text-orange-300' },
+                        { label: 'Cà chua', val: resources.tomatoStored, cls: 'text-rose-300' },
+                        { label: 'Khoai tây', val: resources.potatoStored, cls: 'text-yellow-300' },
+                      ].map((item) => (
+                        <div
+                          key={item.label}
+                          className="p-1.5 rounded bg-[#161f19] border border-white/10 text-center"
+                        >
+                          <div className="text-[10px] text-slate-400 truncate">{item.label}</div>
+                          <div className={`font-mono-num text-xs font-bold ${item.cls}`}>
+                            {item.val}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="flex items-center justify-between px-2 py-1.5 rounded bg-[#161f19] border border-white/10">
+                        <span className="text-slate-300">Trứng / Sữa</span>
+                        <span className="font-mono-num font-semibold text-amber-200">
+                          {resources.eggsStored} / {resources.milkStored}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between px-2 py-1.5 rounded bg-[#161f19] border border-white/10">
+                        <span className="text-slate-300">Bột / Bánh / Phô mai</span>
+                        <span className="font-mono-num font-semibold text-orange-200">
+                          {resources.flourStored} / {resources.breadStored} / {resources.cheeseStored}
+                        </span>
                       </div>
                     </div>
-                    <div className="text-right font-mono-num text-[11px]">
-                      <span className="text-emerald-300">Rảnh: {resources.wheelbarrowsIdle}</span>
-                      <span className="text-slate-500 mx-1">·</span>
-                      <span className="text-amber-300">Đang dùng: {resources.wheelbarrowsInUse}</span>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="p-2 rounded bg-[#161f19] border border-cyan-400/20 flex items-center justify-between gap-1">
+                        <div>
+                          <div className="text-[11px] text-slate-200">Cá Tra thương phẩm</div>
+                          {resources.reservedPangasius > 0 && (
+                            <div className="text-[10px] font-semibold text-cyan-300 font-mono-num">
+                              Khóa HĐ: {Math.min(resources.pangasiusStored, resources.reservedPangasius)}/
+                              {resources.reservedPangasius}
+                            </div>
+                          )}
+                        </div>
+                        <span className="font-mono-num text-sm font-bold text-cyan-300">
+                          {resources.pangasiusStored}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded bg-[#161f19] border border-cyan-400/20 flex items-center justify-between gap-1">
+                        <div>
+                          <div className="text-[11px] text-slate-200">Cá Chép thương phẩm</div>
+                          {resources.reservedCarp > 0 && (
+                            <div className="text-[10px] font-semibold text-orange-300 font-mono-num">
+                              Khóa HĐ: {Math.min(resources.carpStored, resources.reservedCarp)}/
+                              {resources.reservedCarp}
+                            </div>
+                          )}
+                        </div>
+                        <span className="font-mono-num text-sm font-bold text-orange-300">
+                          {resources.carpStored}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
-                    <div>
-                      <div className="font-medium text-slate-100">Máy xới đất</div>
-                      <div className="text-[11px] text-slate-400">
-                        Sở hữu <strong className="text-orange-300">{resources.tillersOwned}</strong> /
-                        Đang thuê <strong className="text-amber-300">{resources.tillersRented}</strong>
+                  {/* 2. Hạt giống & Con giống */}
+                  <div className="p-3 rounded-lg bg-[#202c24] border border-lime-400/25 space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-lime-300">
+                      2. Hạt giống & Con giống
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {[
+                        { label: 'Lúa mì', val: resources.wheatSeeds, cls: 'text-lime-300' },
+                        { label: 'Ngô', val: resources.cornSeeds, cls: 'text-amber-300' },
+                        { label: 'Cà rốt', val: resources.carrotSeeds, cls: 'text-orange-300' },
+                        { label: 'Cà chua', val: resources.tomatoSeeds, cls: 'text-rose-300' },
+                        { label: 'Khoai tây', val: resources.potatoSeeds, cls: 'text-yellow-200' },
+                      ].map((seed) => (
+                        <div
+                          key={seed.label}
+                          className="p-1.5 rounded bg-[#161f19] border border-white/10 text-center"
+                        >
+                          <div className="text-[10px] text-slate-400 truncate">{seed.label}</div>
+                          <div className={`font-mono-num text-xs font-bold ${seed.cls}`}>
+                            {seed.val}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="p-2 rounded bg-[#161f19] border border-white/10 text-center">
+                        <div className="text-[10px] text-slate-400">Đàn Gà</div>
+                        <div className="font-mono-num text-xs font-bold text-amber-300">
+                          {resources.chickenCount} con
+                        </div>
+                      </div>
+                      <div className="p-2 rounded bg-[#161f19] border border-white/10 text-center">
+                        <div className="text-[10px] text-slate-400">Đàn Bò</div>
+                        <div className="font-mono-num text-xs font-bold text-orange-300">
+                          {resources.cowCount} con
+                        </div>
+                      </div>
+                      <div className="p-2 rounded bg-[#161f19] border border-white/10 text-center">
+                        <div className="text-[10px] text-slate-400">Cá đang nuôi</div>
+                        <div className="font-mono-num text-xs font-bold text-cyan-300">
+                          {resources.fishCount} con
+                        </div>
                       </div>
                     </div>
-                    <div className="text-right font-mono-num text-[11px]">
-                      <span className="text-emerald-300">Rảnh: {resources.tillersIdle}</span>
-                      <span className="text-slate-500 mx-1">·</span>
-                      <span className="text-amber-300">Đang dùng: {resources.tillersInUse}</span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="flex items-center justify-between px-2 py-1.5 rounded bg-[#161f19] border border-cyan-400/20">
+                        <span className="text-slate-300">Cá Tra giống (Kho)</span>
+                        <span className="font-mono-num font-bold text-cyan-300">
+                          {resources.pangasiusFryStored}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between px-2 py-1.5 rounded bg-[#161f19] border border-cyan-400/20">
+                        <span className="text-slate-300">Cá Chép giống (Kho)</span>
+                        <span className="font-mono-num font-bold text-orange-300">
+                          {resources.carpFryStored}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
-                    <div>
-                      <div className="font-medium text-slate-100">Xe máy cày</div>
-                      <div className="text-[11px] text-slate-400">
-                        Sở hữu <strong className="text-emerald-300">{resources.tractorsOwned}</strong>{' '}
-                        / Đang thuê{' '}
-                        <strong className="text-amber-300">{resources.tractorsRented}</strong>
+                  {/* 3. Vật tư tiêu hao & Thức ăn */}
+                  <div className="p-3 rounded-lg bg-[#202c24] border border-teal-400/25 space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-teal-300">
+                      3. Vật tư tiêu hao & Thức ăn
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-white/10">
+                        <span className="text-slate-300">Phân bón</span>
+                        <span className="font-mono-num font-bold text-teal-300">
+                          {resources.fertilizerBags} bao
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-white/10">
+                        <span className="text-slate-300">Rơm rạ (Bò)</span>
+                        <span className="font-mono-num font-bold text-amber-200">
+                          {resources.strawStored} bó
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-white/10">
+                        <span className="text-slate-300">Cám gà</span>
+                        <span className="font-mono-num font-bold text-yellow-300">
+                          {resources.chickenFeedBags} bao
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-cyan-400/25">
+                        <span className="text-cyan-200">Thức ăn nuôi cá</span>
+                        <span className="font-mono-num font-bold text-cyan-300">
+                          {resources.fishFeedBags} bao
+                        </span>
                       </div>
                     </div>
-                    <div className="text-right font-mono-num text-[11px]">
-                      <span className="text-emerald-300">Rảnh: {resources.tractorsIdle}</span>
-                      <span className="text-slate-500 mx-1">·</span>
-                      <span className="text-amber-300">Đang dùng: {resources.tractorsInUse}</span>
+                  </div>
+
+                  {/* 4. Trang thiết bị & Phương tiện */}
+                  <div className="p-3 rounded-lg bg-[#202c24] border border-emerald-400/25 space-y-1.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+                      4. Trang thiết bị & Phương tiện
+                    </div>
+
+                    <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                      <div>
+                        <div className="font-medium text-slate-100">Bình tưới nước</div>
+                        <div className="text-[11px] text-slate-400">
+                          Tổng: <strong className="text-cyan-300">{resources.wateringCansTotal}</strong>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono-num text-[11px]">
+                        <span className="text-emerald-300">
+                          Rảnh: {resources.wateringCansAvailable}
+                        </span>
+                        <span className="text-slate-500 mx-1">·</span>
+                        <span className="text-amber-300">
+                          Đang dùng: {resources.wateringCansInUse}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                      <div>
+                        <div className="font-medium text-slate-100">Xe cút kít</div>
+                        <div className="text-[11px] text-slate-400">
+                          Tổng:{' '}
+                          <strong className="text-sky-300">
+                            {resources.wheelbarrowsOwned + resources.wheelbarrowsRented}
+                          </strong>{' '}
+                          (Sở hữu {resources.wheelbarrowsOwned} / Thuê {resources.wheelbarrowsRented})
+                        </div>
+                      </div>
+                      <div className="text-right font-mono-num text-[11px]">
+                        <span className="text-emerald-300">Rảnh: {resources.wheelbarrowsIdle}</span>
+                        <span className="text-slate-500 mx-1">·</span>
+                        <span className="text-amber-300">Đang dùng: {resources.wheelbarrowsInUse}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                      <div>
+                        <div className="font-medium text-slate-100">Máy xới đất</div>
+                        <div className="text-[11px] text-slate-400">
+                          Sở hữu <strong className="text-orange-300">{resources.tillersOwned}</strong> /
+                          Thuê <strong className="text-amber-300">{resources.tillersRented}</strong>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono-num text-[11px]">
+                        <span className="text-emerald-300">Rảnh: {resources.tillersIdle}</span>
+                        <span className="text-slate-500 mx-1">·</span>
+                        <span className="text-amber-300">Đang dùng: {resources.tillersInUse}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                      <div>
+                        <div className="font-medium text-slate-100">Xe máy cày</div>
+                        <div className="text-[11px] text-slate-400">
+                          Sở hữu <strong className="text-emerald-300">{resources.tractorsOwned}</strong>{' '}
+                          / Thuê <strong className="text-amber-300">{resources.tractorsRented}</strong>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono-num text-[11px]">
+                        <span className="text-emerald-300">Rảnh: {resources.tractorsIdle}</span>
+                        <span className="text-slate-500 mx-1">·</span>
+                        <span className="text-amber-300">Đang dùng: {resources.tractorsInUse}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-blue-400/20">
+                      <div>
+                        <div className="font-medium text-slate-100">Xe tải chở hàng</div>
+                        <div className="text-[11px] text-slate-400">
+                          Thuê & Sở hữu trong đội xe
+                        </div>
+                      </div>
+                      <div className="font-mono-num text-xs font-bold text-blue-300">
+                        {resources.truckCount} xe
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()
           ) : (
             <div className="mt-3 space-y-2.5 text-xs">
               <div className="p-2.5 rounded-lg bg-[#162326] border border-cyan-400/35 text-slate-200 leading-relaxed">
@@ -3422,11 +3619,21 @@ export default function App() {
                       className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                           <span className="font-semibold text-slate-100">{item.label}</span>
                           {item.feedNote && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-900/50 border border-amber-400/30 text-[10px] text-amber-200">
                               {item.feedNote}
+                            </span>
+                          )}
+                          {item.key === 'pangasius' && resources.reservedPangasius > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-900/60 border border-cyan-400/40 text-[10px] font-mono-num text-cyan-200">
+                              Khóa HĐ: {resources.reservedPangasius}
+                            </span>
+                          )}
+                          {item.key === 'carp' && resources.reservedCarp > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-cyan-900/60 border border-cyan-400/40 text-[10px] font-mono-num text-cyan-200">
+                              Khóa HĐ: {resources.reservedCarp}
                             </span>
                           )}
                         </div>
@@ -3693,6 +3900,35 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                <div className="pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="font-medium text-cyan-200">
+                      Thức ăn nuôi cá ({SUPPLY_PRICES.fishFeed}V/bao)
+                    </span>
+                    <span className="font-mono-num text-cyan-300">
+                      Kho: {resources.fishFeedBags} bao
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyFishFeed(1)}
+                      disabled={resources.gold < SUPPLY_PRICES.fishFeed}
+                      className="px-3 py-2 rounded-lg font-semibold bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      +1 Bao ({SUPPLY_PRICES.fishFeed}V)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyFishFeed(5)}
+                      disabled={resources.gold < SUPPLY_PRICES.fishFeed * 5}
+                      className="px-3 py-2 rounded-lg font-semibold bg-teal-700 hover:bg-teal-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      +5 Bao ({SUPPLY_PRICES.fishFeed * 5}V)
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2.5">
@@ -3941,6 +4177,9 @@ export default function App() {
 
             {/* Multi-Item Wholesale Order Cart */}
             {(() => {
+              const fishFeedWholesaleCost = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
+              const pangasiusFryWholesaleCost = Math.round(FISH_CONFIG.pangasius.fryCost * 0.8);
+              const carpFryWholesaleCost = Math.round(FISH_CONFIG.carp.fryCost * 0.8);
               const cartRows: Array<{
                 key: keyof Required<AgriSupplyOrder>;
                 label: string;
@@ -3955,7 +4194,20 @@ export default function App() {
                 { key: 'fertilizerBags', label: 'Phân bón', unitCostLabel: '8V' },
                 { key: 'wateringCans', label: 'Bình tưới', unitCostLabel: '24V' },
                 { key: 'chickenFeedBags', label: 'Cám gà', unitCostLabel: '9.6V' },
+                { key: 'fishFeedBags', label: 'Thức ăn cá', unitCostLabel: `${fishFeedWholesaleCost}V` },
                 { key: 'strawStored', label: 'Rơm rạ', unitCostLabel: '6.4V' },
+                {
+                  key: 'pangasiusFry',
+                  label: 'Cá Tra giống',
+                  unitCostLabel: `${pangasiusFryWholesaleCost}V`,
+                  requiredLevel: FISH_POND_REQUIRED_LEVEL,
+                },
+                {
+                  key: 'carpFry',
+                  label: 'Cá Chép giống',
+                  unitCostLabel: `${carpFryWholesaleCost}V`,
+                  requiredLevel: FISH_POND_REQUIRED_LEVEL,
+                },
               ];
               const totalCartQty =
                 agriCart.wheatSeeds +
@@ -3966,7 +4218,10 @@ export default function App() {
                 agriCart.fertilizerBags +
                 agriCart.wateringCans +
                 agriCart.chickenFeedBags +
-                agriCart.strawStored;
+                agriCart.fishFeedBags +
+                agriCart.strawStored +
+                agriCart.pangasiusFry +
+                agriCart.carpFry;
               const totalCartCost =
                 agriCart.wheatSeeds * 4 +
                 agriCart.cornSeeds * 12 +
@@ -3976,7 +4231,10 @@ export default function App() {
                 agriCart.fertilizerBags * 8 +
                 agriCart.wateringCans * 24 +
                 Math.round(9.6 * agriCart.chickenFeedBags) +
-                Math.round(6.4 * agriCart.strawStored);
+                fishFeedWholesaleCost * agriCart.fishFeedBags +
+                Math.round(6.4 * agriCart.strawStored) +
+                pangasiusFryWholesaleCost * agriCart.pangasiusFry +
+                carpFryWholesaleCost * agriCart.carpFry;
               const updateCart = (key: keyof Required<AgriSupplyOrder>, delta: number) => {
                 setAgriCart((prev) => ({
                   ...prev,
@@ -4067,7 +4325,10 @@ export default function App() {
                             fertilizerBags: 0,
                             wateringCans: 0,
                             chickenFeedBags: 0,
+                            fishFeedBags: 0,
                             strawStored: 0,
+                            pangasiusFry: 0,
+                            carpFry: 0,
                           })
                         }
                         className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
@@ -4091,7 +4352,10 @@ export default function App() {
                           fertilizerBags: 0,
                           wateringCans: 0,
                           chickenFeedBags: 0,
+                          fishFeedBags: 0,
                           strawStored: 0,
+                          pangasiusFry: 0,
+                          carpFry: 0,
                         });
                       }
                     }}
@@ -4366,6 +4630,84 @@ export default function App() {
                   +5 Bó rơm lẻ (32V)
                 </button>
               </div>
+            </div>
+
+            {/* Wholesale Fish Fry & Dedicated Fish Feed (-20% · Oxygen Tank Service Truck) */}
+            <div className="p-3 rounded-lg bg-[#16272c] border border-cyan-400/35 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-cyan-200">
+                  Cung Ứng Cá Giống & Thức Ăn Thủy Sản (Lv.{FISH_POND_REQUIRED_LEVEL}+ · -20%)
+                </span>
+                <span className="font-mono-num text-[11px] text-cyan-300 shrink-0">
+                  Kho: {resources.pangasiusFryStored} Tra · {resources.carpFryStored} Chép ·{' '}
+                  {resources.fishFeedBags} Cám cá
+                </span>
+              </div>
+
+              {(Object.keys(FISH_CONFIG) as FishSpecies[]).map((sp) => {
+                const cfg = FISH_CONFIG[sp];
+                const wholesaleUnit = Math.round(cfg.fryCost * 0.8);
+                const locked = resources.farmLevel < FISH_POND_REQUIRED_LEVEL;
+                return (
+                  <div
+                    key={sp}
+                    className="p-2 rounded-lg bg-[#101c20] border border-white/10 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-white">
+                        {cfg.label} giống ({wholesaleUnit}V/con)
+                      </span>
+                      <span className="font-mono-num text-[10px] text-slate-400">
+                        Giá gốc {cfg.fryCost}V · Chở xe bồn oxy ≥ 10 con
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buyFishFryWholesale(sp, 5)}
+                        disabled={locked || resources.gold < wholesaleUnit * 5}
+                        className="px-2.5 py-1.5 rounded-lg font-semibold bg-cyan-800 hover:bg-cyan-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        {locked ? `🔒 Mở Lv.${FISH_POND_REQUIRED_LEVEL}` : `+5 Sỉ (${wholesaleUnit * 5}V)`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buyFishFryWholesale(sp, 10)}
+                        disabled={locked || resources.gold < wholesaleUnit * 10}
+                        className="px-2.5 py-1.5 rounded-lg font-semibold bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        {locked
+                          ? `🔒 Mở Lv.${FISH_POND_REQUIRED_LEVEL}`
+                          : `+10 (${wholesaleUnit * 10}V · Xe oxy giao)`}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {(() => {
+                const fishFeedWholesale = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
+                return (
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyFishFeed(10, true)}
+                      disabled={resources.gold < fishFeedWholesale * 10}
+                      className="px-3 py-2 rounded-lg font-semibold bg-teal-700 hover:bg-teal-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                    >
+                      +10 Thức ăn cá ({fishFeedWholesale * 10}V · Xe giao)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.buyFishFeed(5, true)}
+                      disabled={resources.gold < fishFeedWholesale * 5}
+                      className="px-3 py-2 rounded-lg font-medium bg-[#101c20] hover:bg-teal-800/60 disabled:opacity-40 text-cyan-200 border border-white/10 cursor-pointer"
+                    >
+                      +5 Thức ăn cá lẻ ({fishFeedWholesale * 5}V)
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -5663,10 +6005,18 @@ export default function App() {
                     </div>
                   )}
                   {pond.isDug && (
-                    <div className="text-[11px] text-slate-300">
-                      Cám trong kho: <strong className="text-amber-300">{resources.chickenFeedBags} bao</strong> · Cá Tra:{' '}
-                      <strong className="text-sky-300">{resources.pangasiusStored}</strong> · Cá Chép:{' '}
-                      <strong className="text-orange-300">{resources.carpStored}</strong>
+                    <div className="text-[11px] text-slate-300 space-y-0.5">
+                      <div>
+                        Thức ăn nuôi cá:{' '}
+                        <strong className="text-cyan-300">{resources.fishFeedBags} bao</strong> · Cá
+                        giống Kho:{' '}
+                        <strong className="text-sky-300">{resources.pangasiusFryStored} Tra</strong> /{' '}
+                        <strong className="text-orange-300">{resources.carpFryStored} Chép</strong>
+                      </div>
+                      <div>
+                        Cá thành phẩm: <strong className="text-sky-300">{resources.pangasiusStored} Tra</strong>{' '}
+                        · <strong className="text-orange-300">{resources.carpStored} Chép</strong>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -5742,30 +6092,34 @@ export default function App() {
                         })}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => engineRef.current?.buyFishFry(pond.id, pond.species, 1)}
-                          disabled={
-                            pond.fishCount >= pond.maxFish ||
-                            resources.gold < FISH_CONFIG[pond.species].fryCost
-                          }
-                          className="px-3 py-2 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                        >
-                          +1 {FISH_CONFIG[pond.species].label} ({FISH_CONFIG[pond.species].fryCost}V)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => engineRef.current?.buyFishFry(pond.id, pond.species, 5)}
-                          disabled={
-                            pond.fishCount >= pond.maxFish ||
-                            resources.gold < FISH_CONFIG[pond.species].fryCost
-                          }
-                          className="px-3 py-2 rounded-lg font-semibold bg-teal-600 hover:bg-teal-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                        >
-                          +5 Cá giống
-                        </button>
-                      </div>
+                      {(() => {
+                        const storedFry =
+                          pond.species === 'pangasius'
+                            ? resources.pangasiusFryStored
+                            : resources.carpFryStored;
+                        const fryCost = FISH_CONFIG[pond.species].fryCost;
+                        const canAdd = pond.fishCount < pond.maxFish && (storedFry > 0 || resources.gold >= fryCost);
+                        return (
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.buyFishFry(pond.id, pond.species, 1)}
+                              disabled={!canAdd}
+                              className="px-3 py-2 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              +1 {FISH_CONFIG[pond.species].label} ({storedFry > 0 ? 'Kho 0V' : `${fryCost}V`})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.buyFishFry(pond.id, pond.species, 5)}
+                              disabled={!canAdd}
+                              className="px-3 py-2 rounded-lg font-semibold bg-teal-600 hover:bg-teal-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              +5 Cá giống {storedFry >= 5 ? '(Kho 0V)' : ''}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <button
@@ -5964,6 +6318,27 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        onClick={() =>
+                          engineRef.current?.driveTruckToTarget(
+                            truck.id,
+                            'vip_delivery',
+                            false,
+                            'seafood_plant',
+                          )
+                        }
+                        disabled={
+                          !truck.driverId ||
+                          truck.impounded ||
+                          resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                        }
+                        className="px-2.5 py-1.5 rounded bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                      >
+                        {resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                          ? `🔒 Thủy Sản (Lv.${FISH_POND_REQUIRED_LEVEL})`
+                          : 'Chở tới Thủy Sản (+25%)'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => {
                           engineRef.current?.selectTruckById(truck.id);
                           openShopModal('truck_loading');
@@ -5977,7 +6352,7 @@ export default function App() {
                           type="button"
                           onClick={() => engineRef.current?.returnRentedVehicle(truck.id)}
                           disabled={truck.impounded}
-                          className="px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 text-white font-semibold cursor-pointer"
+                          className="col-span-2 px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 text-white font-semibold cursor-pointer"
                         >
                           Trả xe thuê
                         </button>
@@ -5986,7 +6361,7 @@ export default function App() {
                           type="button"
                           onClick={() => engineRef.current?.driveTruckToTarget(truck.id, 'park')}
                           disabled={!truck.driverId || truck.impounded}
-                          className="px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-slate-100 font-semibold cursor-pointer"
+                          className="col-span-2 px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-slate-100 font-semibold cursor-pointer"
                         >
                           Đậu về bãi xe
                         </button>
@@ -6064,14 +6439,18 @@ export default function App() {
                             ? 'text-emerald-300'
                             : activeTruck.atUnloadingZone
                               ? 'text-sky-300'
-                              : 'text-amber-300'
+                              : activeTruck.atSeafoodPlant
+                                ? 'text-cyan-300'
+                                : 'text-amber-300'
                         }
                       >
                         {activeTruck.atLoadingBay
                           ? 'Đang ở Bãi Bốc Hàng'
                           : activeTruck.atUnloadingZone
                             ? 'Đang ở Bến Siêu Thị'
-                            : 'Đang trên bãi / đường nhựa'}
+                            : activeTruck.atSeafoodPlant
+                              ? 'Đang ở Bến Thủy Sản'
+                              : 'Đang trên bãi / đường nhựa'}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400">
@@ -6102,7 +6481,7 @@ export default function App() {
                   </button>
                 )}
 
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
@@ -6122,6 +6501,25 @@ export default function App() {
                     className="px-2 py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
                   >
                     Chở tới Siêu Thị
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.driveTruckToTarget(
+                        activeTruck.id,
+                        'vip_delivery',
+                        false,
+                        'seafood_plant',
+                      )
+                    }
+                    disabled={
+                      !activeTruck.driverId ||
+                      activeTruck.impounded ||
+                      resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                    }
+                    className="px-2 py-1.5 rounded bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                  >
+                    Chở tới Thủy Sản
                   </button>
                   <button
                     type="button"
@@ -6547,7 +6945,9 @@ export default function App() {
 
               <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
                 {contracts.filter((contract) =>
-                  contractsTab === 'vip' ? contract.isVip : !contract.isVip,
+                  contractsTab === 'vip'
+                    ? contract.isVip
+                    : !contract.isVip && contract.targetArea !== 'seafood_plant',
                 ).length === 0 ? (
                   <div className="p-4 rounded-lg bg-[#202c24] border border-white/10 text-center text-slate-400">
                     {contractsTab === 'vip'
@@ -6557,7 +6957,9 @@ export default function App() {
                 ) : (
                   contracts
                     .filter((contract) =>
-                      contractsTab === 'vip' ? contract.isVip : !contract.isVip,
+                      contractsTab === 'vip'
+                        ? contract.isVip
+                        : !contract.isVip && contract.targetArea !== 'seafood_plant',
                     )
                     .map((contract) => (
                     <div
@@ -6698,6 +7100,398 @@ export default function App() {
                     </div>
                     ))
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Seafood Processing Plant Modal (Nhà Máy Chế Biến Thủy Sản — B2B Lô Lớn +25% & Thưởng +15%) */}
+      {activeShop === 'seafood_plant' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[820px] max-w-[95vw] rounded-xl bg-[#142026]/96 border border-cyan-400/45 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2">
+              <Fish className="w-4 h-4 text-cyan-400" />
+              <h2 className="text-sm font-semibold text-white">
+                Nhà Máy Chế Biến Thủy Sản (Thu Mua Giá Sỉ +25% & Hợp Đồng Lô Lớn)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+            <div className="mt-3 flex items-start gap-2 p-3 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-200 text-xs">
+              <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+              <div>
+                <div className="font-semibold">
+                  Nhà Máy Thủy Sản mở khóa ở Trang trại Lv.{FISH_POND_REQUIRED_LEVEL}
+                </div>
+                <div className="text-[11px] text-amber-100/80 mt-0.5">
+                  Hiện tại: Lv.{resources.farmLevel}. Thu hoạch nông sản & thủy sản để đạt Lv.
+                  {FISH_POND_REQUIRED_LEVEL} mở khóa thu mua sỉ & hợp đồng xuất khẩu!
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {/* Left Column: River Pier Wholesale Bay (+25% vs Chợ Quê) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="font-semibold text-cyan-300 uppercase tracking-wide text-[11px]">
+                  Bến Xe Cảng Sông (+{Math.round((SEAFOOD_WHOLESALE_MULTIPLIER - 1) * 100)}% giá sỉ)
+                </h3>
+                <span className="font-mono-num text-[11px] text-slate-300">
+                  Kho: {resources.pangasiusStored} Tra · {resources.carpStored} Chép
+                </span>
+              </div>
+
+              {!activeSeafoodTruck ? (
+                <div className="p-3 rounded-lg bg-[#1a2930] border border-white/10 space-y-2">
+                  <p className="text-slate-300 leading-relaxed">
+                    Chưa có Xe Tải nào đậu tại <strong>Sân Bãi Nhà Máy Thủy Sản</strong>. Xếp cá
+                    thành phẩm lên Xe Tải tại Nhà Kho rồi lái tới đây để bán sỉ{' '}
+                    <strong className="text-cyan-300">+25%</strong> và giao hợp đồng lô lớn!
+                  </p>
+                  {trucksList.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {trucksList.map((t, i) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.driveTruckToTarget(
+                              t.id,
+                              'vip_delivery',
+                              false,
+                              'seafood_plant',
+                            )
+                          }
+                          disabled={
+                            !t.driverId ||
+                            t.impounded ||
+                            resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                        >
+                          Điều Xe Tải #{i + 1} ({t.totalCargo ?? 0}/20 hàng) tới Nhà Máy Thủy Sản
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openShopModal('transport_company');
+                        engineRef.current?.focusTransport();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
+                    >
+                      Thuê / Mua Xe Tải tại Công ty Vận Tải
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg bg-[#1a2930] border border-cyan-400/35 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">
+                      {activeSeafoodTruck.name} tại Bến Thủy Sản
+                    </span>
+                    <span className="font-mono-num text-amber-300 font-bold">
+                      {activeSeafoodTruck.totalCargo ?? 0}/20 kiện
+                    </span>
+                  </div>
+
+                  {(['pangasius', 'carp'] as FishSpecies[]).every(
+                    (sp) => (activeSeafoodTruck.truckCargo?.[sp] ?? 0) <= 0,
+                  ) ? (
+                    <div className="p-2.5 rounded bg-[#121e24] text-slate-300 space-y-2">
+                      <div>Không còn cá trên thùng xe (hoặc đã tự động giao hết cho Hợp đồng).</div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.driveTruckToTarget(
+                            activeSeafoodTruck.id,
+                            'loading_bay',
+                          )
+                        }
+                        className="w-full px-3 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                      >
+                        Quay về Bãi Bốc Hàng lấy thêm cá
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-1.5">
+                        {(['pangasius', 'carp'] as FishSpecies[]).map((sp) => {
+                          const qty = activeSeafoodTruck.truckCargo?.[sp] ?? 0;
+                          if (qty <= 0) return null;
+                          const cfg = FISH_CONFIG[sp];
+                          const wholesalePrice = Math.round(
+                            cfg.marketPrice * SEAFOOD_WHOLESALE_MULTIPLIER,
+                          );
+                          return (
+                            <div
+                              key={sp}
+                              className="p-2 rounded bg-[#121e24] border border-white/10 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-slate-100">
+                                  {cfg.label}: <span className="text-amber-300">{qty} con</span>
+                                </span>
+                                <span className="font-mono-num text-cyan-300 font-semibold">
+                                  {wholesalePrice}V/con{' '}
+                                  <span className="text-[10px] text-slate-400 line-through">
+                                    {cfg.marketPrice}V
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    engineRef.current?.sellSeafoodTruckItem(
+                                      activeSeafoodTruck.id,
+                                      sp,
+                                      1,
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded bg-[#1b2b33] hover:bg-cyan-700 text-white border border-white/10 cursor-pointer"
+                                >
+                                  Bán 1
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    engineRef.current?.sellSeafoodTruckItem(
+                                      activeSeafoodTruck.id,
+                                      sp,
+                                      5,
+                                    )
+                                  }
+                                  disabled={qty < 5}
+                                  className="px-2 py-1 rounded bg-[#1b2b33] hover:bg-cyan-700 disabled:opacity-40 text-white border border-white/10 cursor-pointer"
+                                >
+                                  Bán 5
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    engineRef.current?.sellSeafoodTruckItem(
+                                      activeSeafoodTruck.id,
+                                      sp,
+                                      qty,
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded bg-cyan-700 hover:bg-cyan-600 text-white font-semibold cursor-pointer"
+                                >
+                                  Bán hết
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          engineRef.current?.sellAllSeafoodTruckFish(activeSeafoodTruck.id)
+                        }
+                        className="w-full px-4 py-2.5 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer"
+                      >
+                        Bán Toàn Bộ Cá Trên Xe (+25% Giá Sỉ)
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Wholesale Price Comparison */}
+              <div className="p-2.5 rounded-lg bg-[#162329] border border-white/10 space-y-1.5">
+                <div className="text-[11px] font-semibold text-cyan-200">
+                  Bảng Giá Thu Mua Thủy Sản (+25% so với Chợ Quê)
+                </div>
+                {(Object.keys(FISH_CONFIG) as FishSpecies[]).map((sp) => {
+                  const cfg = FISH_CONFIG[sp];
+                  const wholesalePrice = Math.round(cfg.marketPrice * SEAFOOD_WHOLESALE_MULTIPLIER);
+                  return (
+                    <div key={sp} className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-200">{cfg.label} thương phẩm</span>
+                      <span className="font-mono-num text-cyan-300 font-semibold">
+                        {wholesalePrice}V/con{' '}
+                        <span className="text-slate-500 font-normal">
+                          (Chợ {cfg.marketPrice}V)
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+                <div className="text-[10px] text-emerald-300 pt-1 border-t border-white/10">
+                  Thưởng lô lớn +{Math.round(SEAFOOD_LARGE_LOT_BONUS * 100)}% khi giao hợp đồng từ{' '}
+                  {SEAFOOD_LARGE_LOT_MIN_QTY} con trở lên!
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Bulk Seafood B2B Contracts */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="font-semibold text-amber-300 uppercase tracking-wide text-[11px]">
+                  Hợp Đồng Thu Mua Lô Lớn
+                </h3>
+                <span className="text-[11px] text-slate-400">Khóa cá trong Kho · Sales giao</span>
+              </div>
+
+              {(resources.reservedPangasius > 0 || resources.reservedCarp > 0) && (
+                <div className="p-2 rounded-lg bg-cyan-950/60 border border-cyan-400/35 text-[11px] text-cyan-200 flex items-center justify-between">
+                  <span>Cá đang khóa cho Hợp đồng:</span>
+                  <span className="font-mono-num font-bold">
+                    {resources.reservedPangasius} Tra · {resources.reservedCarp} Chép
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
+                {(() => {
+                  const seafoodContracts = contracts.filter(
+                    (c) => c.targetArea === 'seafood_plant',
+                  );
+                  if (seafoodContracts.length === 0) {
+                    return (
+                      <div className="p-4 rounded-lg bg-[#1a2930] border border-white/10 text-center text-slate-400">
+                        {resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                          ? `Mở khóa hợp đồng thủy sản khi trang trại đạt Lv.${FISH_POND_REQUIRED_LEVEL}.`
+                          : 'Chưa có hợp đồng lô mới — Đợi đầu ngày tiếp theo hoặc cử Sales đàm phán!'}
+                      </div>
+                    );
+                  }
+                  return seafoodContracts.map((contract) => {
+                    const totalRequired = contract.requirements.reduce(
+                      (s, r) => s + r.required,
+                      0,
+                    );
+                    const isLargeLot = totalRequired >= SEAFOOD_LARGE_LOT_MIN_QTY;
+                    return (
+                      <div
+                        key={contract.id}
+                        className={`p-3 rounded-lg border space-y-2 ${
+                          contract.completed
+                            ? 'bg-[#172b20] border-emerald-400/50'
+                            : contract.acceptedBySales
+                              ? 'bg-[#162d36] border-cyan-400/50'
+                              : 'bg-[#1a2930] border-white/10'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap font-semibold text-white">
+                              {contract.completed && (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              )}
+                              <span>
+                                {contract.code}: {contract.title}
+                              </span>
+                              {contract.acceptedBySales && !contract.completed && (
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-900/70 border border-cyan-400/50 text-[10px] font-semibold text-cyan-200">
+                                  Đã ký & Khóa cá
+                                </span>
+                              )}
+                              {isLargeLot && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-900/70 border border-emerald-400/50 text-[10px] font-semibold text-emerald-200">
+                                  Lô lớn +15%
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              {contract.completed
+                                ? 'Đã giao đủ lô & nhận thưởng!'
+                                : `Thời hạn còn: ${contract.daysRemaining} ngày`}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-amber-900/60 border border-amber-400/40 font-mono-num font-bold text-amber-300 shrink-0">
+                            +{contract.bonusGold}V
+                          </span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          {contract.requirements.map((req) => {
+                            const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
+                            const pct = Math.min(
+                              100,
+                              Math.round((req.delivered / Math.max(1, req.required)) * 100),
+                            );
+                            const stock = getStoredContractItem(resources, req.item);
+                            return (
+                              <div key={req.item} className="space-y-1">
+                                <div className="flex justify-between text-[11px]">
+                                  <span className="text-slate-200">
+                                    {def?.label ?? req.item}{' '}
+                                    <span className="text-slate-400">(Kho: {stock})</span>
+                                  </span>
+                                  <span
+                                    className={`font-mono-num font-semibold ${
+                                      req.delivered >= req.required
+                                        ? 'text-emerald-300'
+                                        : 'text-cyan-200'
+                                    }`}
+                                  >
+                                    {req.delivered} / {req.required} con
+                                  </span>
+                                </div>
+                                <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                  <div
+                                    className={`h-full transition-all duration-200 ${
+                                      req.delivered >= req.required
+                                        ? 'bg-emerald-400'
+                                        : 'bg-cyan-400'
+                                    }`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {!contract.completed && !contract.acceptedBySales && (
+                          <div className="grid grid-cols-2 gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.signSeafoodContract(contract.id)}
+                              disabled={resources.farmLevel < FISH_POND_REQUIRED_LEVEL}
+                              className="px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              Ký hợp đồng (Khóa cá)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                engineRef.current?.negotiateSeafoodContractWithSales(
+                                  undefined,
+                                  contract.id,
+                                )
+                              }
+                              disabled={
+                                resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                                resources.staffCounts.sales === 0
+                              }
+                              className="px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-sky-700 hover:bg-sky-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                            >
+                              Cử Sales đàm phán
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
           </div>
@@ -7200,6 +7994,36 @@ export default function App() {
             <span>Siêu Thị</span>
             {resources.farmLevel < 4 && (
               <span className="text-[10px] font-mono-num text-amber-300">Lv.4</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              openShopModal('seafood_plant');
+              engineRef.current?.focusSeafoodPlant();
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                ? 'bg-white/[0.02] hover:bg-white/10 text-slate-400 border-white/10'
+                : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+            title={
+              resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                ? `Mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL}`
+                : 'Tới Nhà Máy Chế Biến Thủy Sản'
+            }
+          >
+            {resources.farmLevel < FISH_POND_REQUIRED_LEVEL ? (
+              <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Fish className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            )}
+            <span>Thủy sản</span>
+            {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+              <span className="text-[10px] font-mono-num text-amber-300">
+                Lv.{FISH_POND_REQUIRED_LEVEL}
+              </span>
             )}
           </button>
 

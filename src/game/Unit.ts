@@ -922,6 +922,7 @@ export interface WorldBridge {
   getTaxOffice(): Building;
   getTransportCompany(): Building;
   getSupermarket(): Building;
+  getSeafoodPlant(): Building;
   getWaterPond(): WaterPond;
   getRestArea(): RestArea;
   getGold(): number;
@@ -942,6 +943,7 @@ export interface WorldBridge {
     wateringCans: number;
     wheelbarrows: number;
     chickenFeedBags: number;
+    fishFeedBags: number;
     strawStored: number;
   };
   getManagerInventorySnapshot(excludeManagerId?: string): {
@@ -954,6 +956,7 @@ export interface WorldBridge {
     wateringCansTotal: number;
     wheelbarrowsTotal: number;
     chickenFeedBags: number;
+    fishFeedBags: number;
     strawStored: number;
     pendingWheatSeeds: number;
     pendingCornSeeds: number;
@@ -964,6 +967,7 @@ export interface WorldBridge {
     pendingWateringCans: number;
     pendingWheelbarrows: number;
     pendingChickenFeedBags: number;
+    pendingFishFeedBags: number;
     pendingStrawStored: number;
   };
   getManagerPatrolPoints(zone?: ManagerZone): THREE.Vector3[];
@@ -984,6 +988,10 @@ export interface WorldBridge {
   refundSalesBundleToBarn(bundle: Partial<Record<MarketSellItemKey, number>>): void;
   tryCoordinateSalesContract(salesUnit: import('./Farmer').Farmer): {
     status: 'none' | 'waiting' | 'coordinating' | 'dispatched';
+    contractCode?: string;
+  };
+  completeSalesSeafoodNegotiation(salesUnit: import('./Farmer').Farmer): {
+    status: 'signed' | 'failed';
     contractCode?: string;
   };
   getVipMarketingPoints(): THREE.Vector3[];

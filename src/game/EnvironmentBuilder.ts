@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EAST_ROAD, EAST_TOWN_BAYS } from './EastTownLayout';
+import { EAST_ROAD, EAST_TOWN_BAYS, SEAFOOD_ROAD_SPUR } from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 
 /**
@@ -211,6 +211,27 @@ export class EnvironmentBuilder {
     highwayMesh.receiveShadow = true;
     scene.add(highwayMesh);
 
+    // Asphalt spur road branching south from East Highway (x=100, z=-0.5) to Seafood Processing Plant bay (z=11.5)
+    const spurLength = SEAFOOD_ROAD_SPUR.endZ - SEAFOOD_ROAD_SPUR.startZ;
+    const spurCenterZ = (SEAFOOD_ROAD_SPUR.startZ + SEAFOOD_ROAD_SPUR.endZ) / 2;
+    const spurMat = highwayMat.clone();
+    spurMat.map = asphaltTex.clone();
+    spurMat.map.repeat.set(2, 1);
+    spurMat.map.needsUpdate = true;
+    const spurPlaneGeo = new THREE.PlaneGeometry(spurLength, SEAFOOD_ROAD_SPUR.width);
+    spurPlaneGeo.rotateX(-Math.PI / 2);
+    const spurPlane = new THREE.Mesh(spurPlaneGeo, spurMat);
+    spurPlane.rotation.y = -Math.PI / 2;
+    spurPlane.position.set(SEAFOOD_ROAD_SPUR.x, 0.041, spurCenterZ);
+    spurPlane.receiveShadow = true;
+    scene.add(spurPlane);
+
+    [-1.68, 1.68].forEach((offsetX) => {
+      const spurCurb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, spurLength - 1.5), curbMat);
+      spurCurb.position.set(SEAFOOD_ROAD_SPUR.x + offsetX, 0.04, spurCenterZ + 0.6);
+      scene.add(spurCurb);
+    });
+
     // Concrete road shoulders (split north curb at x=47.4..51.6 for Agri-Center Service Truck apron)
     [
       [31.075, 32.65],
@@ -352,6 +373,20 @@ export class EnvironmentBuilder {
     svcBoard.position.set(47.2, 1.95, -6.3);
     scene.add(svcPost, svcBoard);
 
+    // Seafood Plant Dock Apron Signpost
+    const seafoodBayPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.0, 8), postMat);
+    seafoodBayPost.position.set(95.8, 1.0, 10.6);
+    seafoodBayPost.castShadow = true;
+    const seafoodBayBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 0.58, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('BẾN THỦY SẢN', '#0c4a6e', '#38bdf8'),
+        roughness: 0.45,
+      }),
+    );
+    seafoodBayBoard.position.set(95.8, 2.02, 10.6);
+    scene.add(seafoodBayPost, seafoodBayBoard);
+
     // Register Truck-allowed asphalt cells in A* NavigationGrid
     if (navGrid) {
       navGrid.markTruckRoadRect(
@@ -359,6 +394,12 @@ export class EnvironmentBuilder {
         EAST_ROAD.centerZ,
         roadLength,
         EAST_ROAD.width,
+      );
+      navGrid.markTruckRoadRect(
+        SEAFOOD_ROAD_SPUR.x,
+        spurCenterZ,
+        SEAFOOD_ROAD_SPUR.width,
+        spurLength + 1.6,
       );
       navGrid.markTruckRoadRect(12.5, -0.5, 5.0, 3.0);
       navGrid.markTruckRoadRect(52.0, 2.2, 10.0, 4.4);
@@ -513,6 +554,58 @@ export class EnvironmentBuilder {
       scene.add(bridge);
       navGrid?.markWalkableRect(x, 22.8, 3.4, 5.4);
     }
+
+    // Extended Eastward & Southeast River segments reaching Seafood Processing Plant waterfront
+    const buildCanalSegment = (cx: number, cz: number, length: number, waterWidth: number, angleY = 0) => {
+      const seg = new THREE.Group();
+      seg.position.set(cx, 0, cz);
+      seg.rotation.y = angleY;
+
+      const segWater = new THREE.Mesh(new THREE.BoxGeometry(length, 0.08, waterWidth), waterMat);
+      segWater.position.y = 0.04;
+      segWater.receiveShadow = true;
+      seg.add(segWater);
+
+      const nBank = new THREE.Mesh(new THREE.BoxGeometry(length + 0.6, 0.24, 0.48), bankMat);
+      nBank.position.set(0, 0.12, -waterWidth / 2 - 0.2);
+      nBank.castShadow = true;
+      nBank.receiveShadow = true;
+
+      const sBank = new THREE.Mesh(new THREE.BoxGeometry(length + 0.6, 0.24, 0.48), bankMat);
+      sBank.position.set(0, 0.12, waterWidth / 2 + 0.2);
+      sBank.castShadow = true;
+      sBank.receiveShadow = true;
+      seg.add(nBank, sBank);
+
+      for (let rx = -length / 2 + 3; rx <= length / 2 - 3; rx += 6) {
+        const reed = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.72, 5), reedMat);
+        reed.position.set(rx, 0.36, -waterWidth / 2 + 0.15);
+        seg.add(reed);
+      }
+
+      scene.add(seg);
+    };
+
+    // Segment B: x=42..85 at z=22.8
+    buildCanalSegment(63.5, 22.8, 43.0, 3.8, 0);
+    navGrid?.markRectObstacle(63.5, 22.8, 43.4, 4.6);
+
+    // Segment C: Southeast diagonal bend from (84.2, 22.8) to (94.2, 26.2)
+    const bendDx = 94.2 - 84.2;
+    const bendDz = 26.2 - 22.8;
+    const bendLen = Math.hypot(bendDx, bendDz) + 1.2;
+    const bendAngle = -Math.atan2(bendDz, bendDx);
+    buildCanalSegment(89.2, 24.5, bendLen, 4.0, bendAngle);
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      const bx = 84.2 + bendDx * t;
+      const bz = 22.8 + bendDz * t;
+      navGrid?.markRectObstacle(bx, bz, 2.2, 4.6);
+    }
+
+    // Segment D: Wide Southeast riverfront channel (x=93.5..126, z=26.2) directly behind Seafood Plant pier
+    buildCanalSegment(109.75, 26.2, 32.5, 4.4, 0);
+    navGrid?.markRectObstacle(109.75, 26.2, 32.8, 5.2);
   }
 
   private static buildRoadMarkers(scene: THREE.Scene, navGrid?: NavigationGrid): void {
