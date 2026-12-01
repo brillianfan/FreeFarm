@@ -6,7 +6,14 @@ export type PenLevel = 1 | 2 | 3 | 4;
 export type FishSpecies = 'pangasius' | 'carp';
 export type ProcessingLineType = 'windmill' | 'bakery' | 'cheese_factory';
 export type ProcessingRecipeId = 'flour' | 'bread' | 'cheese';
-export type ProfessionType = 'farmer' | 'worker' | 'driver' | 'accountant' | 'manager' | 'sales';
+export type ProfessionType =
+  | 'farmer'
+  | 'worker'
+  | 'driver'
+  | 'accountant'
+  | 'manager'
+  | 'sales'
+  | 'fish_manager';
 export type ManagerZone = 'crops' | 'livestock' | 'aquaculture_factory';
 export const MANAGER_ZONE_ORDER: ManagerZone[] = ['crops', 'livestock', 'aquaculture_factory'];
 export const MANAGER_ZONE_LABELS: Record<ManagerZone, string> = {
@@ -16,6 +23,7 @@ export const MANAGER_ZONE_LABELS: Record<ManagerZone, string> = {
 };
 export const MANAGER_MAX_COUNT = 3;
 export const SALES_MAX_COUNT = 2;
+export const FISH_MANAGER_MAX_COUNT = 1;
 export const SALES_LEVEL_THRESHOLDS = [0, 1500, 4500, 10000, 20000] as const;
 export const SALES_COMMISSION_RATE = 0.02;
 
@@ -56,8 +64,10 @@ export type MarketSellItemKey =
   | 'eggs'
   | 'milk'
   | 'straw'
+  | 'freshGrass'
   | 'chickenFeed'
   | 'fishFeed'
+  | 'specialFishFeed'
   | 'flour'
   | 'bread'
   | 'cheese'
@@ -189,14 +199,16 @@ export const SEAFOOD_LARGE_LOT_MIN_QTY = 25;
 export type ReserveLimits = Record<MarketSellItemKey, number>;
 
 export const DEFAULT_RESERVE_LIMITS: ReserveLimits = {
-  wheat: 10,
+  wheat: 15,
   corn: 15,
   carrot: 0,
   tomato: 0,
   potato: 0,
   straw: 20,
-  chickenFeed: 10,
+  freshGrass: 10,
+  chickenFeed: 0,
   fishFeed: 10,
+  specialFishFeed: 5,
   eggs: 0,
   milk: 0,
   flour: 0,
@@ -212,14 +224,15 @@ export const RESERVE_LIMIT_ITEMS: Array<{
   unit: string;
   hint: string;
 }> = [
-  { key: 'wheat', label: 'Lúa mì', unit: 'bó', hint: 'Xay bột mì' },
+  { key: 'wheat', label: 'Lúa mì', unit: 'bó', hint: 'Xay bột / Nuôi Gà' },
   { key: 'corn', label: 'Ngô', unit: 'bắp', hint: 'Thức ăn Gà' },
   { key: 'carrot', label: 'Cà rốt', unit: 'củ', hint: 'Nông sản' },
   { key: 'tomato', label: 'Cà chua', unit: 'quả', hint: 'Nông sản' },
   { key: 'potato', label: 'Khoai tây', unit: 'củ', hint: 'Nông sản' },
   { key: 'straw', label: 'Rơm rạ', unit: 'bó', hint: 'Thức ăn Bò' },
-  { key: 'chickenFeed', label: 'Cám gà', unit: 'bao', hint: 'Thức ăn Gà' },
-  { key: 'fishFeed', label: 'Thức ăn nuôi cá', unit: 'bao', hint: 'Nuôi Ao Cá' },
+  { key: 'freshGrass', label: 'Cỏ tươi', unit: 'bó', hint: 'Thức ăn Bò (Đồng cỏ)' },
+  { key: 'fishFeed', label: 'Cám nuôi cá', unit: 'bao', hint: 'Nuôi Ao Cá' },
+  { key: 'specialFishFeed', label: 'Thức ăn cá chuyên biệt', unit: 'bao', hint: 'Nuôi Cá (+50% tốc độ)' },
   { key: 'eggs', label: 'Trứng gà', unit: 'vỉ', hint: 'Làm Bánh mì' },
   { key: 'milk', label: 'Sữa bò', unit: 'thùng', hint: 'Làm Phô mai' },
   { key: 'flour', label: 'Bột mì', unit: 'bao', hint: 'Làm Bánh mì' },
@@ -441,7 +454,7 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 150,
     dailyWage: 35,
     hatDesc: 'Sơ mi trắng · Cà vạt · Sổ ghi chép',
-    roleDesc: 'Phụ trách tuần tra từng khu vực (Trồng trọt / Chăn nuôi / Ao & Xưởng), tự mua bổ sung 200% vật tư thiếu (giữ quỹ lương ≥ 200V) · Tối đa 3 người',
+    roleDesc: 'Tuần tra từng khu vực, tự mua bổ sung 200% vật tư thiếu & tự gọi Thú y khi chuồng bệnh (giữ quỹ lương ≥ 200V) · Tối đa 3 người',
   },
   sales: {
     label: 'Nhân viên bán hàng',
@@ -449,6 +462,13 @@ export const PROFESSION_CONFIG: Record<
     dailyWage: 24,
     hatDesc: 'Sơ mi trắng · Thẻ nhân viên · Bảng kẹp hồ sơ',
     roleDesc: 'Tự bán hàng dư vượt hạn mức an toàn ra Chợ Quê & tự chốt/giao Hợp đồng Siêu Thị (từ Lv.4) · Tối đa 2 người',
+  },
+  fish_manager: {
+    label: 'Quản Lý Vùng Nuôi Cá',
+    brokerageFee: 160,
+    dailyWage: 36,
+    hatDesc: 'Mũ tai bèo / bảo hộ xanh biển',
+    roleDesc: 'Tuần tra 6 Ao Cá phía Nam, gửi báo cáo đề xuất mua cá giống khi ao sạch trống, trực tiếp mua & thả giống xuống ao (Lv.6+)',
   },
 };
 
@@ -550,7 +570,7 @@ export const LIVESTOCK_CONFIG: Record<
     productName: 'Vỉ trứng',
     productPrice: 35,
     produceDuration: 120.0, // 2 phút
-    feedLabel: 'Cám / Ngô',
+    feedLabel: 'Lúa mì / Ngô',
   },
   cow_barn: {
     label: 'Chuồng Bò',
@@ -560,7 +580,7 @@ export const LIVESTOCK_CONFIG: Record<
     productName: 'Thùng sữa',
     productPrice: 90,
     produceDuration: 120.0, // 2 phút
-    feedLabel: 'Rơm rạ',
+    feedLabel: 'Rơm rạ / Cỏ tươi',
   },
 };
 
@@ -606,8 +626,11 @@ export const SUPPLY_PRICES = {
   chickenFeedSell: 8,
   fishFeed: 16,
   fishFeedSell: 11,
+  specialFishFeed: 26,
+  specialFishFeedSell: 18,
   straw: 8,
   strawSell: 5,
+  freshGrassSell: 8,
   farmer: 30,
   wheelbarrow: VEHICLE_CONFIG.wheelbarrow.buyPrice,
   wheelbarrowRentDaily: VEHICLE_CONFIG.wheelbarrow.rentDaily,
@@ -690,7 +713,7 @@ export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   3: 'Tối đa 6 ô đất (+1 ô), mở khóa Cà chua, Chuồng Bò, Thú y & Nhân viên bán hàng',
   4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến, Công nhân xưởng, Tài xế, Vận tải & Siêu Thị',
   5: 'Tối đa 8 ô đất (+1 ô), mở khóa Khoai tây',
-  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 6 Lô Ao Cá ở phía Nam & Nhà Máy Chế Biến Thủy Sản',
+  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 6 Lô Ao Cá, Nhà Máy Thủy Sản & Quản Lý Vùng Nuôi Cá',
   7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
   8: 'Tối đa 11 ô đất (+1 ô), tối ưu chuỗi cung ứng liên hoàn',
   9: 'Tối đa 12 ô đất (+1 ô), tiệm cận quy hoạch trang trại tối đa',
@@ -859,6 +882,19 @@ export interface ExpansionLotSummary {
   buyPrice: number;
 }
 
+export interface FishFryProposal {
+  id: string;
+  pondId: string;
+  pondLabel: string;
+  species: FishSpecies;
+  quantity: number;
+  unitCost: number;
+  totalCost: number;
+  managerId: string;
+  managerName: string;
+  status: 'pending' | 'approved' | 'buying' | 'stocking';
+}
+
 export interface AgriSupplyOrder {
   wheatSeeds?: number;
   cornSeeds?: number;
@@ -869,6 +905,7 @@ export interface AgriSupplyOrder {
   wateringCans?: number;
   chickenFeedBags?: number;
   fishFeedBags?: number;
+  specialFishFeedBags?: number;
   strawStored?: number;
   pangasiusFry?: number;
   carpFry?: number;
@@ -902,8 +939,10 @@ export interface GameResources {
   wateringCansInUse: number;
   fertilizerBags: number;
   strawStored: number;
+  freshGrassStored: number;
   chickenFeedBags: number;
   fishFeedBags: number;
+  specialFishFeedBags: number;
   wheatStored: number;
   cornStored: number;
   carrotStored: number;
@@ -920,6 +959,7 @@ export interface GameResources {
   carpFryStored: number;
   reservedPangasius: number;
   reservedCarp: number;
+  fishFryProposals: FishFryProposal[];
   chickenCount: number;
   cowCount: number;
   fishCount: number;
@@ -1111,6 +1151,8 @@ export interface FishPondSummary {
   digCost: number;
   species: FishSpecies;
   fishCount: number;
+  stockedCount: number;
+  specialFeedActive: boolean;
   maxFish: number;
   needsFeed: boolean;
   readyToHarvest: boolean;
@@ -1171,8 +1213,12 @@ export interface SavedFarmerData {
   carryingWaste?: boolean;
   carryingEggs?: number;
   carryingMilk?: number;
+  carryingFreshGrass?: boolean;
+  carryingPenFeedKind?: 'wheat' | 'corn' | 'straw' | 'freshGrass' | null;
   carryingFishSpecies?: FishSpecies | null;
   carryingFishCount?: number;
+  carryingFishStockedCount?: number;
+  carryingFishSurvivalPct?: number;
   holdingPondCleanTool?: boolean;
   carryingFrySpecies?: FishSpecies | null;
   carryingFryCount?: number;
@@ -1182,6 +1228,8 @@ export interface SavedFarmerData {
   managerZone?: ManagerZone;
   managerPendingOrder?: AgriSupplyOrder | null;
   managerPendingWheelbarrows?: number;
+  fishManagerPatrolIdx?: number;
+  fishManagerProposalPondId?: string | null;
   salesCarryBundle?: Partial<Record<MarketSellItemKey, number>> | null;
   salesActiveContractId?: string | null;
   salesVipMarketingRemaining?: number;
@@ -1203,6 +1251,9 @@ export interface SavedLeavingFarmerData {
   carryingCrop: CropType | null;
   carryingPenFeed: boolean;
   carryingPenFeedType: PenType | null;
+  carryingPenFeedKind?: 'wheat' | 'corn' | 'straw' | 'freshGrass' | null;
+  carryingFreshGrass?: boolean;
+  carryingFishFeedKind?: 'standard' | 'special' | null;
   holdingShovel: boolean;
   holdingHoe: boolean;
   carryingWaste: boolean;
@@ -1290,6 +1341,8 @@ export interface SavedFishPondData {
   feedCount?: number;
   species: FishSpecies;
   fishCount: number;
+  stockedCount?: number;
+  specialFeedActive?: boolean;
   needsFeed: boolean;
   readyToHarvest: boolean;
   growthTimer: number;
@@ -1313,7 +1366,7 @@ export interface SavedExpansionLotData {
 }
 
 export interface SavedGameState {
-  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22;
+  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23;
   savedAt: number;
   farmXp?: number;
   reserveLimits?: Partial<ReserveLimits>;
@@ -1327,8 +1380,11 @@ export interface SavedGameState {
   wateringCansTotal: number;
   fertilizerBags: number;
   strawStored: number;
+  freshGrassStored?: number;
   chickenFeedBags: number;
   fishFeedBags?: number;
+  specialFishFeedBags?: number;
+  fishFryProposals?: FishFryProposal[];
   wheatStored: number;
   cornStored: number;
   carrotStored?: number;

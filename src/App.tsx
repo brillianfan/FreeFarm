@@ -70,6 +70,7 @@ import {
   FinanceSummary,
   FISH_CONFIG,
   FISH_LOT_RENT_DAILY,
+  FISH_MANAGER_MAX_COUNT,
   FISH_POND_DIG_COST,
   FISH_POND_REQUIRED_LEVEL,
   FishPondSummary,
@@ -177,6 +178,7 @@ const PROFESSION_ORDER: ProfessionType[] = [
   'accountant',
   'sales',
   'manager',
+  'fish_manager',
 ];
 
 function ProfessionHatIcon({ profession }: { profession: ProfessionType }) {
@@ -273,6 +275,26 @@ function ProfessionHatIcon({ profession }: { profession: ProfessionType }) {
       </span>
     );
   }
+  if (profession === 'fish_manager') {
+    // Sky-blue bucket / safety hat (Mũ xanh nước biển)
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400/50 shrink-0"
+        title="Mũ xanh nước biển · Áo ghile thủy sản"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M6 13a6 6 0 0112 0H6z"
+            fill="#0284c7"
+            stroke="#38bdf8"
+            strokeWidth="1.5"
+          />
+          <path d="M3.5 14h17l-1.5 2H5l-1.5-2z" fill="#0ea5e9" stroke="#7dd3fc" strokeWidth="1.2" />
+          <circle cx="12" cy="10" r="1.4" fill="#e0f2fe" />
+        </svg>
+      </span>
+    );
+  }
   // Accountant: Gray suit / glasses badge
   return (
     <span
@@ -309,8 +331,10 @@ export default function App() {
     wateringCansInUse: 0,
     fertilizerBags: 10,
     strawStored: 0,
+    freshGrassStored: 0,
     chickenFeedBags: 0,
     fishFeedBags: 0,
+    specialFishFeedBags: 0,
     wheatStored: 0,
     cornStored: 0,
     carrotStored: 0,
@@ -327,11 +351,20 @@ export default function App() {
     carpFryStored: 0,
     reservedPangasius: 0,
     reservedCarp: 0,
+    fishFryProposals: [],
     chickenCount: 0,
     cowCount: 0,
     fishCount: 0,
     farmerCount: 1,
-    staffCounts: { farmer: 1, worker: 0, driver: 0, accountant: 0, manager: 0, sales: 0 },
+    staffCounts: {
+      farmer: 1,
+      worker: 0,
+      driver: 0,
+      accountant: 0,
+      manager: 0,
+      sales: 0,
+      fish_manager: 0,
+    },
     vehicleCount: 1,
     wheelbarrowsOwned: 1,
     wheelbarrowsRented: 0,
@@ -510,8 +543,10 @@ export default function App() {
     eggs: 1,
     milk: 1,
     straw: 1,
+    freshGrass: 1,
     chickenFeed: 1,
     fishFeed: 1,
+    specialFishFeed: 1,
     flour: 1,
     bread: 1,
     cheese: 1,
@@ -528,6 +563,7 @@ export default function App() {
     wateringCans: 0,
     chickenFeedBags: 0,
     fishFeedBags: 0,
+    specialFishFeedBags: 0,
     strawStored: 0,
     pangasiusFry: 0,
     carpFry: 0,
@@ -1107,6 +1143,7 @@ export default function App() {
       unit: 'bó',
       stock: resources.wheatStored,
       price: CROP_CONFIG.wheat.sellPrice,
+      feedNote: 'Bột / Thức ăn Gà',
     },
     {
       key: 'corn',
@@ -1174,13 +1211,24 @@ export default function App() {
       feedNote: 'Thức ăn Bò',
     },
     {
-      key: 'chickenFeed',
-      label: 'Cám gà',
-      unit: 'bao',
-      stock: resources.chickenFeedBags,
-      price: SUPPLY_PRICES.chickenFeedSell,
-      feedNote: 'Thức ăn Gà',
+      key: 'freshGrass',
+      label: 'Cỏ tươi',
+      unit: 'bó',
+      stock: resources.freshGrassStored,
+      price: SUPPLY_PRICES.freshGrassSell,
+      feedNote: 'Thức ăn Bò',
     },
+    ...(resources.chickenFeedBags > 0
+      ? [
+          {
+            key: 'chickenFeed' as MarketSellItemKey,
+            label: 'Cám gà (Tồn cũ)',
+            unit: 'bao',
+            stock: resources.chickenFeedBags,
+            price: SUPPLY_PRICES.chickenFeedSell,
+          },
+        ]
+      : []),
     {
       key: 'fishFeed',
       label: 'Thức ăn nuôi cá',
@@ -1188,6 +1236,14 @@ export default function App() {
       stock: resources.fishFeedBags,
       price: SUPPLY_PRICES.fishFeedSell,
       feedNote: 'Thức ăn Cá',
+    },
+    {
+      key: 'specialFishFeed',
+      label: 'Thức ăn cá chuyên biệt',
+      unit: 'bao',
+      stock: resources.specialFishFeedBags,
+      price: SUPPLY_PRICES.specialFishFeedSell,
+      feedNote: 'Cá 1.5x',
     },
     {
       key: 'flour',
@@ -1357,6 +1413,7 @@ export default function App() {
             resources.bankDefaulted ||
             resources.taxOwed > 0 ||
             resources.salesLogisticsAlert ||
+            (resources.fishFryProposals?.length ?? 0) > 0 ||
             (resources.bankDebt > 0 && resources.bankMaxDaysElapsed >= 2)) && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
               {resources.isOnStrike && (
@@ -1485,6 +1542,63 @@ export default function App() {
                   </button>
                 </div>
               )}
+
+              {(resources.fishFryProposals ?? []).map((proposal) => (
+                <div
+                  key={proposal.id}
+                  className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0d2838]/94 backdrop-blur-md border border-sky-400/60 shadow-lg text-xs"
+                >
+                  <Fish className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  <span className="text-sky-100 font-semibold">
+                    Đề xuất cá giống · {proposal.pondLabel} ({proposal.managerName}):{' '}
+                    <span className="font-mono-num text-cyan-200">{proposal.quantity} con</span>
+                  </span>
+
+                  <div className="inline-flex rounded overflow-hidden border border-sky-400/40">
+                    {(['pangasius', 'carp'] as FishSpecies[]).map((sp) => (
+                      <button
+                        key={sp}
+                        type="button"
+                        disabled={proposal.status !== 'pending'}
+                        onClick={() =>
+                          engineRef.current?.setFishFryProposalSpecies(proposal.id, sp)
+                        }
+                        className={`px-2 py-0.5 text-[11px] font-semibold cursor-pointer disabled:cursor-default ${
+                          proposal.species === sp
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-[#091c28] text-slate-300 hover:bg-sky-900/60'
+                        }`}
+                      >
+                        {FISH_CONFIG[sp].label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {proposal.status === 'pending' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.approveFishFryProposal(proposal.id)}
+                        disabled={resources.gold < proposal.totalCost}
+                        className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold font-mono-num cursor-pointer whitespace-nowrap"
+                      >
+                        Duyệt mua ({proposal.totalCost}V)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.dismissFishFryProposal(proposal.id)}
+                        className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold cursor-pointer whitespace-nowrap"
+                      >
+                        Từ chối
+                      </button>
+                    </>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-emerald-300 whitespace-nowrap">
+                      Đang đi mua & thả cá giống...
+                    </span>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -2478,8 +2592,8 @@ export default function App() {
                       : 'Bấm Mở Ao Cá để thuê/mua & đào ao'}
                 </div>
                 {inspector.selectedFishPond.isDug && (
-                  <div className="flex items-center justify-between text-[10px] font-mono-num text-cyan-200">
-                    <span>
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num text-cyan-200">
+                    <span className="truncate">
                       {inspector.selectedFishPond.pondStage === 'needs_clean'
                         ? 'GĐ 1/4: Cần vệ sinh ao'
                         : inspector.selectedFishPond.pondStage === 'ready_to_stock'
@@ -2487,10 +2601,20 @@ export default function App() {
                           : inspector.selectedFishPond.pondStage === 'growing'
                             ? `GĐ 3/4: Đã cho ăn ${inspector.selectedFishPond.feedCount}/${inspector.selectedFishPond.maxFeedings}`
                             : 'GĐ 4/4: Sẵn sàng thu hoạch'}
+                      {inspector.selectedFishPond.stockedCount > 0
+                        ? ` · Thả ${inspector.selectedFishPond.stockedCount}`
+                        : ''}
                     </span>
-                    {inspector.selectedFishPond.waterDirty && (
-                      <span className="text-amber-300 font-semibold">Nước đục</span>
-                    )}
+                    <span className="flex items-center gap-1 shrink-0">
+                      {inspector.selectedFishPond.specialFeedActive && (
+                        <span className="px-1 py-0.5 rounded bg-sky-700/80 border border-sky-300/50 text-sky-100 font-semibold">
+                          1.5x
+                        </span>
+                      )}
+                      {inspector.selectedFishPond.waterDirty && (
+                        <span className="text-amber-300 font-semibold">Nước đục</span>
+                      )}
+                    </span>
                   </div>
                 )}
               </div>
@@ -3513,18 +3637,32 @@ export default function App() {
                           {resources.strawStored} bó
                         </span>
                       </div>
-                      <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-white/10">
-                        <span className="text-slate-300">Cám gà</span>
-                        <span className="font-mono-num font-bold text-yellow-300">
-                          {resources.chickenFeedBags} bao
+                      <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-emerald-400/25">
+                        <span className="text-emerald-200">Cỏ tươi (Bò)</span>
+                        <span className="font-mono-num font-bold text-emerald-300">
+                          {resources.freshGrassStored} bó
                         </span>
                       </div>
                       <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-cyan-400/25">
-                        <span className="text-cyan-200">Thức ăn nuôi cá</span>
+                        <span className="text-cyan-200">Cám nuôi cá</span>
                         <span className="font-mono-num font-bold text-cyan-300">
                           {resources.fishFeedBags} bao
                         </span>
                       </div>
+                      <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-sky-400/30 col-span-2">
+                        <span className="text-sky-200">Thức ăn cá chuyên biệt (1.5x)</span>
+                        <span className="font-mono-num font-bold text-sky-300">
+                          {resources.specialFishFeedBags} bao
+                        </span>
+                      </div>
+                      {resources.chickenFeedBags > 0 && (
+                        <div className="flex items-center justify-between p-2 rounded bg-[#161f19] border border-white/10 col-span-2">
+                          <span className="text-slate-400">Cám gà (Tồn cũ)</span>
+                          <span className="font-mono-num font-bold text-yellow-300">
+                            {resources.chickenFeedBags} bao
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -3717,7 +3855,7 @@ export default function App() {
 
               <div className="flex items-center justify-between pt-1">
                 <span className="text-[11px] text-slate-400">
-                  Mặc định: 10 Lúa, 15 Ngô, 20 Rơm, 10 Cám
+                  Mặc định: 15 Lúa, 15 Ngô, 20 Rơm, 10 Cỏ, 10 Cám cá, 5 Cá chuyên biệt
                 </span>
                 <button
                   type="button"
@@ -3762,7 +3900,9 @@ export default function App() {
                 <h3 className="font-semibold text-amber-300 uppercase tracking-wide text-[11px]">
                   Bán Nông Sản & Phụ Phẩm
                 </h3>
-                <span className="text-[11px] text-slate-400">Giữ lại Rơm, Ngô, Cám cho vật nuôi</span>
+                <span className="text-[11px] text-slate-400">
+                  Giữ lại Lúa/Ngô (Gà), Rơm/Cỏ (Bò), Cám cá
+                </span>
               </div>
 
               <div className="space-y-2 max-h-[58vh] overflow-y-auto pr-1">
@@ -4039,58 +4179,92 @@ export default function App() {
                 </div>
 
                 <div className="pt-2 border-t border-white/10">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="font-medium text-slate-100">Cám gà (12V) & Rơm khô (8V)</span>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-medium text-slate-100">Rơm khô cho Bò (8V/bó)</span>
                     <span className="font-mono-num text-amber-200">
-                      {resources.chickenFeedBags} Cám · {resources.strawStored} Rơm
+                      {resources.strawStored} Rơm · {resources.freshGrassStored} Cỏ tươi
                     </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 mb-1.5">
+                    Gà ăn Lúa mì hoặc Ngô · Bò ăn Rơm hoặc Nông dân tự cắt Cỏ tươi
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => engineRef.current?.buyChickenFeed(5)}
-                      disabled={resources.gold < 60}
-                      className="px-3 py-2 rounded-lg font-semibold bg-yellow-700 hover:bg-yellow-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      onClick={() => engineRef.current?.buyStraw(1)}
+                      disabled={resources.gold < SUPPLY_PRICES.straw}
+                      className="px-3 py-2 rounded-lg font-semibold bg-amber-800 hover:bg-amber-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                     >
-                      +5 Cám gà (60V)
+                      +1 Bó rơm ({SUPPLY_PRICES.straw}V)
                     </button>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.buyStraw(5)}
-                      disabled={resources.gold < 40}
+                      disabled={resources.gold < SUPPLY_PRICES.straw * 5}
                       className="px-3 py-2 rounded-lg font-semibold bg-amber-700 hover:bg-amber-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                     >
-                      +5 Bó rơm (40V)
+                      +5 Bó rơm ({SUPPLY_PRICES.straw * 5}V)
                     </button>
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-white/10">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="font-medium text-cyan-200">
-                      Thức ăn nuôi cá ({SUPPLY_PRICES.fishFeed}V/bao)
-                    </span>
-                    <span className="font-mono-num text-cyan-300">
-                      Kho: {resources.fishFeedBags} bao
-                    </span>
+                <div className="pt-2 border-t border-white/10 space-y-2">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="font-medium text-cyan-200">
+                        Thức ăn nuôi cá ({SUPPLY_PRICES.fishFeed}V/bao)
+                      </span>
+                      <span className="font-mono-num text-cyan-300">
+                        Kho: {resources.fishFeedBags} bao
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buyFishFeed(1)}
+                        disabled={resources.gold < SUPPLY_PRICES.fishFeed}
+                        className="px-3 py-2 rounded-lg font-semibold bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +1 Bao ({SUPPLY_PRICES.fishFeed}V)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buyFishFeed(5)}
+                        disabled={resources.gold < SUPPLY_PRICES.fishFeed * 5}
+                        className="px-3 py-2 rounded-lg font-semibold bg-teal-700 hover:bg-teal-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +5 Bao ({SUPPLY_PRICES.fishFeed * 5}V)
+                      </button>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.buyFishFeed(1)}
-                      disabled={resources.gold < SUPPLY_PRICES.fishFeed}
-                      className="px-3 py-2 rounded-lg font-semibold bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                    >
-                      +1 Bao ({SUPPLY_PRICES.fishFeed}V)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.buyFishFeed(5)}
-                      disabled={resources.gold < SUPPLY_PRICES.fishFeed * 5}
-                      className="px-3 py-2 rounded-lg font-semibold bg-teal-700 hover:bg-teal-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                    >
-                      +5 Bao ({SUPPLY_PRICES.fishFeed * 5}V)
-                    </button>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="font-medium text-sky-200">
+                        Thức ăn cá chuyên biệt ({SUPPLY_PRICES.specialFishFeed}V · 1.5x)
+                      </span>
+                      <span className="font-mono-num text-sky-300">
+                        Kho: {resources.specialFishFeedBags} bao
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buySpecialFishFeed(1)}
+                        disabled={resources.gold < SUPPLY_PRICES.specialFishFeed}
+                        className="px-3 py-2 rounded-lg font-semibold bg-sky-700 hover:bg-sky-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +1 Chuyên biệt ({SUPPLY_PRICES.specialFishFeed}V)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buySpecialFishFeed(5)}
+                        disabled={resources.gold < SUPPLY_PRICES.specialFishFeed * 5}
+                        className="px-3 py-2 rounded-lg font-semibold bg-blue-700 hover:bg-blue-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +5 Chuyên biệt ({SUPPLY_PRICES.specialFishFeed * 5}V)
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -4172,7 +4346,8 @@ export default function App() {
               const count = resources.staffCounts[prof] ?? 0;
               const isManagerCapped = prof === 'manager' && count >= MANAGER_MAX_COUNT;
               const isSalesCapped = prof === 'sales' && count >= SALES_MAX_COUNT;
-              const isCapped = isManagerCapped || isSalesCapped;
+              const isFishManagerCapped = prof === 'fish_manager' && count >= FISH_MANAGER_MAX_COUNT;
+              const isCapped = isManagerCapped || isSalesCapped || isFishManagerCapped;
               const requiredLevel =
                 prof === 'manager'
                   ? 2
@@ -4180,7 +4355,9 @@ export default function App() {
                     ? 3
                     : prof === 'worker' || prof === 'driver'
                       ? 4
-                      : 1;
+                      : prof === 'fish_manager'
+                        ? FISH_POND_REQUIRED_LEVEL
+                        : 1;
               const requiredExp =
                 requiredLevel === 2
                   ? 100
@@ -4188,7 +4365,9 @@ export default function App() {
                     ? 350
                     : requiredLevel === 4
                       ? 800
-                      : 0;
+                      : requiredLevel === 6
+                        ? 3000
+                        : 0;
               const isLevelLocked = resources.farmLevel < requiredLevel;
               const offer =
                 prof === 'farmer' || prof === 'worker' ? hireCandidates[prof] : null;
@@ -4220,7 +4399,9 @@ export default function App() {
                               ? `/${MANAGER_MAX_COUNT}`
                               : prof === 'sales'
                                 ? `/${SALES_MAX_COUNT}`
-                                : ''}
+                                : prof === 'fish_manager'
+                                  ? `/${FISH_MANAGER_MAX_COUNT}`
+                                  : ''}
                             )
                           </span>
                           {offer && !isLevelLocked && (
@@ -4288,9 +4469,11 @@ export default function App() {
                           ? `Đã tuyển đủ ${MANAGER_MAX_COUNT}/${MANAGER_MAX_COUNT} Quản lý trang trại`
                           : isSalesCapped
                             ? `Đã tuyển đủ ${SALES_MAX_COUNT}/${SALES_MAX_COUNT} Nhân viên bán hàng`
-                            : offer
-                              ? `Tuyển ${cfg.label} Lv.${offer.level} (Phí ${brokerageFee}V)`
-                              : `Tuyển ${cfg.label} (Phí môi giới ${brokerageFee}V)`}
+                            : isFishManagerCapped
+                              ? `Đã tuyển đủ ${FISH_MANAGER_MAX_COUNT}/${FISH_MANAGER_MAX_COUNT} Quản lý vùng nuôi cá`
+                              : offer
+                                ? `Tuyển ${cfg.label} Lv.${offer.level} (Phí ${brokerageFee}V)`
+                                : `Tuyển ${cfg.label} (Phí môi giới ${brokerageFee}V)`}
                     </span>
                   </button>
                 </div>
@@ -4342,6 +4525,7 @@ export default function App() {
             {/* Multi-Item Wholesale Order Cart */}
             {(() => {
               const fishFeedWholesaleCost = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
+              const specialFishFeedWholesaleCost = Math.round(SUPPLY_PRICES.specialFishFeed * 0.8);
               const pangasiusFryWholesaleCost = Math.round(FISH_CONFIG.pangasius.fryCost * 0.8);
               const carpFryWholesaleCost = Math.round(FISH_CONFIG.carp.fryCost * 0.8);
               const cartRows: Array<{
@@ -4357,9 +4541,14 @@ export default function App() {
                 { key: 'potatoSeeds', label: 'Hạt Khoai tây', unitCostLabel: '72V', requiredLevel: 5 },
                 { key: 'fertilizerBags', label: 'Phân bón', unitCostLabel: '8V' },
                 { key: 'wateringCans', label: 'Bình tưới', unitCostLabel: '24V' },
-                { key: 'chickenFeedBags', label: 'Cám gà', unitCostLabel: '9.6V' },
-                { key: 'fishFeedBags', label: 'Thức ăn cá', unitCostLabel: `${fishFeedWholesaleCost}V` },
                 { key: 'strawStored', label: 'Rơm rạ', unitCostLabel: '6.4V' },
+                { key: 'fishFeedBags', label: 'Thức ăn cá', unitCostLabel: `${fishFeedWholesaleCost}V` },
+                {
+                  key: 'specialFishFeedBags',
+                  label: 'Cá chuyên biệt',
+                  unitCostLabel: `${specialFishFeedWholesaleCost}V`,
+                  requiredLevel: FISH_POND_REQUIRED_LEVEL,
+                },
                 {
                   key: 'pangasiusFry',
                   label: 'Cá Tra giống',
@@ -4381,8 +4570,8 @@ export default function App() {
                 agriCart.potatoSeeds +
                 agriCart.fertilizerBags +
                 agriCart.wateringCans +
-                agriCart.chickenFeedBags +
                 agriCart.fishFeedBags +
+                agriCart.specialFishFeedBags +
                 agriCart.strawStored +
                 agriCart.pangasiusFry +
                 agriCart.carpFry;
@@ -4394,8 +4583,8 @@ export default function App() {
                 agriCart.potatoSeeds * 72 +
                 agriCart.fertilizerBags * 8 +
                 agriCart.wateringCans * 24 +
-                Math.round(9.6 * agriCart.chickenFeedBags) +
                 fishFeedWholesaleCost * agriCart.fishFeedBags +
+                specialFishFeedWholesaleCost * agriCart.specialFishFeedBags +
                 Math.round(6.4 * agriCart.strawStored) +
                 pangasiusFryWholesaleCost * agriCart.pangasiusFry +
                 carpFryWholesaleCost * agriCart.carpFry;
@@ -4490,6 +4679,7 @@ export default function App() {
                             wateringCans: 0,
                             chickenFeedBags: 0,
                             fishFeedBags: 0,
+                            specialFishFeedBags: 0,
                             strawStored: 0,
                             pangasiusFry: 0,
                             carpFry: 0,
@@ -4517,6 +4707,7 @@ export default function App() {
                           wateringCans: 0,
                           chickenFeedBags: 0,
                           fishFeedBags: 0,
+                          specialFishFeedBags: 0,
                           strawStored: 0,
                           pangasiusFry: 0,
                           carpFry: 0,
@@ -4763,27 +4954,11 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.buyChickenFeed(10, true)}
-                  disabled={resources.gold < 96}
-                  className="px-3 py-2 rounded-lg font-semibold bg-yellow-700 hover:bg-yellow-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                >
-                  +10 Cám gà (96V · Xe giao)
-                </button>
-                <button
-                  type="button"
                   onClick={() => engineRef.current?.buyStraw(10, true)}
                   disabled={resources.gold < 64}
                   className="px-3 py-2 rounded-lg font-semibold bg-amber-800 hover:bg-amber-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                 >
                   +10 Bó rơm (64V · Xe giao)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.buyChickenFeed(5, true)}
-                  disabled={resources.gold < 48}
-                  className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-yellow-800/60 disabled:opacity-40 text-yellow-200 border border-white/10 cursor-pointer"
-                >
-                  +5 Cám gà lẻ (48V)
                 </button>
                 <button
                   type="button"
@@ -4794,17 +4969,21 @@ export default function App() {
                   +5 Bó rơm lẻ (32V)
                 </button>
               </div>
+              <div className="text-[11px] text-slate-400">
+                Gà ăn <strong>Lúa mì / Ngô</strong> · Bò ăn <strong>Rơm rạ</strong> hoặc Nông dân tự cắt{' '}
+                <strong>Cỏ tươi</strong> tại Đồng Cỏ.
+              </div>
             </div>
 
             {/* Wholesale Fish Fry & Dedicated Fish Feed (-20% · Oxygen Tank Service Truck) */}
             <div className="p-3 rounded-lg bg-[#16272c] border border-cyan-400/35 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-semibold text-cyan-200">
                   Cung Ứng Cá Giống & Thức Ăn Thủy Sản (Lv.{FISH_POND_REQUIRED_LEVEL}+ · -20%)
                 </span>
                 <span className="font-mono-num text-[11px] text-cyan-300 shrink-0">
                   Kho: {resources.pangasiusFryStored} Tra · {resources.carpFryStored} Chép ·{' '}
-                  {resources.fishFeedBags} Cám cá
+                  {resources.fishFeedBags} Cám · {resources.specialFishFeedBags} Chuyên biệt
                 </span>
               </div>
 
@@ -4851,24 +5030,45 @@ export default function App() {
 
               {(() => {
                 const fishFeedWholesale = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
+                const specialFishFeedWholesale = Math.round(SUPPLY_PRICES.specialFishFeed * 0.8);
                 return (
-                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.buyFishFeed(10, true)}
-                      disabled={resources.gold < fishFeedWholesale * 10}
-                      className="px-3 py-2 rounded-lg font-semibold bg-teal-700 hover:bg-teal-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                    >
-                      +10 Thức ăn cá ({fishFeedWholesale * 10}V · Xe giao)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => engineRef.current?.buyFishFeed(5, true)}
-                      disabled={resources.gold < fishFeedWholesale * 5}
-                      className="px-3 py-2 rounded-lg font-medium bg-[#101c20] hover:bg-teal-800/60 disabled:opacity-40 text-cyan-200 border border-white/10 cursor-pointer"
-                    >
-                      +5 Thức ăn cá lẻ ({fishFeedWholesale * 5}V)
-                    </button>
+                  <div className="space-y-1.5 pt-1 border-t border-white/10">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buyFishFeed(10, true)}
+                        disabled={resources.gold < fishFeedWholesale * 10}
+                        className="px-3 py-2 rounded-lg font-semibold bg-teal-700 hover:bg-teal-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +10 Thức ăn cá ({fishFeedWholesale * 10}V · Xe giao)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buyFishFeed(5, true)}
+                        disabled={resources.gold < fishFeedWholesale * 5}
+                        className="px-3 py-2 rounded-lg font-medium bg-[#101c20] hover:bg-teal-800/60 disabled:opacity-40 text-cyan-200 border border-white/10 cursor-pointer"
+                      >
+                        +5 Thức ăn cá lẻ ({fishFeedWholesale * 5}V)
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buySpecialFishFeed(10, true)}
+                        disabled={resources.gold < specialFishFeedWholesale * 10}
+                        className="px-3 py-2 rounded-lg font-semibold bg-sky-700 hover:bg-sky-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      >
+                        +10 Cá chuyên biệt ({specialFishFeedWholesale * 10}V · Xe)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.buySpecialFishFeed(5, true)}
+                        disabled={resources.gold < specialFishFeedWholesale * 5}
+                        className="px-3 py-2 rounded-lg font-medium bg-[#101c20] hover:bg-sky-800/60 disabled:opacity-40 text-sky-200 border border-sky-400/20 cursor-pointer"
+                      >
+                        +5 Cá chuyên biệt ({specialFishFeedWholesale * 5}V)
+                      </button>
+                    </div>
                   </div>
                 );
               })()}
@@ -6204,17 +6404,32 @@ export default function App() {
                           Vệ sinh ao ngay (Làm sạch & khử bùn)
                         </button>
                       )}
-                      <div className="text-[11px] text-slate-300 space-y-0.5">
+                      <div className="text-[11px] text-slate-300 space-y-1">
                         <div>
-                          Thức ăn nuôi cá:{' '}
+                          Cám cá:{' '}
                           <strong className="text-cyan-300">{resources.fishFeedBags} bao</strong> · Cá
-                          giống Kho:{' '}
+                          chuyên biệt (1.5x):{' '}
+                          <strong className="text-sky-300">{resources.specialFishFeedBags} bao</strong>
+                        </div>
+                        <div>
+                          Cá giống Kho:{' '}
                           <strong className="text-sky-300">{resources.pangasiusFryStored} Tra</strong> /{' '}
                           <strong className="text-orange-300">{resources.carpFryStored} Chép</strong>
                         </div>
-                        <div>
-                          Cá thành phẩm: <strong className="text-sky-300">{resources.pangasiusStored} Tra</strong>{' '}
-                          · <strong className="text-orange-300">{resources.carpStored} Chép</strong>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span>
+                            Cá thành phẩm:{' '}
+                            <strong className="text-sky-300">{resources.pangasiusStored} Tra</strong> ·{' '}
+                            <strong className="text-orange-300">{resources.carpStored} Chép</strong>
+                          </span>
+                          {pond.specialFeedActive && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-800/80 border border-sky-400/50 text-[10px] font-semibold text-sky-100">
+                              Đang tăng tốc 1.5x
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          Tỷ lệ sống tự nhiên khi thu hoạch: <strong>80%–90%</strong> lượng thả (85%–90% nếu dùng cám chuyên biệt).
                         </div>
                       </div>
                     </>
@@ -7920,10 +8135,10 @@ export default function App() {
                       Nông Dân (Nón lá)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      Thực hiện quy trình tự động <strong>5 bước trồng trọt</strong> (Xới đất →
-                      Gieo hạt → Tưới nước → Bón phân → Thu hoạch bằng xe cút kít), chăm sóc Gà/Bò
-                      và nuôi <strong>Cá 4 bước</strong> (Vệ sinh ao → Thả giống → Cho ăn 4 lần →
-                      Thu hoạch). Sau mỗi vụ tự nghỉ ngơi 1 phút rồi làm tiếp.
+                      Thực hiện <strong>5 bước trồng trọt</strong> (Xới → Gieo → Tưới → Bón → Thu hoạch),
+                      cho <strong>Gà ăn Lúa mì/Ngô</strong>, cho <strong>Bò ăn Rơm hoặc tự cắt Cỏ tươi</strong> tại
+                      Đồng Cỏ, và nuôi <strong>Cá 4 bước</strong> (Vệ sinh ao → Thả giống → Cho ăn → Thu hoạch
+                      đạt 80%–90% lượng thả).
                     </p>
                   </div>
 
@@ -7963,10 +8178,21 @@ export default function App() {
                       Quản Lý & Nhân Viên Bán Hàng (Sales)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      <strong>Quản lý</strong> tự động đi kiểm tra và mua bù{' '}
-                      <strong>200%</strong> vật tư thiếu hụt. <strong>Sales</strong> tự chốt hợp
-                      đồng, điều phối tối đa <strong>2 xe tải song song</strong> cho đơn hàng lớn và
-                      tiếp thị săn Hợp đồng VIP.
+                      <strong>Quản lý</strong> tự mua bù <strong>200%</strong> vật tư thiếu hụt và{' '}
+                      <strong>tự gọi Thú y</strong> khi chuồng bệnh (luôn giữ quỹ lương ≥ 200V).{' '}
+                      <strong>Sales</strong> tự chốt hợp đồng, điều phối tối đa{' '}
+                      <strong>2 xe tải song song</strong> và săn Hợp đồng VIP.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-sky-400/35 space-y-1 sm:col-span-2">
+                    <div className="font-bold text-sky-300">
+                      Quản Lý Vùng Nuôi Cá (Mũ xanh biển · Mở ở Lv.6)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      Chuyên trách tuần tra cụm Ao Cá phía Nam: tự động lấy cá giống từ Nhà Kho thả vào
+                      ao đã vệ sinh, hoặc gửi <strong>Báo cáo đề xuất mua cá giống</strong> lên màn hình để
+                      Ông chủ duyệt mua và thả giống trực tiếp giúp Nông dân tập trung cho ăn & thu hoạch.
                     </p>
                   </div>
                 </div>

@@ -2,11 +2,17 @@ import * as THREE from 'three';
 import { BARN_LOADING_BAY, EAST_ROAD, EAST_TOWN_BAYS, SEAFOOD_ROAD_SPUR } from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 
+export const PASTURE_ZONE = {
+  x: -29.0,
+  z: 15.8,
+  width: 14.0,
+  depth: 7.0,
+} as const;
+
 /**
  * EnvironmentBuilder - Builds the expanded grass terrain extending North & East
- * covering the Farmyard, Livestock Pens, Water Pond, Dirt Roads, Rural Market,
- * and the 3 new Service Centers (Labor, Agri-Service, Veterinary), while marking
- * static obstacle cells on the 1x1 A* NavigationGrid.
+ * covering the Farmyard, Livestock Pens, Pasture Meadow, Water Pond, Dirt Roads, Rural Market,
+ * and the Service Centers, while marking static obstacle cells on the 1x1 A* NavigationGrid.
  */
 export class EnvironmentBuilder {
   public static build(
@@ -107,11 +113,152 @@ export class EnvironmentBuilder {
     addRoadStrip(14.5, 30.0, 3.2, 43.6, 0.026);
     addRoadStrip(28.0, 30.0, 3.2, 43.6, 0.026);
     this.buildAsphaltHighwayAndBays(scene, maxAnisotropy, navGrid);
+    this.buildPastureZone(scene, maxAnisotropy, navGrid);
     this.buildSouthCanal(scene, navGrid);
     this.buildWoodenFences(scene, navGrid);
     this.buildRoadMarkers(scene, navGrid);
 
     return groundMesh;
+  }
+
+  private static buildPastureZone(
+    scene: THREE.Scene,
+    maxAnisotropy: number,
+    navGrid?: NavigationGrid,
+  ): void {
+    const { x: cx, z: cz, width, depth } = PASTURE_ZONE;
+
+    // Connecting dirt walkway from West Livestock Boulevard (z=-0.2) down gap (x=-15.3) to Pasture east gate
+    const roadTex = this.createDirtRoadTexture(maxAnisotropy);
+    const walkwayMat = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      roughness: 0.95,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const addWalkStrip = (wx: number, wz: number, w: number, d: number) => {
+      const geo = new THREE.PlaneGeometry(w, d);
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, walkwayMat);
+      mesh.position.set(wx, 0.025, wz);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    };
+    addWalkStrip(-15.3, 7.8, 2.0, 16.8);
+    addWalkStrip(-19.0, cz, 7.0, 2.6);
+
+    // Rich lush pasture meadow texture
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#3f8f38';
+    ctx.fillRect(0, 0, 256, 256);
+    const greens = ['#4da844', '#2f7a2d', '#65c452', '#52b246', '#7bd65f'];
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = greens[i % greens.length];
+      const gx = Math.abs((Math.sin(i * 19.31) * 28471.3) % 1) * 256;
+      const gy = Math.abs((Math.sin(i * 63.17) * 41293.7) % 1) * 256;
+      ctx.fillRect(gx, gy, 3 + (i % 5), 2 + (i % 4));
+    }
+    const pastureTex = new THREE.CanvasTexture(canvas);
+    pastureTex.wrapS = THREE.RepeatWrapping;
+    pastureTex.wrapT = THREE.RepeatWrapping;
+    pastureTex.repeat.set(4, 2);
+    pastureTex.colorSpace = THREE.SRGBColorSpace;
+    pastureTex.anisotropy = maxAnisotropy;
+
+    const meadowGeo = new THREE.PlaneGeometry(width, depth);
+    meadowGeo.rotateX(-Math.PI / 2);
+    const meadowMat = new THREE.MeshStandardMaterial({
+      map: pastureTex,
+      roughness: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const meadowMesh = new THREE.Mesh(meadowGeo, meadowMat);
+    meadowMesh.position.set(cx, 0.032, cz);
+    meadowMesh.receiveShadow = true;
+    scene.add(meadowMesh);
+
+    // Decorative low grass tufts & small clovers scattered across the pasture (non-blocking)
+    const tuftMat1 = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.85 });
+    const tuftMat2 = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85 });
+    const tuftGeo = new THREE.ConeGeometry(0.11, 0.36, 5);
+    for (let i = 0; i < 36; i++) {
+      const fx = Math.abs((Math.sin(i * 31.7 + 1.1) * 9312.5) % 1) - 0.5;
+      const fz = Math.abs((Math.sin(i * 57.3 + 2.4) * 7421.9) % 1) - 0.5;
+      const tx = cx + fx * (width - 1.6);
+      const tz = cz + fz * (depth - 1.4);
+      const tuftGroup = new THREE.Group();
+      tuftGroup.position.set(tx, 0.03, tz);
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.Mesh(tuftGeo, (i + b) % 2 === 0 ? tuftMat1 : tuftMat2);
+        blade.position.set((b - 1) * 0.08, 0.16, ((b * 7) % 3 - 1) * 0.05);
+        blade.rotation.z = (b - 1) * 0.2;
+        tuftGroup.add(blade);
+      }
+      scene.add(tuftGroup);
+    }
+
+    // Perimeter wooden rails around North, West, South edges (leaving East entrance wide open)
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x855a36, roughness: 0.88 });
+    const addBorderFence = (x1: number, z1: number, x2: number, z2: number, posts: number) => {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      const angle = Math.atan2(dx, dz);
+      for (let i = 0; i <= posts; i++) {
+        const t = i / posts;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.82, 0.14), woodMat);
+        post.position.set(x1 + dx * t, 0.41, z1 + dz * t);
+        post.castShadow = true;
+        scene.add(post);
+      }
+      [0.32, 0.64].forEach((ry) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, len), woodMat);
+        rail.position.set((x1 + x2) / 2, ry, (z1 + z2) / 2);
+        rail.rotation.y = angle;
+        rail.castShadow = true;
+        scene.add(rail);
+      });
+    };
+
+    const minX = cx - width / 2 - 0.25;
+    const maxX = cx + width / 2 + 0.25;
+    const minZ = cz - depth / 2 - 0.25;
+    const maxZ = cz + depth / 2 + 0.25;
+    addBorderFence(minX, minZ, maxX, minZ, 6);
+    addBorderFence(minX, minZ, minX, maxZ, 3);
+    addBorderFence(minX, maxZ, maxX, maxZ, 6);
+
+    // Signpost outside grass boundary on south-east shoulder: "ĐỒNG CỎ TƯƠI"
+    const signGroup = new THREE.Group();
+    signGroup.position.set(cx + 3.2, 0, maxZ + 0.35);
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.85, 8), woodMat);
+    signPost.position.y = 0.92;
+    signPost.castShadow = true;
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 0.68, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('ĐỒNG CỎ TƯƠI', '#14532d', '#86efac'),
+        roughness: 0.45,
+      }),
+    );
+    signBoard.position.y = 1.95;
+    signBoard.castShadow = true;
+    signGroup.add(signPost, signBoard);
+    scene.add(signGroup);
+
+    // Guarantee all grass meadow cells & connecting dirt walkway are walkable in 1x1 A* NavGrid
+    if (navGrid) {
+      navGrid.markWalkableRect(cx, cz, width, depth);
+      navGrid.markWalkableRect(-15.3, 7.8, 2.0, 16.8);
+      navGrid.markWalkableRect(-19.0, cz, 7.0, 2.6);
+    }
   }
 
   private static createAsphaltRoadTexture(maxAnisotropy: number): THREE.CanvasTexture {

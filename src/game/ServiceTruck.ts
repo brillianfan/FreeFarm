@@ -12,6 +12,9 @@ function mergeSupplyOrders(target: AgriSupplyOrder, add: AgriSupplyOrder): void 
   if (add.wateringCans) target.wateringCans = (target.wateringCans ?? 0) + add.wateringCans;
   if (add.chickenFeedBags) target.chickenFeedBags = (target.chickenFeedBags ?? 0) + add.chickenFeedBags;
   if (add.fishFeedBags) target.fishFeedBags = (target.fishFeedBags ?? 0) + add.fishFeedBags;
+  if (add.specialFishFeedBags) {
+    target.specialFishFeedBags = (target.specialFishFeedBags ?? 0) + add.specialFishFeedBags;
+  }
   if (add.strawStored) target.strawStored = (target.strawStored ?? 0) + add.strawStored;
   if (add.pangasiusFry) target.pangasiusFry = (target.pangasiusFry ?? 0) + add.pangasiusFry;
   if (add.carpFry) target.carpFry = (target.carpFry ?? 0) + add.carpFry;
@@ -29,6 +32,7 @@ export function countSupplyOrderItems(order: AgriSupplyOrder | null | undefined)
     (order.wateringCans ?? 0) +
     (order.chickenFeedBags ?? 0) +
     (order.fishFeedBags ?? 0) +
+    (order.specialFishFeedBags ?? 0) +
     (order.strawStored ?? 0) +
     (order.pangasiusFry ?? 0) +
     (order.carpFry ?? 0)
@@ -270,6 +274,7 @@ export class ServiceDeliveryTruck {
       { key: 'wateringCans', color: 0x38bdf8 },
       { key: 'chickenFeedBags', color: 0xf59e0b },
       { key: 'fishFeedBags', color: 0x0284c7 },
+      { key: 'specialFishFeedBags', color: 0x14b8a6 },
       { key: 'strawStored', color: 0xeab308 },
     ];
     const crateEntries: number[] = [];
@@ -366,6 +371,7 @@ export class ServiceDeliveryTruck {
       wateringCans: 0,
       chickenFeedBags: 0,
       fishFeedBags: 0,
+      specialFishFeedBags: 0,
       strawStored: 0,
       pangasiusFry: 0,
       carpFry: 0,
@@ -381,6 +387,7 @@ export class ServiceDeliveryTruck {
       totals.wateringCans += o.wateringCans ?? 0;
       totals.chickenFeedBags += o.chickenFeedBags ?? 0;
       totals.fishFeedBags += o.fishFeedBags ?? 0;
+      totals.specialFishFeedBags += o.specialFishFeedBags ?? 0;
       totals.strawStored += o.strawStored ?? 0;
       totals.pangasiusFry += o.pangasiusFry ?? 0;
       totals.carpFry += o.carpFry ?? 0;
@@ -401,6 +408,9 @@ export class ServiceDeliveryTruck {
     if (order.wateringCans && order.wateringCans > 0) clean.wateringCans = Math.floor(order.wateringCans);
     if (order.chickenFeedBags && order.chickenFeedBags > 0) clean.chickenFeedBags = Math.floor(order.chickenFeedBags);
     if (order.fishFeedBags && order.fishFeedBags > 0) clean.fishFeedBags = Math.floor(order.fishFeedBags);
+    if (order.specialFishFeedBags && order.specialFishFeedBags > 0) {
+      clean.specialFishFeedBags = Math.floor(order.specialFishFeedBags);
+    }
     if (order.strawStored && order.strawStored > 0) clean.strawStored = Math.floor(order.strawStored);
     if (order.pangasiusFry && order.pangasiusFry > 0) clean.pangasiusFry = Math.floor(order.pangasiusFry);
     if (order.carpFry && order.carpFry > 0) clean.carpFry = Math.floor(order.carpFry);

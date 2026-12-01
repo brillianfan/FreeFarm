@@ -9,6 +9,7 @@ import { RestArea } from './RestArea';
 import {
   AgriSupplyOrder,
   CropType,
+  FishFryProposal,
   FishSpecies,
   FloatingTextTone,
   ManagerZone,
@@ -566,6 +567,44 @@ export class Unit {
       clip.position.set(0, 0.14, 0.02);
       clipboard.add(board, sheet, clip);
       this.leftArmPivot.add(clipboard);
+    } else if (prof === 'fish_manager') {
+      // Sky-blue bucket/safety hat (mũ tai bèo/bảo hộ xanh biển), teal vest & inspection clipboard
+      const bucketMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45 });
+      const brimMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5 });
+      const vestMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.65 });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.55 });
+      const boardMat = new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.7 });
+      const paperMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+
+      const crown = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.21, 0.24, 0.16, 14),
+        bucketMat,
+      );
+      crown.position.y = 0.14;
+      crown.castShadow = true;
+      const brim = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.37, 0.41, 0.04, 16),
+        brimMat,
+      );
+      brim.position.y = 0.06;
+      brim.castShadow = true;
+      this.headGroup.add(crown, brim);
+
+      const shirt = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.104, 0.58, 10), shirtMat);
+      shirt.position.y = 0.42;
+      const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.114, 0.46, 10), vestMat);
+      vest.position.y = 0.4;
+      vest.castShadow = true;
+      this.pelvisGroup.add(shirt, vest);
+
+      const clipboard = new THREE.Group();
+      clipboard.position.set(0.04, -0.52, 0.14);
+      clipboard.rotation.set(-0.45, 0, -0.18);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.03), boardMat);
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, 0.015), paperMat);
+      sheet.position.z = 0.018;
+      clipboard.add(board, sheet);
+      this.leftArmPivot.add(clipboard);
     }
   }
 
@@ -903,11 +942,17 @@ export interface WorldBridge {
   hasProcessingInputs(recipeId: ProcessingRecipeId): boolean;
   consumeProcessingInputs(recipeId: ProcessingRecipeId): boolean;
   depositProcessedProduct(recipeId: ProcessingRecipeId, amount: number): void;
-  consumeLivestockFeed(penType: PenType): boolean;
+  consumeLivestockFeed(penType: PenType): 'wheat' | 'corn' | 'straw' | 'freshGrass' | null;
   hasLivestockFeed(penType: PenType): boolean;
-  consumeFishFeed(): boolean;
+  refundLivestockFeedKind(
+    kind: 'wheat' | 'corn' | 'straw' | 'freshGrass',
+    amount?: number,
+  ): void;
+  getPastureGatherPoint(): THREE.Vector3;
+  depositFreshGrass(amount: number): void;
+  consumeFishFeed(): 'special' | 'standard' | null;
   hasFishFeed(): boolean;
-  refundFishFeed(amount?: number): void;
+  refundFishFeed(amount?: number, feedKind?: 'special' | 'standard'): void;
   stockFishPondFromBarn(
     pond: FishPond,
     maxQty: number,
@@ -950,6 +995,7 @@ export interface WorldBridge {
     wheelbarrows: number;
     chickenFeedBags: number;
     fishFeedBags: number;
+    specialFishFeedBags?: number;
     strawStored: number;
   };
   getManagerInventorySnapshot(excludeManagerId?: string): {
@@ -963,6 +1009,7 @@ export interface WorldBridge {
     wheelbarrowsTotal: number;
     chickenFeedBags: number;
     fishFeedBags: number;
+    specialFishFeedBags?: number;
     strawStored: number;
     pendingWheatSeeds: number;
     pendingCornSeeds: number;
@@ -974,9 +1021,27 @@ export interface WorldBridge {
     pendingWheelbarrows: number;
     pendingChickenFeedBags: number;
     pendingFishFeedBags: number;
+    pendingSpecialFishFeedBags?: number;
     pendingStrawStored: number;
   };
   getManagerPatrolPoints(zone?: ManagerZone): THREE.Vector3[];
+  tryManagerAutoVet(zone?: ManagerZone): number;
+  hasActiveFishManager(): boolean;
+  getFishManagerPatrolPoints(): THREE.Vector3[];
+  findFishFryProposalById(id: string | null): FishFryProposal | null;
+  evaluateFishPondForManager(
+    pond: FishPond,
+    manager: import('./Farmer').Farmer,
+  ): 'none' | 'barn_ready' | 'proposal_created' | 'proposal_pending';
+  executeFishManagerProposalPickup(
+    proposalId: string,
+  ): { pond: FishPond; species: FishSpecies; count: number } | null;
+  completeFishManagerPondStock(
+    proposalId: string | null,
+    pond: FishPond,
+    species: FishSpecies,
+    count: number,
+  ): number;
   executeManagerMarketPurchase(
     order: AgriSupplyOrder,
     wheelbarrows: number,

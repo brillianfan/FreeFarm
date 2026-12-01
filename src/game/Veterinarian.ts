@@ -70,6 +70,10 @@ export class Veterinarian extends Unit {
     return this.taskState !== 'idle' && this.taskState !== 'returningToClinic';
   }
 
+  public isPenQueuedOrActive(penId: string): boolean {
+    return this.activePenId === penId || this.queue.includes(penId);
+  }
+
   public dispatchToPen(pen: LivestockPen, clinic: Building, world: WorldBridge): void {
     this.clinicPoint.copy(clinic.interactPoint);
     if (this.activePenId === pen.id || this.queue.includes(pen.id)) return;

@@ -12,7 +12,7 @@ import {
   getEastTownDeliveryLane,
   getLoadingBayLanePosition,
 } from './EastTownLayout';
-import { EnvironmentBuilder } from './EnvironmentBuilder';
+import { EnvironmentBuilder, PASTURE_ZONE } from './EnvironmentBuilder';
 import { Farmer } from './Farmer';
 import { FarmPlot } from './FarmPlot';
 import { FishPond } from './FishPond';
@@ -49,9 +49,11 @@ import {
   FISH_EXP_PER_FISH,
   FISH_LOT_BUY_PRICE,
   FISH_LOT_RENT_DAILY,
+  FISH_MANAGER_MAX_COUNT,
   FISH_POND_DIG_COST,
   FISH_POND_REQUIRED_LEVEL,
   TOTAL_FISH_POND_LOTS,
+  FishFryProposal,
   FishPondSummary,
   FishSpecies,
   FloatingTextTone,
@@ -228,8 +230,12 @@ export class GameEngine implements WorldBridge {
   private wateringCansTotal = 2;
   private fertilizerBags = 10;
   private strawStored = 0;
+  private freshGrassStored = 0;
   private chickenFeedBags = 0;
   private fishFeedBags = 0;
+  private specialFishFeedBags = 0;
+  private fishFryProposals: FishFryProposal[] = [];
+  private nextFishProposalSeq = 1;
   private wheatStored = 0;
   private cornStored = 0;
   private carrotStored = 0;
@@ -913,6 +919,9 @@ export class GameEngine implements WorldBridge {
       ],
       [EAST_TOWN_BUILDINGS.seafoodPlant.x, EAST_TOWN_BUILDINGS.seafoodPlant.z, 16.0, 12.0],
       [EAST_TOWN_BAYS.seafoodPlant.x, 5.5, 11.0, 15.6],
+      [PASTURE_ZONE.x, PASTURE_ZONE.z, PASTURE_ZONE.width + 2.0, PASTURE_ZONE.depth + 2.0],
+      [-15.3, 7.8, 2.4, 17.2],
+      [-19.0, 15.8, 7.4, 3.0],
     ];
     EnvironmentBuilder.buildPerimeterTreesAndRocks(this.scene, this.navGrid, protectedAreas);
 
@@ -2103,17 +2112,6 @@ export class GameEngine implements WorldBridge {
       );
     }
 
-    const totalGrains = wheat + corn;
-    if (totalGrains > 0) {
-      const branGain = Math.ceil(totalGrains / 5);
-      this.chickenFeedBags += branGain;
-      gainedXp += branGain * BARN_EXP_VALUES.chickenFeed;
-      this.spawnFloatingText(
-        this.barn.group.position.clone().add(new THREE.Vector3(0, 5.1, 0)),
-        `+${branGain} Cám (Phụ phẩm)`,
-        'corn',
-      );
-    }
     this.grantFarmXp(
       gainedXp,
       this.barn.group.position.clone().add(new THREE.Vector3(0, 5.8, 0)),
@@ -2451,6 +2449,11 @@ export class GameEngine implements WorldBridge {
         unitPrice = SUPPLY_PRICES.strawSell;
         label = 'Bó rơm rạ';
         break;
+      case 'freshGrass':
+        stock = this.freshGrassStored;
+        unitPrice = SUPPLY_PRICES.freshGrassSell;
+        label = 'Bó cỏ tươi';
+        break;
       case 'chickenFeed':
         stock = this.chickenFeedBags;
         unitPrice = SUPPLY_PRICES.chickenFeedSell;
@@ -2460,6 +2463,11 @@ export class GameEngine implements WorldBridge {
         stock = this.fishFeedBags;
         unitPrice = SUPPLY_PRICES.fishFeedSell;
         label = 'Thức ăn nuôi cá';
+        break;
+      case 'specialFishFeed':
+        stock = this.specialFishFeedBags;
+        unitPrice = SUPPLY_PRICES.specialFishFeedSell;
+        label = 'Thức ăn cá chuyên biệt';
         break;
       case 'flour':
         stock = this.flourStored;
@@ -2534,11 +2542,17 @@ export class GameEngine implements WorldBridge {
       case 'straw':
         this.strawStored -= actualQty;
         break;
+      case 'freshGrass':
+        this.freshGrassStored -= actualQty;
+        break;
       case 'chickenFeed':
         this.chickenFeedBags -= actualQty;
         break;
       case 'fishFeed':
         this.fishFeedBags -= actualQty;
+        break;
+      case 'specialFishFeed':
+        this.specialFishFeedBags -= actualQty;
         break;
       case 'flour':
         this.flourStored -= actualQty;
@@ -2634,14 +2648,7 @@ export class GameEngine implements WorldBridge {
     let gainedXp = 0;
     if (recipeId === 'flour') {
       this.flourStored += amount;
-      this.chickenFeedBags += amount;
-      gainedXp =
-        amount * BARN_EXP_VALUES.flour + amount * BARN_EXP_VALUES.chickenFeed;
-      this.spawnFloatingText(
-        this.barn.group.position.clone().add(new THREE.Vector3(0, 4.7, 0)),
-        `+${amount} Cám (Phụ phẩm xay)`,
-        'corn',
-      );
+      gainedXp = amount * BARN_EXP_VALUES.flour;
     } else if (recipeId === 'bread') {
       this.breadStored += amount;
       gainedXp = amount * BARN_EXP_VALUES.bread;
@@ -2659,43 +2666,92 @@ export class GameEngine implements WorldBridge {
 
   public hasLivestockFeed(penType: PenType): boolean {
     if (penType === 'chicken_coop') {
-      return this.chickenFeedBags > 0 || this.cornStored > 0;
+      return this.wheatStored > 0 || this.cornStored > 0;
     }
-    return this.strawStored > 0;
+    return this.strawStored > 0 || this.freshGrassStored > 0;
   }
 
-  public consumeLivestockFeed(penType: PenType): boolean {
+  public consumeLivestockFeed(penType: PenType): 'wheat' | 'corn' | 'straw' | 'freshGrass' | null {
+    let kind: 'wheat' | 'corn' | 'straw' | 'freshGrass' | null = null;
     if (penType === 'chicken_coop') {
-      if (this.chickenFeedBags > 0) {
-        this.chickenFeedBags -= 1;
+      if (this.cornStored >= this.wheatStored && this.cornStored > 0) {
+        this.cornStored -= 1;
+        kind = 'corn';
+      } else if (this.wheatStored > 0) {
+        this.wheatStored -= 1;
+        kind = 'wheat';
       } else if (this.cornStored > 0) {
         this.cornStored -= 1;
+        kind = 'corn';
       } else {
-        return false;
+        return null;
       }
     } else {
-      if (this.strawStored <= 0) return false;
-      this.strawStored -= 1;
+      if (this.strawStored > 0) {
+        this.strawStored -= 1;
+        kind = 'straw';
+      } else if (this.freshGrassStored > 0) {
+        this.freshGrassStored -= 1;
+        kind = 'freshGrass';
+      } else {
+        return null;
+      }
     }
     this.skipSaveOnUnload = false;
     this.emitResources();
-    return true;
+    return kind;
+  }
+
+  public refundLivestockFeedKind(
+    kind: 'wheat' | 'corn' | 'straw' | 'freshGrass',
+    amount = 1,
+  ): void {
+    const qty = Math.max(1, Math.floor(amount));
+    if (kind === 'wheat') this.wheatStored += qty;
+    else if (kind === 'corn') this.cornStored += qty;
+    else if (kind === 'straw') this.strawStored += qty;
+    else this.freshGrassStored += qty;
+    this.emitResources();
+  }
+
+  public getPastureGatherPoint(): THREE.Vector3 {
+    const px = PASTURE_ZONE.x + (Math.random() - 0.5) * (PASTURE_ZONE.width - 4.0);
+    const pz = PASTURE_ZONE.z + (Math.random() - 0.5) * (PASTURE_ZONE.depth - 2.6);
+    return new THREE.Vector3(px, 0, pz);
+  }
+
+  public depositFreshGrass(amount: number): void {
+    const add = Math.max(0, Math.floor(amount));
+    if (add <= 0) return;
+    this.freshGrassStored += add;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
   }
 
   public hasFishFeed(): boolean {
-    return this.fishFeedBags > 0;
+    return this.specialFishFeedBags > 0 || this.fishFeedBags > 0;
   }
 
-  public consumeFishFeed(): boolean {
-    if (this.fishFeedBags <= 0) return false;
-    this.fishFeedBags -= 1;
+  public consumeFishFeed(): 'special' | 'standard' | null {
+    let feedKind: 'special' | 'standard' | null = null;
+    if (this.specialFishFeedBags > 0) {
+      this.specialFishFeedBags -= 1;
+      feedKind = 'special';
+    } else if (this.fishFeedBags > 0) {
+      this.fishFeedBags -= 1;
+      feedKind = 'standard';
+    } else {
+      return null;
+    }
     this.skipSaveOnUnload = false;
     this.emitResources();
-    return true;
+    return feedKind;
   }
 
-  public refundFishFeed(amount = 1): void {
-    this.fishFeedBags += Math.max(1, amount);
+  public refundFishFeed(amount = 1, feedKind: 'special' | 'standard' = 'standard'): void {
+    const qty = Math.max(1, amount);
+    if (feedKind === 'special') this.specialFishFeedBags += qty;
+    else this.fishFeedBags += qty;
     this.emitResources();
   }
 
@@ -3150,8 +3206,7 @@ export class GameEngine implements WorldBridge {
       } else if (f.taskState === 'waitingPenFeed') {
         if (shouldHandleZone('livestock')) {
           const pen = f.assignedPenId ? this.findPenById(f.assignedPenId) : null;
-          if (pen?.type === 'chicken_coop') demands.chickenFeedBags += 1;
-          else if (pen?.type === 'cow_barn') demands.strawStored += 1;
+          if (pen?.type === 'cow_barn') demands.strawStored += 1;
         }
       } else if (f.taskState === 'waitingFishFeed') {
         if (shouldHandleZone('aquaculture_factory')) demands.fishFeedBags += 1;
@@ -3168,6 +3223,7 @@ export class GameEngine implements WorldBridge {
     wheelbarrowsTotal: number;
     chickenFeedBags: number;
     fishFeedBags: number;
+    specialFishFeedBags: number;
     strawStored: number;
     pendingWheatSeeds: number;
     pendingCornSeeds: number;
@@ -3176,6 +3232,7 @@ export class GameEngine implements WorldBridge {
     pendingWheelbarrows: number;
     pendingChickenFeedBags: number;
     pendingFishFeedBags: number;
+    pendingSpecialFishFeedBags: number;
     pendingStrawStored: number;
   } {
     const pending = this.serviceTruck.getPendingTotals();
@@ -3186,6 +3243,7 @@ export class GameEngine implements WorldBridge {
     let pendingWheelbarrows = 0;
     let pendingChickenFeedBags = pending.chickenFeedBags;
     let pendingFishFeedBags = pending.fishFeedBags;
+    let pendingSpecialFishFeedBags = pending.specialFishFeedBags;
     let pendingStrawStored = pending.strawStored;
 
     for (const f of this.farmers) {
@@ -3197,6 +3255,7 @@ export class GameEngine implements WorldBridge {
         pendingWateringCans += f.managerPendingOrder.wateringCans ?? 0;
         pendingChickenFeedBags += f.managerPendingOrder.chickenFeedBags ?? 0;
         pendingFishFeedBags += f.managerPendingOrder.fishFeedBags ?? 0;
+        pendingSpecialFishFeedBags += f.managerPendingOrder.specialFishFeedBags ?? 0;
         pendingStrawStored += f.managerPendingOrder.strawStored ?? 0;
       }
       pendingWheelbarrows += f.managerPendingWheelbarrows ?? 0;
@@ -3210,6 +3269,7 @@ export class GameEngine implements WorldBridge {
       wheelbarrowsTotal: this.vehicles.filter((v) => v.type === 'wheelbarrow').length,
       chickenFeedBags: this.chickenFeedBags,
       fishFeedBags: this.fishFeedBags,
+      specialFishFeedBags: this.specialFishFeedBags,
       strawStored: this.strawStored,
       pendingWheatSeeds,
       pendingCornSeeds,
@@ -3218,8 +3278,310 @@ export class GameEngine implements WorldBridge {
       pendingWheelbarrows,
       pendingChickenFeedBags,
       pendingFishFeedBags,
+      pendingSpecialFishFeedBags,
       pendingStrawStored,
     };
+  }
+
+  public tryManagerAutoVet(zone?: ManagerZone): number {
+    if (this.getFarmLevel() < 3) return 0;
+    if (zone && zone !== 'livestock') {
+      const hasLivestockManager = this.farmers.some(
+        (m) =>
+          m.profession === 'manager' &&
+          m.managerZone === 'livestock' &&
+          !m.isOnStrike &&
+          !m.isDismissing(),
+      );
+      if (hasLivestockManager) return 0;
+    }
+
+    const fee = this.getVetFee();
+    let dispatched = 0;
+    for (const pen of this.pens) {
+      if (
+        pen.bankLocked ||
+        pen.progressionLocked ||
+        pen.animalCount <= 0 ||
+        !pen.needsVet ||
+        this.veterinarian.isPenQueuedOrActive(pen.id)
+      ) {
+        continue;
+      }
+      // Strictly preserve >= 200V payroll reserve
+      if (this.gold - fee < 200) {
+        break;
+      }
+      this.gold -= fee;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Thú y tự động (Quản lý)',
+        fee,
+        `Quản lý gọi Thú y khám ${pen.label} (giữ quỹ lương ≥ 200V)`,
+      );
+      this.veterinarian.dispatchToPen(pen, this.vetCenter, this);
+      this.vetCenter.triggerPulse();
+      this.spawnFloatingText(
+        pen.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `Quản lý gọi Bác sĩ Thú y (${pen.label} · -${fee}V)`,
+        'water',
+      );
+      dispatched += 1;
+    }
+
+    if (dispatched > 0) {
+      this.skipSaveOnUnload = false;
+      this.audio.playCoin();
+      this.emitResources();
+      this.emitFinance();
+      this.emitInspector();
+    }
+    return dispatched;
+  }
+
+  public hasActiveFishManager(): boolean {
+    return this.farmers.some(
+      (f) => f.profession === 'fish_manager' && !f.isOnStrike && !f.isDismissing(),
+    );
+  }
+
+  public getFishManagerPatrolPoints(): THREE.Vector3[] {
+    const pts: THREE.Vector3[] = [];
+    for (const pond of this.fishPonds) {
+      if (pond.status !== 'locked' && pond.isDug) {
+        pts.push(pond.interactPoint.clone());
+      }
+    }
+    if (pts.length === 0) {
+      pts.push(new THREE.Vector3(21.0, 0, 12.5));
+    }
+    return pts;
+  }
+
+  public findFishFryProposalById(id: string | null): FishFryProposal | null {
+    if (!id) return null;
+    return this.fishFryProposals.find((p) => p.id === id) ?? null;
+  }
+
+  private cleanupStaleFishFryProposals(): void {
+    const before = this.fishFryProposals.length;
+    this.fishFryProposals = this.fishFryProposals.filter((proposal) => {
+      if (proposal.status === 'buying' || proposal.status === 'stocking') return true;
+      const pond = this.findFishPondById(proposal.pondId);
+      return Boolean(
+        pond &&
+          pond.isDug &&
+          !pond.progressionLocked &&
+          !pond.waterDirty &&
+          pond.pondStage === 'ready_to_stock' &&
+          pond.fishCount === 0,
+      );
+    });
+    if (this.fishFryProposals.length !== before) {
+      this.emitResources();
+    }
+  }
+
+  public evaluateFishPondForManager(
+    pond: FishPond,
+    manager: Farmer,
+  ): 'none' | 'barn_ready' | 'proposal_created' | 'proposal_pending' {
+    this.cleanupStaleFishFryProposals();
+    if (
+      !pond.isDug ||
+      pond.progressionLocked ||
+      pond.waterDirty ||
+      pond.pondStage !== 'ready_to_stock' ||
+      pond.fishCount > 0
+    ) {
+      return 'none';
+    }
+    const existing = this.fishFryProposals.find((p) => p.pondId === pond.id);
+    if (existing) {
+      return 'proposal_pending';
+    }
+
+    const storedFry =
+      pond.species === 'pangasius' ? this.pangasiusFryStored : this.carpFryStored;
+    if (storedFry >= MAX_FISH_PER_POND) {
+      return 'barn_ready';
+    }
+
+    const cfg = FISH_CONFIG[pond.species];
+    const unitCost = Math.round(cfg.fryCost * 0.8);
+    const totalCost = unitCost * MAX_FISH_PER_POND;
+    const proposal: FishFryProposal = {
+      id: `fish-prop-${this.nextFishProposalSeq++}`,
+      pondId: pond.id,
+      pondLabel: pond.label,
+      species: pond.species,
+      quantity: MAX_FISH_PER_POND,
+      unitCost,
+      totalCost,
+      managerId: manager.id,
+      managerName: manager.name,
+      status: 'pending',
+    };
+    this.fishFryProposals.push(proposal);
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 3.0, 0)),
+      `Đề xuất mua ${MAX_FISH_PER_POND} ${cfg.label} giống (${totalCost}V)!`,
+      'water',
+    );
+    this.emitResources();
+    return 'proposal_created';
+  }
+
+  public setFishFryProposalSpecies(proposalId: string, species: FishSpecies): boolean {
+    const proposal = this.fishFryProposals.find((p) => p.id === proposalId);
+    if (!proposal || proposal.status !== 'pending') return false;
+    const pond = this.findFishPondById(proposal.pondId);
+    if (pond && pond.fishCount === 0) {
+      pond.setSpecies(species);
+    }
+    const unitCost = Math.round(FISH_CONFIG[species].fryCost * 0.8);
+    proposal.species = species;
+    proposal.unitCost = unitCost;
+    proposal.totalCost = unitCost * proposal.quantity;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
+  public approveFishFryProposal(proposalId: string): boolean {
+    const proposal = this.fishFryProposals.find((p) => p.id === proposalId);
+    if (!proposal || proposal.status !== 'pending') return false;
+    const pond = this.findFishPondById(proposal.pondId);
+    if (
+      !pond ||
+      !pond.isDug ||
+      pond.progressionLocked ||
+      pond.waterDirty ||
+      pond.fishCount > 0
+    ) {
+      this.dismissFishFryProposal(proposalId);
+      return false;
+    }
+    const fishMgr = this.farmers.find(
+      (f) => f.profession === 'fish_manager' && !f.isOnStrike && !f.isDismissing(),
+    );
+    if (!fishMgr) {
+      this.audio.playWarn();
+      return false;
+    }
+    if (this.gold < proposal.totalCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.agriCenter.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+        `Cần ${proposal.totalCost}V để duyệt mua cá giống!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= proposal.totalCost;
+    const cfg = FISH_CONFIG[proposal.species];
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Mua cá giống (Quản lý Ao duyệt)',
+      proposal.totalCost,
+      `Duyệt mua ${proposal.quantity} ${cfg.label} giống cho ${pond.label}`,
+    );
+    proposal.status = 'buying';
+    fishMgr.commandFishManagerExecuteProposal(proposal.id, pond.id, this);
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitFinance();
+    return true;
+  }
+
+  public dismissFishFryProposal(proposalId: string): boolean {
+    const idx = this.fishFryProposals.findIndex((p) => p.id === proposalId);
+    if (idx === -1) return false;
+    if (this.fishFryProposals[idx].status !== 'pending') return false;
+    this.fishFryProposals.splice(idx, 1);
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return true;
+  }
+
+  public executeFishManagerProposalPickup(
+    proposalId: string,
+  ): { pond: FishPond; species: FishSpecies; count: number } | null {
+    const idx = this.fishFryProposals.findIndex((p) => p.id === proposalId);
+    if (idx === -1) return null;
+    const proposal = this.fishFryProposals[idx];
+    const pond = this.findFishPondById(proposal.pondId);
+    if (
+      !pond ||
+      !pond.isDug ||
+      pond.progressionLocked ||
+      pond.waterDirty ||
+      pond.fishCount > 0
+    ) {
+      // Pond is no longer empty/clean — refund or deposit fry into Barn so Boss doesn't lose money
+      if (proposal.species === 'pangasius') {
+        this.pangasiusFryStored += proposal.quantity;
+      } else {
+        this.carpFryStored += proposal.quantity;
+      }
+      this.fishFryProposals.splice(idx, 1);
+      this.emitResources();
+      return null;
+    }
+    proposal.status = 'stocking';
+    this.emitResources();
+    return { pond, species: proposal.species, count: proposal.quantity };
+  }
+
+  public completeFishManagerPondStock(
+    proposalId: string | null,
+    pond: FishPond,
+    species: FishSpecies,
+    count: number,
+  ): number {
+    const added = pond.stockFish(species, count);
+    if (added < count) {
+      this.refundFishFry(species, count - added);
+    }
+    if (proposalId) {
+      const idx = this.fishFryProposals.findIndex((p) => p.id === proposalId);
+      if (idx !== -1) this.fishFryProposals.splice(idx, 1);
+    } else {
+      this.fishFryProposals = this.fishFryProposals.filter((p) => p.pondId !== pond.id);
+    }
+
+    if (added > 0) {
+      this.audio.playPlant();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `Quản lý Ao thả ${added} ${FISH_CONFIG[species].label} giống!`,
+        'water',
+      );
+      if (pond.assignedFarmerId) {
+        const assignedFarmer = this.farmers.find((f) => f.id === pond.assignedFarmerId);
+        if (
+          assignedFarmer &&
+          !assignedFarmer.isOnStrike &&
+          (assignedFarmer.taskState === 'waitingFishPond' ||
+            assignedFarmer.taskState === 'waitingFishFry')
+        ) {
+          assignedFarmer.assignToFishPond(pond, this);
+        }
+      }
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitExpansion();
+    this.emitInspector();
+    return added;
   }
 
   public getManagerPatrolPoints(zone?: ManagerZone): THREE.Vector3[] {
@@ -3281,8 +3643,11 @@ export class GameEngine implements WorldBridge {
     let c = Math.max(0, Math.min(order.cornSeeds ?? 0, 50 - this.cornSeeds));
     let f = Math.max(0, Math.min(order.fertilizerBags ?? 0, 50 - this.fertilizerBags));
     let can = Math.max(0, Math.min(order.wateringCans ?? 0, 5 - this.wateringCansTotal));
-    let feed = Math.max(0, Math.min(order.chickenFeedBags ?? 0, 50 - this.chickenFeedBags));
     let fishFeed = Math.max(0, Math.min(order.fishFeedBags ?? 0, 50 - this.fishFeedBags));
+    let specialFishFeed = Math.max(
+      0,
+      Math.min(order.specialFishFeedBags ?? 0, 50 - this.specialFishFeedBags),
+    );
     let straw = Math.max(0, Math.min(order.strawStored ?? 0, 50 - this.strawStored));
     const currentWb = this.vehicles.filter((v) => v.type === 'wheelbarrow').length;
     let wb = Math.max(0, Math.min(wheelbarrows, 5 - currentWb));
@@ -3292,17 +3657,17 @@ export class GameEngine implements WorldBridge {
       c * CROP_CONFIG.corn.seedCost +
       f * SUPPLY_PRICES.fertilizer +
       can * SUPPLY_PRICES.wateringCan +
-      feed * SUPPLY_PRICES.chickenFeed +
       fishFeed * SUPPLY_PRICES.fishFeed +
+      specialFishFeed * SUPPLY_PRICES.specialFishFeed +
       straw * SUPPLY_PRICES.straw +
       wb * SUPPLY_PRICES.wheelbarrow;
 
     while (calcCost() > budget) {
       if (wb > 0) wb--;
       else if (can > 0) can--;
+      else if (specialFishFeed > 0) specialFishFeed--;
       else if (c > 0) c--;
       else if (fishFeed > 0) fishFeed--;
-      else if (feed > 0) feed--;
       else if (f > 0) f--;
       else if (straw > 0) straw--;
       else if (w > 0) w--;
@@ -3310,7 +3675,7 @@ export class GameEngine implements WorldBridge {
     }
 
     const totalCost = calcCost();
-    const boughtItems = w + c + f + can + feed + fishFeed + straw + wb;
+    const boughtItems = w + c + f + can + fishFeed + specialFishFeed + straw + wb;
     if (boughtItems <= 0 || this.gold - totalCost < 200) {
       return { boughtItems: 0, totalCost: 0 };
     }
@@ -3320,8 +3685,8 @@ export class GameEngine implements WorldBridge {
     this.cornSeeds += c;
     this.fertilizerBags += f;
     this.wateringCansTotal += can;
-    this.chickenFeedBags += feed;
     this.fishFeedBags += fishFeed;
+    this.specialFishFeedBags += specialFishFeed;
     this.strawStored += straw;
     for (let i = 0; i < wb; i++) {
       const parkPos = this.computeNextVehicleParkSpot('wheelbarrow');
@@ -3356,8 +3721,14 @@ export class GameEngine implements WorldBridge {
     let c = Math.max(0, Math.min(order.cornSeeds ?? 0, 50 - this.cornSeeds - pending.cornSeeds));
     let f = Math.max(0, Math.min(order.fertilizerBags ?? 0, 50 - this.fertilizerBags - pending.fertilizerBags));
     let can = Math.max(0, Math.min(order.wateringCans ?? 0, 5 - this.wateringCansTotal - pending.wateringCans));
-    let feed = Math.max(0, Math.min(order.chickenFeedBags ?? 0, 50 - this.chickenFeedBags - pending.chickenFeedBags));
     let fishFeed = Math.max(0, Math.min(order.fishFeedBags ?? 0, 50 - this.fishFeedBags - pending.fishFeedBags));
+    let specialFishFeed = Math.max(
+      0,
+      Math.min(
+        order.specialFishFeedBags ?? 0,
+        50 - this.specialFishFeedBags - pending.specialFishFeedBags,
+      ),
+    );
     let straw = Math.max(0, Math.min(order.strawStored ?? 0, 50 - this.strawStored - pending.strawStored));
     const currentWb = this.vehicles.filter((v) => v.type === 'wheelbarrow').length;
     let wb = Math.max(0, Math.min(wheelbarrows, 5 - currentWb));
@@ -3367,23 +3738,24 @@ export class GameEngine implements WorldBridge {
     const fPrice = Math.round(SUPPLY_PRICES.fertilizer * 0.8);
     const canPrice = Math.round(SUPPLY_PRICES.wateringCan * 0.8);
     const fishFeedPrice = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
+    const specialFishFeedPrice = Math.round(SUPPLY_PRICES.specialFishFeed * 0.8);
 
     const calcCost = () =>
       w * wPrice +
       c * cPrice +
       f * fPrice +
       can * canPrice +
-      Math.round(9.6 * feed) +
       fishFeed * fishFeedPrice +
+      specialFishFeed * specialFishFeedPrice +
       Math.round(6.4 * straw) +
       wb * SUPPLY_PRICES.wheelbarrow;
 
     while (calcCost() > budget) {
       if (wb > 0) wb--;
       else if (can > 0) can--;
+      else if (specialFishFeed > 0) specialFishFeed--;
       else if (c > 0) c--;
       else if (fishFeed > 0) fishFeed--;
-      else if (feed > 0) feed--;
       else if (f > 0) f--;
       else if (straw > 0) straw--;
       else if (w > 0) w--;
@@ -3391,7 +3763,7 @@ export class GameEngine implements WorldBridge {
     }
 
     const totalCost = calcCost();
-    const orderedItems = w + c + f + can + feed + fishFeed + straw + wb;
+    const orderedItems = w + c + f + can + fishFeed + specialFishFeed + straw + wb;
     if (orderedItems <= 0 || this.gold - totalCost < 200) {
       return { orderedItems: 0, totalCost: 0 };
     }
@@ -3402,8 +3774,8 @@ export class GameEngine implements WorldBridge {
       cornSeeds: c,
       fertilizerBags: f,
       wateringCans: can,
-      chickenFeedBags: feed,
       fishFeedBags: fishFeed,
+      specialFishFeedBags: specialFishFeed,
       strawStored: straw,
     };
     const supplyCount = countSupplyOrderItems(supplyOrder);
@@ -3451,7 +3823,7 @@ export class GameEngine implements WorldBridge {
 
   public refundLivestockFeed(penType: PenType, amount = 1): void {
     const qty = Math.max(1, amount);
-    if (penType === 'chicken_coop') this.chickenFeedBags += qty;
+    if (penType === 'chicken_coop') this.wheatStored += qty;
     else this.strawStored += qty;
     this.emitResources();
   }
@@ -3622,10 +3994,14 @@ export class GameEngine implements WorldBridge {
         return this.getStoredCropCount(item);
       case 'straw':
         return this.strawStored;
+      case 'freshGrass':
+        return this.freshGrassStored;
       case 'chickenFeed':
         return this.chickenFeedBags;
       case 'fishFeed':
         return this.fishFeedBags;
+      case 'specialFishFeed':
+        return this.specialFishFeedBags;
       case 'eggs':
         return this.eggsStored;
       case 'milk':
@@ -3662,11 +4038,17 @@ export class GameEngine implements WorldBridge {
       case 'straw':
         this.strawStored -= take;
         break;
+      case 'freshGrass':
+        this.freshGrassStored -= take;
+        break;
       case 'chickenFeed':
         this.chickenFeedBags -= take;
         break;
       case 'fishFeed':
         this.fishFeedBags -= take;
+        break;
+      case 'specialFishFeed':
+        this.specialFishFeedBags -= take;
         break;
       case 'eggs':
         this.eggsStored -= take;
@@ -3711,11 +4093,17 @@ export class GameEngine implements WorldBridge {
       case 'straw':
         this.strawStored += add;
         break;
+      case 'freshGrass':
+        this.freshGrassStored += add;
+        break;
       case 'chickenFeed':
         this.chickenFeedBags += add;
         break;
       case 'fishFeed':
         this.fishFeedBags += add;
+        break;
+      case 'specialFishFeed':
+        this.specialFishFeedBags += add;
         break;
       case 'eggs':
         this.eggsStored += add;
@@ -3753,10 +4141,14 @@ export class GameEngine implements WorldBridge {
         return { label: CROP_CONFIG[item].label, unitPrice: CROP_CONFIG[item].sellPrice };
       case 'straw':
         return { label: 'Rơm rạ', unitPrice: SUPPLY_PRICES.strawSell };
+      case 'freshGrass':
+        return { label: 'Cỏ tươi', unitPrice: SUPPLY_PRICES.freshGrassSell };
       case 'chickenFeed':
         return { label: 'Cám gà', unitPrice: SUPPLY_PRICES.chickenFeedSell };
       case 'fishFeed':
         return { label: 'Thức ăn cá', unitPrice: SUPPLY_PRICES.fishFeedSell };
+      case 'specialFishFeed':
+        return { label: 'Thức ăn cá chuyên biệt', unitPrice: SUPPLY_PRICES.specialFishFeedSell };
       case 'eggs':
         return { label: 'Trứng gà', unitPrice: LIVESTOCK_CONFIG.chicken_coop.productPrice };
       case 'milk':
@@ -3816,7 +4208,9 @@ export class GameEngine implements WorldBridge {
       'wheat',
       'chickenFeed',
       'fishFeed',
+      'specialFishFeed',
       'straw',
+      'freshGrass',
     ];
     const contractReserved = this.getContractReservedAmounts();
     const bundle: Partial<Record<MarketSellItemKey, number>> = {};
@@ -3827,7 +4221,11 @@ export class GameEngine implements WorldBridge {
       const stock = this.getBarnStockForMarketItem(item);
       const keepMin = this.reserveLimits[item] ?? 0;
       const contractHold =
-        item === 'straw' || item === 'chickenFeed' || item === 'fishFeed'
+        item === 'straw' ||
+        item === 'freshGrass' ||
+        item === 'chickenFeed' ||
+        item === 'fishFeed' ||
+        item === 'specialFishFeed'
           ? 0
           : (contractReserved[item as TruckCargoKey] ?? 0);
       const surplus = Math.max(0, stock - keepMin - contractHold);
@@ -5767,6 +6165,15 @@ export class GameEngine implements WorldBridge {
       );
       return false;
     }
+    if (profession === 'fish_manager' && farmLv < FISH_POND_REQUIRED_LEVEL) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `${cfg.label} mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL} (3.000 EXP)!`,
+        'warn',
+      );
+      return false;
+    }
 
     const offer =
       profession === 'farmer' || profession === 'worker'
@@ -5793,6 +6200,17 @@ export class GameEngine implements WorldBridge {
       this.spawnFloatingText(
         building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
         `Trang trại chỉ tuyển tối đa ${SALES_MAX_COUNT} Nhân viên bán hàng!`,
+        'warn',
+      );
+      return false;
+    }
+
+    const currentFishManagers = this.farmers.filter((f) => f.profession === 'fish_manager');
+    if (profession === 'fish_manager' && currentFishManagers.length >= FISH_MANAGER_MAX_COUNT) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        building.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Trang trại chỉ tuyển tối đa ${FISH_MANAGER_MAX_COUNT} Quản Lý Vùng Nuôi Cá!`,
         'warn',
       );
       return false;
@@ -5862,6 +6280,8 @@ export class GameEngine implements WorldBridge {
       staff.commandGoToAccountantDesk(this);
     } else if (!this.isOnStrike && profession === 'manager') {
       staff.commandManagerStartPatrol(this);
+    } else if (!this.isOnStrike && profession === 'fish_manager') {
+      staff.commandFishManagerStartPatrol(this);
     } else if (!this.isOnStrike && profession === 'sales') {
       staff.commandSalesStartWork(this);
     }
@@ -6216,6 +6636,8 @@ export class GameEngine implements WorldBridge {
       digCost: FISH_POND_DIG_COST,
       species: pond.species,
       fishCount: pond.fishCount,
+      stockedCount: pond.stockedCount,
+      specialFeedActive: pond.specialFeedActive,
       maxFish: MAX_FISH_PER_POND,
       needsFeed: pond.needsFeed,
       readyToHarvest: pond.readyToHarvest,
@@ -7058,6 +7480,59 @@ export class GameEngine implements WorldBridge {
     return true;
   }
 
+  public buySpecialFishFeed(quantity = 1, wholesale = false): boolean {
+    const qty = Math.floor(quantity);
+    if (qty <= 0) return false;
+    const unit = wholesale
+      ? Math.round(SUPPLY_PRICES.specialFishFeed * 0.8)
+      : SUPPLY_PRICES.specialFishFeed;
+    const cost = Math.round(unit * qty);
+    const anchor = wholesale ? this.agriCenter : this.market;
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Không đủ vàng!',
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= cost;
+    if (wholesale && qty >= 10) {
+      this.serviceTruck.dispatchOrder({ specialFishFeedBags: qty }, this.navGrid);
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua sỉ thức ăn cá chuyên biệt (Xe giao)',
+        cost,
+        `Đặt giao ${qty} Bao thức ăn cá chuyên biệt`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Xe dịch vụ giao ${qty} Thức ăn cá chuyên biệt (-${cost}V)`,
+        'water',
+      );
+    } else {
+      this.specialFishFeedBags += qty;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        wholesale ? 'Mua sỉ thức ăn cá chuyên biệt' : 'Mua thức ăn cá chuyên biệt',
+        cost,
+        `+${qty} Bao thức ăn cá chuyên biệt (1.5x tốc độ)`,
+      );
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `+${qty} Thức ăn cá chuyên biệt (-${cost}V)`,
+        'water',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
   public assignFishPondTask(pondId: string, farmerId: string): boolean {
     const pond = this.findFishPondById(pondId);
     const farmer = this.farmers.find((f) => f.id === farmerId);
@@ -7159,6 +7634,10 @@ export class GameEngine implements WorldBridge {
       this.fishFeedBags += order.fishFeedBags;
       parts.push(`+${order.fishFeedBags} Thức ăn cá`);
     }
+    if (order.specialFishFeedBags) {
+      this.specialFishFeedBags += order.specialFishFeedBags;
+      parts.push(`+${order.specialFishFeedBags} Thức ăn cá chuyên biệt`);
+    }
     if (order.strawStored) {
       this.strawStored += order.strawStored;
       parts.push(`+${order.strawStored} Bó rơm`);
@@ -7200,8 +7679,9 @@ export class GameEngine implements WorldBridge {
         : 0,
       fertilizerBags: Math.max(0, Math.floor(order.fertilizerBags ?? 0)),
       wateringCans: Math.max(0, Math.floor(order.wateringCans ?? 0)),
-      chickenFeedBags: Math.max(0, Math.floor(order.chickenFeedBags ?? 0)),
+      chickenFeedBags: 0,
       fishFeedBags: Math.max(0, Math.floor(order.fishFeedBags ?? 0)),
+      specialFishFeedBags: Math.max(0, Math.floor(order.specialFishFeedBags ?? 0)),
       strawStored: Math.max(0, Math.floor(order.strawStored ?? 0)),
       pangasiusFry: canBuyFishFry ? Math.max(0, Math.floor(order.pangasiusFry ?? 0)) : 0,
       carpFry: canBuyFishFry ? Math.max(0, Math.floor(order.carpFry ?? 0)) : 0,
@@ -7220,8 +7700,8 @@ export class GameEngine implements WorldBridge {
       (clean.potatoSeeds ?? 0) * Math.round(CROP_CONFIG.potato.seedCost * 0.8) +
       (clean.fertilizerBags ?? 0) * Math.round(SUPPLY_PRICES.fertilizer * 0.8) +
       (clean.wateringCans ?? 0) * Math.round(SUPPLY_PRICES.wateringCan * 0.8) +
-      Math.round(9.6 * (clean.chickenFeedBags ?? 0)) +
       (clean.fishFeedBags ?? 0) * Math.round(SUPPLY_PRICES.fishFeed * 0.8) +
+      (clean.specialFishFeedBags ?? 0) * Math.round(SUPPLY_PRICES.specialFishFeed * 0.8) +
       Math.round(6.4 * (clean.strawStored ?? 0)) +
       (clean.pangasiusFry ?? 0) * Math.round(FISH_CONFIG.pangasius.fryCost * 0.8) +
       (clean.carpFry ?? 0) * Math.round(FISH_CONFIG.carp.fryCost * 0.8);
@@ -7818,10 +8298,10 @@ export class GameEngine implements WorldBridge {
     this.clampCameraTarget();
   }
 
-  // --- SaveManager v22 Integration ---
+  // --- SaveManager v23 Integration ---
   public saveGame(): void {
     const payload: SavedGameState = {
-      version: 22,
+      version: 23,
       savedAt: Date.now(),
       farmXp: this.farmXp,
       reserveLimits: { ...this.reserveLimits },
@@ -7838,8 +8318,11 @@ export class GameEngine implements WorldBridge {
       wateringCansTotal: this.wateringCansTotal,
       fertilizerBags: this.fertilizerBags,
       strawStored: this.strawStored,
+      freshGrassStored: this.freshGrassStored,
       chickenFeedBags: this.chickenFeedBags,
       fishFeedBags: this.fishFeedBags,
+      specialFishFeedBags: this.specialFishFeedBags,
+      fishFryProposals: this.fishFryProposals.map((p) => ({ ...p })),
       wheatStored: this.wheatStored,
       cornStored: this.cornStored,
       carrotStored: this.carrotStored,
@@ -7963,8 +8446,26 @@ export class GameEngine implements WorldBridge {
     this.wateringCansTotal = Math.max(1, Math.floor(data.wateringCansTotal ?? 2));
     this.fertilizerBags = Math.max(0, Math.floor(data.fertilizerBags ?? 10));
     this.strawStored = Math.max(0, Math.floor(data.strawStored ?? 0));
+    this.freshGrassStored = Math.max(0, Math.floor(data.freshGrassStored ?? 0));
     this.chickenFeedBags = Math.max(0, Math.floor(data.chickenFeedBags ?? 0));
     this.fishFeedBags = Math.max(0, Math.floor(data.fishFeedBags ?? 0));
+    this.specialFishFeedBags = Math.max(0, Math.floor(data.specialFishFeedBags ?? 0));
+    this.fishFryProposals = [];
+    if (Array.isArray(data.fishFryProposals)) {
+      for (const prop of data.fishFryProposals) {
+        if (prop.status === 'buying' || prop.status === 'stocking') {
+          this.gold += Math.max(0, Math.floor(prop.totalCost ?? 0));
+          this.fishFryProposals.push({ ...prop, status: 'pending' });
+        } else {
+          this.fishFryProposals.push({ ...prop, status: 'pending' });
+        }
+      }
+    }
+    this.nextFishProposalSeq =
+      this.fishFryProposals.reduce(
+        (maxSeq, p) => Math.max(maxSeq, Number(p.id.split('-').pop() ?? 0) || 0),
+        0,
+      ) + 1;
     this.wheatStored = Math.max(0, Math.floor(data.wheatStored ?? 0));
     this.cornStored = Math.max(0, Math.floor(data.cornStored ?? 0));
     this.carrotStored = Math.max(0, Math.floor(data.carrotStored ?? 0));
@@ -8520,8 +9021,12 @@ export class GameEngine implements WorldBridge {
     this.wateringCansTotal = 2;
     this.fertilizerBags = 10;
     this.strawStored = 0;
+    this.freshGrassStored = 0;
     this.chickenFeedBags = 0;
     this.fishFeedBags = 0;
+    this.specialFishFeedBags = 0;
+    this.fishFryProposals = [];
+    this.nextFishProposalSeq = 1;
     this.wheatStored = 0;
     this.cornStored = 0;
     this.carrotStored = 0;
@@ -8695,6 +9200,7 @@ export class GameEngine implements WorldBridge {
       accountant: 0,
       manager: 0,
       sales: 0,
+      fish_manager: 0,
     };
     for (const f of this.farmers) {
       const prof = f.profession ?? 'farmer';
@@ -8748,8 +9254,10 @@ export class GameEngine implements WorldBridge {
       wateringCansInUse: cansInUse,
       fertilizerBags: this.fertilizerBags,
       strawStored: this.strawStored,
+      freshGrassStored: this.freshGrassStored,
       chickenFeedBags: this.chickenFeedBags,
       fishFeedBags: this.fishFeedBags,
+      specialFishFeedBags: this.specialFishFeedBags,
       wheatStored: this.wheatStored,
       cornStored: this.cornStored,
       carrotStored: this.carrotStored,
@@ -8766,6 +9274,7 @@ export class GameEngine implements WorldBridge {
       carpFryStored: this.carpFryStored,
       reservedPangasius: reservedFish.pangasius,
       reservedCarp: reservedFish.carp,
+      fishFryProposals: this.fishFryProposals.map((p) => ({ ...p })),
       chickenCount,
       cowCount,
       fishCount,

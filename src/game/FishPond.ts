@@ -167,6 +167,8 @@ export class FishPond {
   public progressionLocked = true;
   public species: FishSpecies = 'pangasius';
   public fishCount = 0;
+  public stockedCount = 0;
+  public specialFeedActive = false;
   public needsFeed = false;
   public readyToHarvest = false;
   public growthTimer = 0;
@@ -480,6 +482,8 @@ export class FishPond {
       this.waterDirty = true;
       this.feedCount = 0;
       this.fishCount = 0;
+      this.stockedCount = 0;
+      this.specialFeedActive = false;
       this.needsFeed = false;
       this.readyToHarvest = false;
       this.growthTimer = 0;
@@ -496,6 +500,8 @@ export class FishPond {
     this.pondStage = 'needs_clean';
     this.waterDirty = true;
     this.feedCount = 0;
+    this.stockedCount = 0;
+    this.specialFeedActive = false;
     this.needsFeed = false;
     this.readyToHarvest = false;
     this.growthTimer = 0;
@@ -535,11 +541,15 @@ export class FishPond {
     const wasEmpty = this.fishCount === 0;
     this.fishCount += added;
     if (wasEmpty) {
+      this.stockedCount = added;
+      this.specialFeedActive = false;
       this.pondStage = 'growing';
       this.feedCount = 0;
       this.needsFeed = false;
       this.readyToHarvest = false;
       this.growthTimer = 0;
+    } else {
+      this.stockedCount += added;
     }
     this.syncFishMeshes();
     this.syncVisuals();
@@ -553,9 +563,12 @@ export class FishPond {
     return this.addFish(qty);
   }
 
-  public feedFish(): void {
+  public feedFish(feedKind: 'standard' | 'special' = 'standard'): void {
     if (!this.isDug || this.fishCount <= 0) return;
     this.needsFeed = false;
+    if (feedKind === 'special') {
+      this.specialFeedActive = true;
+    }
     this.feedCount = Math.min(MAX_FISH_FEEDINGS, this.feedCount + 1);
     this.feedingClusterTimer = 5.0;
     const dur = FISH_CONFIG[this.species].growDuration;
@@ -569,13 +582,24 @@ export class FishPond {
     this.syncVisuals();
   }
 
-  public harvestFish(): { species: FishSpecies; count: number } {
+  public harvestFish(): {
+    species: FishSpecies;
+    count: number;
+    stockedCount: number;
+    survivalPct: number;
+  } {
     if (!this.isDug || !this.readyToHarvest || this.fishCount <= 0) {
-      return { species: this.species, count: 0 };
+      return { species: this.species, count: 0, stockedCount: 0, survivalPct: 0 };
     }
-    const count = this.fishCount;
+    const stockedCount = Math.max(this.fishCount, this.stockedCount || this.fishCount);
+    const minRate = this.specialFeedActive ? 0.85 : 0.80;
+    const survivalRate = minRate + Math.random() * (0.90 - minRate);
+    const count = Math.max(1, Math.min(this.fishCount, Math.round(this.fishCount * survivalRate)));
+    const survivalPct = Math.round((count / stockedCount) * 100);
     const species = this.species;
     this.fishCount = 0;
+    this.stockedCount = 0;
+    this.specialFeedActive = false;
     this.readyToHarvest = false;
     this.needsFeed = false;
     this.growthTimer = 0;
@@ -585,7 +609,7 @@ export class FishPond {
     this.pondStage = 'needs_clean';
     this.syncFishMeshes();
     this.syncVisuals();
-    return { species, count };
+    return { species, count, stockedCount, survivalPct };
   }
 
   public syncVisuals(): void {
@@ -653,8 +677,11 @@ export class FishPond {
     if (this.needsFeed) {
       return `Đang nuôi ${this.fishCount} ${cfg.label} — Cần cho ăn Cám (Đợt ${this.feedCount + 1}/${MAX_FISH_FEEDINGS})`;
     }
-    const rem = Math.max(0, Math.ceil(cfg.growDuration - this.growthTimer));
-    return `Đang nuôi (${this.fishCount} ${cfg.label}) · Đã cho ăn ${this.feedCount}/${MAX_FISH_FEEDINGS} lần (còn ${rem}s)`;
+    const rem = Math.max(
+      0,
+      Math.ceil((cfg.growDuration - this.growthTimer) / (this.specialFeedActive ? 1.5 : 1)),
+    );
+    return `Đang nuôi (${this.fishCount} ${cfg.label}${this.specialFeedActive ? ' · Chuyên biệt 1.5x' : ''}) · Đã cho ăn ${this.feedCount}/${MAX_FISH_FEEDINGS} lần (còn ${rem}s)`;
   }
 
   public setSelected(selected: boolean): void {
@@ -726,7 +753,8 @@ export class FishPond {
     ) {
       const dur = FISH_CONFIG[this.species].growDuration;
       const nextTrigger = Math.min(dur, (this.feedCount + 1) * FISH_FEED_INTERVAL);
-      this.growthTimer = Math.min(nextTrigger, this.growthTimer + delta);
+      const growDelta = delta * (this.specialFeedActive ? 1.5 : 1.0);
+      this.growthTimer = Math.min(nextTrigger, this.growthTimer + growDelta);
       if (this.growthTimer >= nextTrigger - 0.01) {
         if (this.feedCount < MAX_FISH_FEEDINGS) {
           this.needsFeed = true;
@@ -752,6 +780,8 @@ export class FishPond {
       feedCount: this.feedCount,
       species: this.species,
       fishCount: this.fishCount,
+      stockedCount: this.stockedCount,
+      specialFeedActive: this.specialFeedActive,
       needsFeed: this.needsFeed,
       readyToHarvest: this.readyToHarvest,
       growthTimer: Number(this.growthTimer.toFixed(2)),
@@ -765,6 +795,11 @@ export class FishPond {
     this.isDug = this.status !== 'locked' && Boolean(data.isDug);
     this.species = data.species === 'carp' ? 'carp' : 'pangasius';
     this.fishCount = Math.max(0, Math.min(MAX_FISH_PER_POND, data.fishCount ?? 0));
+    this.stockedCount =
+      typeof data.stockedCount === 'number'
+        ? Math.max(this.fishCount, data.stockedCount)
+        : this.fishCount;
+    this.specialFeedActive = Boolean(data.specialFeedActive);
     this.needsFeed = Boolean(data.needsFeed);
     this.readyToHarvest = Boolean(data.readyToHarvest);
     this.growthTimer = data.growthTimer ?? 0;
@@ -804,6 +839,8 @@ export class FishPond {
     this.feedingClusterTimer = 0;
     this.species = 'pangasius';
     this.fishCount = 0;
+    this.stockedCount = 0;
+    this.specialFeedActive = false;
     this.needsFeed = false;
     this.readyToHarvest = false;
     this.growthTimer = 0;
