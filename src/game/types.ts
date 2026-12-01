@@ -281,7 +281,12 @@ export const PEN_UPGRADE_CONFIG: Record<
   4: { maxAnimals: 20, upgradeCost: 900, label: 'Cấp 4 (Tối đa)' },
 };
 
-export type PondStage = 'needs_clean' | 'ready_to_stock' | 'growing' | 'ready_to_harvest';
+export type PondStage =
+  | 'needs_clean'
+  | 'ready_to_stock'
+  | 'waiting_for_stock'
+  | 'growing'
+  | 'ready_to_harvest';
 export const FISH_POND_REQUIRED_LEVEL = 6;
 export const TOTAL_FISH_POND_LOTS = 6;
 export const FISH_LOT_RENT_DAILY = 150;
@@ -895,6 +900,16 @@ export interface FishFryProposal {
   status: 'pending' | 'approved' | 'buying' | 'stocking';
 }
 
+export interface FishManagerTask {
+  proposalId: string;
+  pondId: string;
+  fishType: FishSpecies;
+  quantity: number;
+  totalCost: number;
+  source?: 'buy' | 'barn';
+  status: 'APPROVED' | 'BUYING' | 'STOCKING';
+}
+
 export interface AgriSupplyOrder {
   wheatSeeds?: number;
   cornSeeds?: number;
@@ -960,6 +975,8 @@ export interface GameResources {
   reservedPangasius: number;
   reservedCarp: number;
   fishFryProposals: FishFryProposal[];
+  fishManagerQueueCount: number;
+  fishManagerQueuedCost: number;
   chickenCount: number;
   cowCount: number;
   fishCount: number;
@@ -1230,6 +1247,7 @@ export interface SavedFarmerData {
   managerPendingWheelbarrows?: number;
   fishManagerPatrolIdx?: number;
   fishManagerProposalPondId?: string | null;
+  fishManagerTaskQueue?: FishManagerTask[];
   salesCarryBundle?: Partial<Record<MarketSellItemKey, number>> | null;
   salesActiveContractId?: string | null;
   salesVipMarketingRemaining?: number;

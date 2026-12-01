@@ -352,6 +352,8 @@ export default function App() {
     reservedPangasius: 0,
     reservedCarp: 0,
     fishFryProposals: [],
+    fishManagerQueueCount: 0,
+    fishManagerQueuedCost: 0,
     chickenCount: 0,
     cowCount: 0,
     fishCount: 0,
@@ -1413,7 +1415,7 @@ export default function App() {
             resources.bankDefaulted ||
             resources.taxOwed > 0 ||
             resources.salesLogisticsAlert ||
-            (resources.fishFryProposals?.length ?? 0) > 0 ||
+            (resources.fishFryProposals?.some((p) => p.status === 'pending') ?? false) ||
             (resources.bankDebt > 0 && resources.bankMaxDaysElapsed >= 2)) && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
               {resources.isOnStrike && (
@@ -1543,62 +1545,75 @@ export default function App() {
                 </div>
               )}
 
-              {(resources.fishFryProposals ?? []).map((proposal) => (
-                <div
-                  key={proposal.id}
-                  className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0d2838]/94 backdrop-blur-md border border-sky-400/60 shadow-lg text-xs"
-                >
-                  <Fish className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-                  <span className="text-sky-100 font-semibold">
-                    Đề xuất cá giống · {proposal.pondLabel} ({proposal.managerName}):{' '}
-                    <span className="font-mono-num text-cyan-200">{proposal.quantity} con</span>
-                  </span>
-
-                  <div className="inline-flex rounded overflow-hidden border border-sky-400/40">
-                    {(['pangasius', 'carp'] as FishSpecies[]).map((sp) => (
-                      <button
-                        key={sp}
-                        type="button"
-                        disabled={proposal.status !== 'pending'}
-                        onClick={() =>
-                          engineRef.current?.setFishFryProposalSpecies(proposal.id, sp)
-                        }
-                        className={`px-2 py-0.5 text-[11px] font-semibold cursor-pointer disabled:cursor-default ${
-                          proposal.species === sp
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-[#091c28] text-slate-300 hover:bg-sky-900/60'
-                        }`}
-                      >
-                        {FISH_CONFIG[sp].label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {proposal.status === 'pending' ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => engineRef.current?.approveFishFryProposal(proposal.id)}
-                        disabled={resources.gold < proposal.totalCost}
-                        className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold font-mono-num cursor-pointer whitespace-nowrap"
-                      >
-                        Duyệt mua ({proposal.totalCost}V)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => engineRef.current?.dismissFishFryProposal(proposal.id)}
-                        className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold cursor-pointer whitespace-nowrap"
-                      >
-                        Từ chối
-                      </button>
-                    </>
-                  ) : (
-                    <span className="text-[11px] font-semibold text-emerald-300 whitespace-nowrap">
-                      Đang đi mua & thả cá giống...
+              {(() => {
+                const pendingProposals = (resources.fishFryProposals ?? []).filter(
+                  (p) => p.status === 'pending',
+                );
+                const proposal = pendingProposals[0];
+                if (!proposal) return null;
+                const availableGold = Math.max(
+                  0,
+                  resources.gold - (resources.fishManagerQueuedCost ?? 0),
+                );
+                const insufficientGold = availableGold < proposal.totalCost;
+                return (
+                  <div
+                    key={proposal.id}
+                    className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0d2838]/94 backdrop-blur-md border border-sky-400/60 shadow-lg text-xs"
+                  >
+                    <Fish className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    {pendingProposals.length > 1 && (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-700/80 border border-sky-300/40 text-cyan-100 font-mono-num text-[11px] font-bold shrink-0">
+                        1/{pendingProposals.length}
+                      </span>
+                    )}
+                    <span className="text-sky-100 font-semibold">
+                      Đề xuất cá giống · {proposal.pondLabel} ({proposal.managerName}):{' '}
+                      <span className="font-mono-num text-cyan-200">{proposal.quantity} con</span>
                     </span>
-                  )}
-                </div>
-              ))}
+
+                    <div className="inline-flex rounded overflow-hidden border border-sky-400/40">
+                      {(['pangasius', 'carp'] as FishSpecies[]).map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.setFishFryProposalSpecies(proposal.id, sp)
+                          }
+                          className={`px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                            proposal.species === sp
+                              ? 'bg-sky-600 text-white'
+                              : 'bg-[#091c28] text-slate-300 hover:bg-sky-900/60'
+                          }`}
+                        >
+                          {FISH_CONFIG[sp].label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.approveFishFryProposal(proposal.id)}
+                      disabled={insufficientGold}
+                      title={
+                        insufficientGold && (resources.fishManagerQueuedCost ?? 0) > 0
+                          ? `Đã giữ ${resources.fishManagerQueuedCost}V cho hàng đợi Quản lý Ao`
+                          : undefined
+                      }
+                      className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold font-mono-num cursor-pointer whitespace-nowrap"
+                    >
+                      Duyệt mua ({proposal.totalCost}V)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.dismissFishFryProposal(proposal.id)}
+                      className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      Từ chối
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -2598,9 +2613,11 @@ export default function App() {
                         ? 'GĐ 1/4: Cần vệ sinh ao'
                         : inspector.selectedFishPond.pondStage === 'ready_to_stock'
                           ? 'GĐ 2/4: Sẵn sàng thả giống'
-                          : inspector.selectedFishPond.pondStage === 'growing'
-                            ? `GĐ 3/4: Đã cho ăn ${inspector.selectedFishPond.feedCount}/${inspector.selectedFishPond.maxFeedings}`
-                            : 'GĐ 4/4: Sẵn sàng thu hoạch'}
+                          : inspector.selectedFishPond.pondStage === 'waiting_for_stock'
+                            ? 'GĐ 2/4: Chờ Quản lý thả giống'
+                            : inspector.selectedFishPond.pondStage === 'growing'
+                              ? `GĐ 3/4: Đã cho ăn ${inspector.selectedFishPond.feedCount}/${inspector.selectedFishPond.maxFeedings}`
+                              : 'GĐ 4/4: Sẵn sàng thu hoạch'}
                       {inspector.selectedFishPond.stockedCount > 0
                         ? ` · Thả ${inspector.selectedFishPond.stockedCount}`
                         : ''}
@@ -6380,7 +6397,10 @@ export default function App() {
                           },
                           { key: 'ready_to_harvest', label: '4. Thu hoạch' },
                         ].map((step) => {
-                          const isActive = pond.pondStage === step.key;
+                          const isActive =
+                            pond.pondStage === step.key ||
+                            (step.key === 'ready_to_stock' &&
+                              pond.pondStage === 'waiting_for_stock');
                           return (
                             <div
                               key={step.key}
@@ -6491,7 +6511,10 @@ export default function App() {
                               key={sp}
                               type="button"
                               onClick={() => engineRef.current?.changeFishPondSpecies(pond.id, sp)}
-                              disabled={pond.fishCount > 0 && !active}
+                              disabled={
+                                pond.pondStage === 'waiting_for_stock' ||
+                                (pond.fishCount > 0 && !active)
+                              }
                               className={`p-2 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
                                 active
                                   ? 'bg-cyan-800/70 border-cyan-400 text-white'
@@ -6513,7 +6536,10 @@ export default function App() {
                             ? resources.pangasiusFryStored
                             : resources.carpFryStored;
                         const fryCost = FISH_CONFIG[pond.species].fryCost;
-                        const canAdd = pond.fishCount < pond.maxFish && (storedFry > 0 || resources.gold >= fryCost);
+                        const canAdd =
+                          pond.pondStage !== 'waiting_for_stock' &&
+                          pond.fishCount < pond.maxFish &&
+                          (storedFry > 0 || resources.gold >= fryCost);
                         return (
                           <div className="grid grid-cols-2 gap-2 pt-1">
                             <button

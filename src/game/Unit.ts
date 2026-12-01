@@ -10,6 +10,7 @@ import {
   AgriSupplyOrder,
   CropType,
   FishFryProposal,
+  FishManagerTask,
   FishSpecies,
   FloatingTextTone,
   ManagerZone,
@@ -1036,6 +1037,10 @@ export interface WorldBridge {
   executeFishManagerProposalPickup(
     proposalId: string,
   ): { pond: FishPond; species: FishSpecies; count: number } | null;
+  executeFishManagerTaskPickup(
+    task: FishManagerTask,
+  ): { pond: FishPond; species: FishSpecies; count: number } | null;
+  releaseFishPondWaitingForStock(pondId: string): void;
   completeFishManagerPondStock(
     proposalId: string | null,
     pond: FishPond,

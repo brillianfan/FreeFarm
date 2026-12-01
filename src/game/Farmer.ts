@@ -11,6 +11,7 @@ import {
   CropType,
   FISH_CONFIG,
   FISH_POND_REQUIRED_LEVEL,
+  FishManagerTask,
   FishSpecies,
   getUnitNextLevelXp,
   getUnitWorkSpeedMultiplier,
@@ -325,9 +326,8 @@ export class Farmer extends Unit {
   private managerScanTimer = 1.6;
   private managerCarriedQty = 0;
 
-  public fishManagerProposalId: string | null = null;
-  private fishManagerTargetPondId: string | null = null;
-  private fishManagerPatrolIdx = 0;
+  public fishManagerTaskQueue: FishManagerTask[] = [];
+  public fishManagerPatrolIdx = 0;
   private fishManagerPauseTimer = 0.8;
   private fishManagerScanTimer = 1.0;
 
@@ -1044,8 +1044,12 @@ export class Farmer extends Unit {
     this.managerPendingOrder = null;
     this.managerPendingWheelbarrows = 0;
     this.managerCarriedQty = 0;
-    this.fishManagerProposalId = null;
-    this.fishManagerTargetPondId = null;
+    if (this.fishManagerTaskQueue.length > 0) {
+      for (const task of this.fishManagerTaskQueue) {
+        world?.releaseFishPondWaitingForStock(task.pondId);
+      }
+      this.fishManagerTaskQueue = [];
+    }
     this.assignedPlot = null;
     this.assignedPlotId = null;
     this.assignedPenId = null;
@@ -3544,11 +3548,26 @@ export class Farmer extends Unit {
     });
   }
 
+  public hasFishManagerTaskForPond(pondId: string): boolean {
+    return this.fishManagerTaskQueue.some((t) => t.pondId === pondId);
+  }
+
+  public getPendingFishManagerPurchaseCost(): number {
+    return this.fishManagerTaskQueue.reduce((sum, task) => {
+      if (task.source !== 'barn' && task.status === 'APPROVED') {
+        return sum + Math.max(0, task.totalCost);
+      }
+      return sum;
+    }, 0);
+  }
+
   public commandFishManagerStartPatrol(world: WorldBridge): void {
     if (this.profession !== 'fish_manager' || this.isDismissing()) return;
-    this.cancelAction();
-    this.fishManagerProposalId = null;
-    this.fishManagerTargetPondId = null;
+    if (this.fishManagerTaskQueue.length > 0 && !this.isOnStrike) {
+      this.processNextFishManagerTask(world);
+      return;
+    }
+    super.cancelAction();
     this.taskState = 'fishManagerPatrolling';
     this.activity = 'idle';
     this.fishManagerPauseTimer = 0.6;
@@ -3556,97 +3575,155 @@ export class Farmer extends Unit {
     this.syncPropsVisibility();
   }
 
-  public commandFishManagerStockFromBarn(pond: FishPond, world: WorldBridge): void {
-    if (this.profession !== 'fish_manager' || this.isOnStrike || this.isDismissing()) return;
-    this.cancelAction();
-    this.fishManagerTargetPondId = pond.id;
-    this.fishManagerProposalId = null;
-    const barn = world.getBarn();
-    this.taskState = 'fishManagerBuyingFry';
-    this.activity = 'moving';
+  public enqueueFishManagerTask(task: FishManagerTask, world: WorldBridge): boolean {
+    if (this.profession !== 'fish_manager' || this.isDismissing()) return false;
+    if (this.hasFishManagerTaskForPond(task.pondId)) return false;
+
+    this.fishManagerTaskQueue.push({ ...task });
+    const isBusyWithQueue =
+      this.taskState === 'fishManagerBuyingFry' || this.taskState === 'fishManagerStockingPond';
+    if (!isBusyWithQueue && !this.isOnStrike) {
+      this.processNextFishManagerTask(world);
+    }
+    return true;
+  }
+
+  private resumeFishManagerStockDropoff(
+    task: FishManagerTask,
+    pond: FishPond,
+    world: WorldBridge,
+  ): void {
+    super.cancelAction();
+    this.taskState = 'fishManagerStockingPond';
+    this.activity = 'carrying';
     this.syncPropsVisibility();
 
-    this.moveToAStar(barn.interactPoint, 1.0, () => {
-      const livePond = world.findFishPondById(this.fishManagerTargetPondId);
-      if (!livePond || livePond.waterDirty || livePond.fishCount > 0) {
-        this.commandFishManagerStartPatrol(world);
-        return;
-      }
-      const stockRes = world.stockFishPondFromBarn(livePond, MAX_FISH_PER_POND);
-      if (stockRes.count <= 0) {
-        this.commandFishManagerStartPatrol(world);
-        return;
-      }
-      this.carryingFrySpecies = stockRes.species;
-      this.carryingFryCount = stockRes.count;
-      barn.triggerPulse();
-      this.taskState = 'fishManagerStockingPond';
-      this.activity = 'carrying';
+    this.moveToAStar(pond.interactPoint, 1.0, () => {
+      const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
+      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+      const count = this.carryingFryCount;
+      const species = this.carryingFrySpecies ?? task.fishType;
+      this.carryingFryCount = 0;
+      this.carryingFrySpecies = null;
       this.syncPropsVisibility();
 
-      this.moveToAStar(livePond.interactPoint, 1.0, () => {
-        const count = this.carryingFryCount;
-        const species = this.carryingFrySpecies ?? livePond.species;
-        this.carryingFryCount = 0;
-        this.carryingFrySpecies = null;
-        this.fishManagerTargetPondId = null;
-        this.syncPropsVisibility();
-        if (count > 0) {
-          world.completeFishManagerPondStock(null, livePond, species, count);
-        }
-        this.commandFishManagerStartPatrol(world);
-      });
+      if (count > 0) {
+        world.completeFishManagerPondStock(task.proposalId, pond, species, count);
+      } else {
+        world.releaseFishPondWaitingForStock(task.pondId);
+      }
+
+      this.fishManagerTaskQueue = this.fishManagerTaskQueue.filter(
+        (t) => t.proposalId !== task.proposalId && t.pondId !== task.pondId,
+      );
+      this.processNextFishManagerTask(world);
     });
   }
 
-  public commandFishManagerExecuteProposal(
-    proposalId: string,
-    pondId: string,
-    world: WorldBridge,
-  ): void {
+  public processNextFishManagerTask(world: WorldBridge): void {
     if (this.profession !== 'fish_manager' || this.isOnStrike || this.isDismissing()) return;
-    this.cancelAction();
-    this.fishManagerProposalId = proposalId;
-    this.fishManagerTargetPondId = pondId;
-    const agri = world.getAgriCenter();
-    this.taskState = 'fishManagerBuyingFry';
-    this.activity = 'moving';
-    this.syncPropsVisibility();
+    super.cancelAction();
 
-    this.moveToAStar(agri.interactPoint, 1.1, () => {
-      const lookDir = new THREE.Vector3().subVectors(agri.group.position, this.group.position);
-      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+    while (this.fishManagerTaskQueue.length > 0) {
+      const task = this.fishManagerTaskQueue[0];
+      const livePond = world.findFishPondById(task.pondId);
+      if (
+        !livePond ||
+        !livePond.isDug ||
+        livePond.progressionLocked ||
+        livePond.waterDirty ||
+        livePond.fishCount > 0
+      ) {
+        world.releaseFishPondWaitingForStock(task.pondId);
+        this.fishManagerTaskQueue.shift();
+        continue;
+      }
 
-      const pickup = world.executeFishManagerProposalPickup(proposalId);
-      if (!pickup || pickup.count <= 0) {
-        this.fishManagerProposalId = null;
-        this.fishManagerTargetPondId = null;
-        this.commandFishManagerStartPatrol(world);
+      if (task.source === 'barn') {
+        task.status = 'BUYING';
+        const barn = world.getBarn();
+        this.taskState = 'fishManagerBuyingFry';
+        this.activity = 'moving';
+        this.syncPropsVisibility();
+
+        this.moveToAStar(barn.interactPoint, 1.0, () => {
+          const checkPond = world.findFishPondById(task.pondId);
+          if (
+            !checkPond ||
+            !checkPond.isDug ||
+            checkPond.progressionLocked ||
+            checkPond.waterDirty ||
+            checkPond.fishCount > 0
+          ) {
+            world.releaseFishPondWaitingForStock(task.pondId);
+            this.fishManagerTaskQueue.shift();
+            this.processNextFishManagerTask(world);
+            return;
+          }
+          const stockRes = world.stockFishPondFromBarn(checkPond, task.quantity);
+          if (stockRes.count <= 0) {
+            world.releaseFishPondWaitingForStock(task.pondId);
+            this.fishManagerTaskQueue.shift();
+            this.processNextFishManagerTask(world);
+            return;
+          }
+          task.status = 'STOCKING';
+          this.carryingFrySpecies = stockRes.species;
+          this.carryingFryCount = stockRes.count;
+          barn.triggerPulse();
+          this.resumeFishManagerStockDropoff(task, checkPond, world);
+        });
         return;
       }
 
-      agri.triggerPulse();
-      this.carryingFrySpecies = pickup.species;
-      this.carryingFryCount = pickup.count;
-      this.taskState = 'fishManagerStockingPond';
-      this.activity = 'carrying';
+      task.status = 'BUYING';
+      const agri = world.getAgriCenter();
+      this.taskState = 'fishManagerBuyingFry';
+      this.activity = 'moving';
       this.syncPropsVisibility();
 
-      this.moveToAStar(pickup.pond.interactPoint, 1.0, () => {
-        const count = this.carryingFryCount;
-        const species = this.carryingFrySpecies ?? pickup.species;
-        const pid = this.fishManagerProposalId;
-        this.carryingFryCount = 0;
-        this.carryingFrySpecies = null;
-        this.fishManagerProposalId = null;
-        this.fishManagerTargetPondId = null;
-        this.syncPropsVisibility();
-        if (count > 0) {
-          world.completeFishManagerPondStock(pid, pickup.pond, species, count);
+      this.moveToAStar(agri.interactPoint, 1.1, () => {
+        const lookDir = new THREE.Vector3().subVectors(agri.group.position, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+
+        const pickup = world.executeFishManagerTaskPickup(task);
+        if (!pickup || pickup.count <= 0) {
+          world.releaseFishPondWaitingForStock(task.pondId);
+          this.fishManagerTaskQueue = this.fishManagerTaskQueue.filter(
+            (t) => t.proposalId !== task.proposalId && t.pondId !== task.pondId,
+          );
+          this.processNextFishManagerTask(world);
+          return;
         }
-        this.commandFishManagerStartPatrol(world);
+
+        agri.triggerPulse();
+        this.carryingFrySpecies = pickup.species;
+        this.carryingFryCount = pickup.count;
+        this.resumeFishManagerStockDropoff(task, pickup.pond, world);
       });
-    });
+      return;
+    }
+
+    this.commandFishManagerStartPatrol(world);
+  }
+
+  public commandFishManagerStockFromBarn(pond: FishPond, world: WorldBridge): void {
+    if (this.profession !== 'fish_manager' || this.isOnStrike || this.isDismissing()) return;
+    if (this.hasFishManagerTaskForPond(pond.id)) return;
+    pond.markWaitingForStock(pond.species);
+    this.enqueueFishManagerTask(
+      {
+        proposalId: `barn-${pond.id}-${Date.now()}`,
+        pondId: pond.id,
+        fishType: pond.species,
+        quantity: MAX_FISH_PER_POND,
+        totalCost: 0,
+        source: 'barn',
+        status: 'APPROVED',
+      },
+      world,
+    );
   }
 
   public commandSalesStartWork(world: WorldBridge): void {
@@ -4268,10 +4345,26 @@ export class Farmer extends Unit {
         return 'Đang tới Trung tâm Dịch vụ đặt xe giao sỉ (≥ 10 món)';
       case 'fishManagerPatrolling':
         return 'Đang đi tuần tra các Ao Nuôi Cá phía Nam kiểm tra ao sạch';
-      case 'fishManagerBuyingFry':
-        return 'Đang đi nhận Cá giống theo đề xuất đã duyệt';
-      case 'fishManagerStockingPond':
-        return `Đang mang ${this.carryingFryCount} cá giống đi thả xuống Ao Cá`;
+      case 'fishManagerBuyingFry': {
+        const head = this.fishManagerTaskQueue[0];
+        const targetPond = head && world ? world.findFishPondById(head.pondId) : null;
+        const queueNote =
+          this.fishManagerTaskQueue.length > 1
+            ? ` (Hàng đợi: ${this.fishManagerTaskQueue.length} ao)`
+            : '';
+        return head?.source === 'barn'
+          ? `Đang về Nhà Kho lấy Cá giống cho ${targetPond?.label ?? 'Ao Cá'}${queueNote}`
+          : `Đang tới Trung tâm Dịch vụ mua Cá giống cho ${targetPond?.label ?? 'Ao Cá'}${queueNote}`;
+      }
+      case 'fishManagerStockingPond': {
+        const head = this.fishManagerTaskQueue[0];
+        const targetPond = head && world ? world.findFishPondById(head.pondId) : null;
+        const queueNote =
+          this.fishManagerTaskQueue.length > 1
+            ? ` (Còn ${this.fishManagerTaskQueue.length - 1} ao kế tiếp)`
+            : '';
+        return `Đang mang ${this.carryingFryCount} cá giống thả xuống ${targetPond?.label ?? 'Ao Cá'}${queueNote}`;
+      }
       case 'salesMonitoring':
         return 'Đang theo dõi tồn kho an toàn & bảng Hợp đồng';
       case 'salesFetchingMarketGoods':
@@ -4334,6 +4427,8 @@ export class Farmer extends Unit {
     savedHoldingPondCleanTool = false,
     savedCarryingFrySpecies: FishSpecies | null = null,
     savedCarryingFryCount = 0,
+    savedFishManagerPatrolIdx = 0,
+    savedFishManagerTaskQueue: FishManagerTask[] = [],
   ): void {
     if (isLeveledProfession(this.profession)) {
       if (typeof savedLevel === 'number') {
@@ -4371,6 +4466,10 @@ export class Farmer extends Unit {
     this.managerPatrolIdx = savedManagerPatrolIdx ?? 0;
     this.managerPendingOrder = savedManagerPendingOrder ? { ...savedManagerPendingOrder } : null;
     this.managerPendingWheelbarrows = savedManagerPendingWheelbarrows ?? 0;
+    this.fishManagerPatrolIdx = savedFishManagerPatrolIdx ?? 0;
+    this.fishManagerTaskQueue = Array.isArray(savedFishManagerTaskQueue)
+      ? savedFishManagerTaskQueue.map((t) => ({ ...t }))
+      : [];
     this.salesCarryBundle = savedSalesCarryBundle ? { ...savedSalesCarryBundle } : null;
     this.salesActiveContractId = savedSalesActiveContractId ?? null;
     this.salesVipMarketingRemaining = Math.max(0, savedSalesVipMarketingRemaining);
@@ -4495,11 +4594,32 @@ export class Farmer extends Unit {
       }
     } else if (this.profession === 'fish_manager' && !this.attachedVehicle) {
       if (this.carryingFryCount > 0 && this.carryingFrySpecies) {
+        const headTask = this.fishManagerTaskQueue[0];
+        const targetPond = headTask ? world.findFishPondById(headTask.pondId) : null;
+        if (
+          headTask &&
+          targetPond &&
+          targetPond.isDug &&
+          !targetPond.progressionLocked &&
+          !targetPond.waterDirty &&
+          targetPond.fishCount === 0
+        ) {
+          this.resumeFishManagerStockDropoff(headTask, targetPond, world);
+          return;
+        }
         world.refundFishFry(this.carryingFrySpecies, this.carryingFryCount);
         this.carryingFryCount = 0;
         this.carryingFrySpecies = null;
+        if (headTask && headTask.status === 'STOCKING') {
+          world.releaseFishPondWaitingForStock(headTask.pondId);
+          this.fishManagerTaskQueue.shift();
+        }
       }
-      this.commandFishManagerStartPatrol(world);
+      if (this.fishManagerTaskQueue.length > 0) {
+        this.processNextFishManagerTask(world);
+      } else {
+        this.commandFishManagerStartPatrol(world);
+      }
     } else if (this.profession === 'sales' && !this.attachedVehicle) {
       if (savedTaskState === 'salesVipMarketing') {
         this.resumeSalesVipMarketing(world, this.salesVipMarketingRemaining);
@@ -5017,6 +5137,10 @@ export class Farmer extends Unit {
         }
       }
     } else if (this.taskState === 'fishManagerPatrolling') {
+      if (this.fishManagerTaskQueue.length > 0) {
+        this.processNextFishManagerTask(world);
+        return;
+      }
       this.fishManagerScanTimer -= delta;
       if (this.fishManagerScanTimer <= 0) {
         this.fishManagerScanTimer = 1.6;
@@ -5024,14 +5148,13 @@ export class Farmer extends Unit {
         // Check all dug ponds that are clean and ready to stock
         for (const pondId of ['fish-lot-1', 'fish-lot-2', 'fish-lot-3', 'fish-lot-4', 'fish-lot-5', 'fish-lot-6']) {
           const pond = world.findFishPondById(pondId);
-          if (!pond) continue;
+          if (!pond || pond.pondStage !== 'ready_to_stock' || this.hasFishManagerTaskForPond(pond.id)) {
+            continue;
+          }
           const evalRes = world.evaluateFishPondForManager(pond, this);
           if (evalRes === 'barn_ready') {
             this.commandFishManagerStockFromBarn(pond, world);
             return;
-          }
-          if (evalRes === 'proposal_created') {
-            break;
           }
         }
         if (pts.length === 0) {

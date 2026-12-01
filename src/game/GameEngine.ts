@@ -54,6 +54,7 @@ import {
   FISH_POND_REQUIRED_LEVEL,
   TOTAL_FISH_POND_LOTS,
   FishFryProposal,
+  FishManagerTask,
   FishPondSummary,
   FishSpecies,
   FloatingTextTone,
@@ -3364,10 +3365,34 @@ export class GameEngine implements WorldBridge {
     return this.fishFryProposals.find((p) => p.id === id) ?? null;
   }
 
+  public isPondQueuedForFishManager(pondId: string): boolean {
+    return this.farmers.some(
+      (f) => f.profession === 'fish_manager' && !f.isDismissing() && f.hasFishManagerTaskForPond(pondId),
+    );
+  }
+
+  public releaseFishPondWaitingForStock(pondId: string): void {
+    const pond = this.findFishPondById(pondId);
+    if (!pond) return;
+    pond.releaseWaitingForStock();
+    this.emitResources();
+    this.emitExpansion();
+    this.emitInspector();
+  }
+
+  private getReservedFishManagerPurchaseCost(): number {
+    return this.farmers.reduce((sum, f) => {
+      if (f.profession === 'fish_manager' && !f.isDismissing()) {
+        return sum + f.getPendingFishManagerPurchaseCost();
+      }
+      return sum;
+    }, 0);
+  }
+
   private cleanupStaleFishFryProposals(): void {
     const before = this.fishFryProposals.length;
     this.fishFryProposals = this.fishFryProposals.filter((proposal) => {
-      if (proposal.status === 'buying' || proposal.status === 'stocking') return true;
+      if (this.isPondQueuedForFishManager(proposal.pondId)) return false;
       const pond = this.findFishPondById(proposal.pondId);
       return Boolean(
         pond &&
@@ -3393,7 +3418,8 @@ export class GameEngine implements WorldBridge {
       pond.progressionLocked ||
       pond.waterDirty ||
       pond.pondStage !== 'ready_to_stock' ||
-      pond.fishCount > 0
+      pond.fishCount > 0 ||
+      this.isPondQueuedForFishManager(pond.id)
     ) {
       return 'none';
     }
@@ -3439,7 +3465,7 @@ export class GameEngine implements WorldBridge {
     const proposal = this.fishFryProposals.find((p) => p.id === proposalId);
     if (!proposal || proposal.status !== 'pending') return false;
     const pond = this.findFishPondById(proposal.pondId);
-    if (pond && pond.fishCount === 0) {
+    if (pond && pond.fishCount === 0 && pond.pondStage === 'ready_to_stock') {
       pond.setSpecies(species);
     }
     const unitCost = Math.round(FISH_CONFIG[species].fryCost * 0.8);
@@ -3454,51 +3480,89 @@ export class GameEngine implements WorldBridge {
   }
 
   public approveFishFryProposal(proposalId: string): boolean {
-    const proposal = this.fishFryProposals.find((p) => p.id === proposalId);
-    if (!proposal || proposal.status !== 'pending') return false;
+    const idx = this.fishFryProposals.findIndex((p) => p.id === proposalId);
+    if (idx === -1) return false;
+    const proposal = this.fishFryProposals[idx];
+    if (proposal.status !== 'pending') return false;
+
     const pond = this.findFishPondById(proposal.pondId);
     if (
       !pond ||
       !pond.isDug ||
       pond.progressionLocked ||
       pond.waterDirty ||
-      pond.fishCount > 0
+      pond.pondStage !== 'ready_to_stock' ||
+      pond.fishCount > 0 ||
+      this.isPondQueuedForFishManager(pond.id)
     ) {
       this.dismissFishFryProposal(proposalId);
       return false;
     }
-    const fishMgr = this.farmers.find(
-      (f) => f.profession === 'fish_manager' && !f.isOnStrike && !f.isDismissing(),
-    );
+
+    const fishMgr =
+      this.farmers.find(
+        (f) =>
+          f.id === proposal.managerId &&
+          f.profession === 'fish_manager' &&
+          !f.isOnStrike &&
+          !f.isDismissing(),
+      ) ??
+      this.farmers.find(
+        (f) => f.profession === 'fish_manager' && !f.isOnStrike && !f.isDismissing(),
+      );
     if (!fishMgr) {
       this.audio.playWarn();
       return false;
     }
-    if (this.gold < proposal.totalCost) {
+
+    const reservedCost = this.getReservedFishManagerPurchaseCost();
+    const availableGold = this.gold - reservedCost;
+    if (availableGold < proposal.totalCost) {
       this.audio.playWarn();
       this.spawnFloatingText(
         this.agriCenter.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
-        `Cần ${proposal.totalCost}V để duyệt mua cá giống!`,
+        reservedCost > 0
+          ? `Cần ${proposal.totalCost}V (đã giữ ${reservedCost}V cho hàng đợi)!`
+          : `Cần ${proposal.totalCost}V để duyệt mua cá giống!`,
         'warn',
       );
       return false;
     }
 
-    this.gold -= proposal.totalCost;
-    const cfg = FISH_CONFIG[proposal.species];
-    this.recordFinance(
-      'expense',
-      'supplies_livestock',
-      'Mua cá giống (Quản lý Ao duyệt)',
-      proposal.totalCost,
-      `Duyệt mua ${proposal.quantity} ${cfg.label} giống cho ${pond.label}`,
+    // Hide/remove this pond's proposal immediately to avoid duplicate approvals,
+    // lock the pond into WAITING_FOR_STOCK, and append to the Fish Manager's FIFO taskQueue.
+    this.fishFryProposals.splice(idx, 1);
+    pond.markWaitingForStock(proposal.species);
+    const queued = fishMgr.enqueueFishManagerTask(
+      {
+        proposalId: proposal.id,
+        pondId: pond.id,
+        fishType: proposal.species,
+        quantity: proposal.quantity,
+        totalCost: proposal.totalCost,
+        source: 'buy',
+        status: 'APPROVED',
+      },
+      this,
     );
-    proposal.status = 'buying';
-    fishMgr.commandFishManagerExecuteProposal(proposal.id, pond.id, this);
+    if (!queued) {
+      pond.releaseWaitingForStock();
+      this.fishFryProposals.splice(idx, 0, proposal);
+      this.audio.playWarn();
+      return false;
+    }
+
+    const cfg = FISH_CONFIG[proposal.species];
     this.skipSaveOnUnload = false;
-    this.audio.playCoin();
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 3.0, 0)),
+      `Đã duyệt ${cfg.label} · Hàng đợi #${fishMgr.fishManagerTaskQueue.length}`,
+      'water',
+    );
     this.emitResources();
-    this.emitFinance();
+    this.emitExpansion();
+    this.emitInspector();
     return true;
   }
 
@@ -3510,6 +3574,61 @@ export class GameEngine implements WorldBridge {
     this.skipSaveOnUnload = false;
     this.emitResources();
     return true;
+  }
+
+  public executeFishManagerTaskPickup(
+    task: FishManagerTask,
+  ): { pond: FishPond; species: FishSpecies; count: number } | null {
+    const pond = this.findFishPondById(task.pondId);
+    if (
+      !pond ||
+      !pond.isDug ||
+      pond.progressionLocked ||
+      pond.waterDirty ||
+      pond.fishCount > 0
+    ) {
+      if (pond) pond.releaseWaitingForStock();
+      this.emitResources();
+      this.emitExpansion();
+      this.emitInspector();
+      return null;
+    }
+
+    if (this.gold < task.totalCost) {
+      pond.releaseWaitingForStock();
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.agriCenter.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+        `Không đủ ${task.totalCost}V mua cá giống cho ${pond.label}!`,
+        'warn',
+      );
+      this.emitResources();
+      this.emitExpansion();
+      this.emitInspector();
+      return null;
+    }
+
+    this.gold -= task.totalCost;
+    const cfg = FISH_CONFIG[task.fishType];
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Mua cá giống (Quản lý Ao)',
+      task.totalCost,
+      `Quản lý Ao mua ${task.quantity} ${cfg.label} giống cho ${pond.label}`,
+    );
+    task.status = 'STOCKING';
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.agriCenter.group.position.clone().add(new THREE.Vector3(0, 3.5, 0)),
+      `-${task.totalCost}V · Nhận ${task.quantity} ${cfg.label} giống`,
+      'water',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitExpansion();
+    return { pond, species: task.fishType, count: task.quantity };
   }
 
   public executeFishManagerProposalPickup(
@@ -3526,7 +3645,6 @@ export class GameEngine implements WorldBridge {
       pond.waterDirty ||
       pond.fishCount > 0
     ) {
-      // Pond is no longer empty/clean — refund or deposit fry into Barn so Boss doesn't lose money
       if (proposal.species === 'pangasius') {
         this.pangasiusFryStored += proposal.quantity;
       } else {
@@ -7210,6 +7328,8 @@ export class GameEngine implements WorldBridge {
         f.cancelAction();
       }
     }
+    pond.releaseWaitingForStock();
+    this.fishFryProposals = this.fishFryProposals.filter((p) => p.pondId !== pond.id);
     pond.setStatus('locked');
     this.syncAllLotsNavGrid();
     this.skipSaveOnUnload = false;
@@ -7271,6 +7391,15 @@ export class GameEngine implements WorldBridge {
   public changeFishPondSpecies(pondId: string, species: FishSpecies): boolean {
     const pond = this.findFishPondById(pondId);
     if (!pond) return false;
+    if (pond.pondStage === 'waiting_for_stock' || this.isPondQueuedForFishManager(pond.id)) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        'Ao đang chờ Quản lý Ao thả cá giống!',
+        'warn',
+      );
+      return false;
+    }
     if (!pond.setSpecies(species)) {
       this.audio.playWarn();
       this.spawnFloatingText(
@@ -7290,6 +7419,15 @@ export class GameEngine implements WorldBridge {
     const pond = this.findFishPondById(pondId);
     if (!pond || pond.progressionLocked || pond.status === 'locked' || !pond.isDug) {
       this.audio.playWarn();
+      return false;
+    }
+    if (pond.pondStage === 'waiting_for_stock' || this.isPondQueuedForFishManager(pond.id)) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+        'Ao đang trong hàng đợi thả cá giống của Quản lý Ao!',
+        'warn',
+      );
       return false;
     }
     if (pond.fishCount > 0 && pond.species !== species) {
@@ -8408,6 +8546,8 @@ export class GameEngine implements WorldBridge {
         managerPatrolIdx: f.managerPatrolIdx,
         managerPendingOrder: f.managerPendingOrder ? { ...f.managerPendingOrder } : null,
         managerPendingWheelbarrows: f.managerPendingWheelbarrows,
+        fishManagerPatrolIdx: f.fishManagerPatrolIdx,
+        fishManagerTaskQueue: f.fishManagerTaskQueue.map((t) => ({ ...t })),
         salesCarryBundle: f.salesCarryBundle ? { ...f.salesCarryBundle } : null,
         salesActiveContractId: f.salesActiveContractId,
         salesVipMarketingRemaining: f.salesVipMarketingRemaining,
@@ -8937,6 +9077,8 @@ export class GameEngine implements WorldBridge {
         Boolean(fData.holdingPondCleanTool),
         fData.carryingFrySpecies ?? null,
         fData.carryingFryCount ?? 0,
+        fData.fishManagerPatrolIdx ?? 0,
+        fData.fishManagerTaskQueue ?? [],
       );
       if (fData.carryingCrop && fData.carryingCrop in CROP_CONFIG) {
         farmer.carryingCrop = fData.carryingCrop;
@@ -8946,6 +9088,13 @@ export class GameEngine implements WorldBridge {
       this.units.push(farmer);
       this.scene.add(farmer.group);
     });
+
+    for (const pond of this.fishPonds) {
+      if (pond.pondStage === 'waiting_for_stock' && !this.isPondQueuedForFishManager(pond.id)) {
+        pond.releaseWaitingForStock();
+      }
+    }
+    this.cleanupStaleFishFryProposals();
 
     if (Array.isArray(data.leavingFarmers)) {
       for (const lfData of data.leavingFarmers) {
@@ -9241,6 +9390,14 @@ export class GameEngine implements WorldBridge {
     const truckMediumCount = trucks.filter((t) => t.truckTier === 'medium').length;
     const truckHeavyCount = trucks.filter((t) => t.truckTier === 'heavy').length;
     this.salesLogisticsAlert = this.computeSalesLogisticsAlert();
+    const fishManagerQueueCount = this.farmers.reduce(
+      (sum, f) =>
+        f.profession === 'fish_manager' && !f.isDismissing()
+          ? sum + f.fishManagerTaskQueue.length
+          : sum,
+      0,
+    );
+    const fishManagerQueuedCost = this.getReservedFishManagerPurchaseCost();
 
     this.callbacks.onStateChange({
       gold: this.gold,
@@ -9275,6 +9432,8 @@ export class GameEngine implements WorldBridge {
       reservedPangasius: reservedFish.pangasius,
       reservedCarp: reservedFish.carp,
       fishFryProposals: this.fishFryProposals.map((p) => ({ ...p })),
+      fishManagerQueueCount,
+      fishManagerQueuedCost,
       chickenCount,
       cowCount,
       fishCount,
@@ -9449,6 +9608,11 @@ export class GameEngine implements WorldBridge {
       assignmentText = 'Bàn giấy Kế toán (Nhà Kho)';
     } else if (prof === 'manager') {
       assignmentText = `${MANAGER_ZONE_LABELS[f.managerZone]}`;
+    } else if (prof === 'fish_manager') {
+      assignmentText =
+        f.fishManagerTaskQueue.length > 0
+          ? `Cụm Ao Cá (Hàng đợi: ${f.fishManagerTaskQueue.length} ao)`
+          : 'Tuần tra cụm Ao Cá phía Nam';
     } else if (prof === 'sales') {
       assignmentText = 'Tự động bán lẻ & chốt Hợp đồng';
     }

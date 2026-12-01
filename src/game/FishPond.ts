@@ -526,10 +526,40 @@ export class FishPond {
 
   public setSpecies(species: FishSpecies): boolean {
     if (this.species === species) return true;
-    if (this.fishCount > 0) return false;
+    if (this.fishCount > 0 || this.pondStage === 'waiting_for_stock') return false;
     this.species = species;
     this.syncVisuals();
     return true;
+  }
+
+  public markWaitingForStock(species?: FishSpecies): boolean {
+    if (
+      this.progressionLocked ||
+      this.status === 'locked' ||
+      !this.isDug ||
+      this.waterDirty ||
+      this.fishCount > 0
+    ) {
+      return false;
+    }
+    if (species) {
+      this.species = species;
+    }
+    this.pondStage = 'waiting_for_stock';
+    this.syncVisuals();
+    return true;
+  }
+
+  public releaseWaitingForStock(): void {
+    if (this.pondStage !== 'waiting_for_stock') return;
+    if (!this.isDug || this.waterDirty) {
+      this.pondStage = 'needs_clean';
+    } else if (this.fishCount > 0) {
+      this.pondStage = this.readyToHarvest ? 'ready_to_harvest' : 'growing';
+    } else {
+      this.pondStage = 'ready_to_stock';
+    }
+    this.syncVisuals();
   }
 
   public addFish(qty = 1): number {
@@ -637,7 +667,11 @@ export class FishPond {
       mat.map = this.cleanTex;
       mat.needsUpdate = true;
       this.statusSprite.visible = true;
-    } else if (this.isDug && this.fishCount <= 0 && this.pondStage === 'ready_to_stock') {
+    } else if (
+      this.isDug &&
+      this.fishCount <= 0 &&
+      (this.pondStage === 'ready_to_stock' || this.pondStage === 'waiting_for_stock')
+    ) {
       mat.map = this.stockTex;
       mat.needsUpdate = true;
       this.statusSprite.visible = true;
@@ -669,6 +703,9 @@ export class FishPond {
       return `Cần vệ sinh ao (${cfg.label}) trước khi thả cá giống`;
     }
     if (this.fishCount <= 0) {
+      if (this.pondStage === 'waiting_for_stock') {
+        return `Đang chờ thả cá giống (${cfg.label}) — Quản lý Ao đã nhận lệnh`;
+      }
       return `Sẵn sàng thả giống (${cfg.label}) — Chờ thả cá vào ao`;
     }
     if (this.readyToHarvest || this.pondStage === 'ready_to_harvest') {
