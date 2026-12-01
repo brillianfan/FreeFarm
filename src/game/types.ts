@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type CropType = 'wheat' | 'corn';
+export type CropType = 'wheat' | 'corn' | 'carrot' | 'tomato' | 'potato';
 export type PenType = 'chicken_coop' | 'cow_barn';
 export type PenLevel = 1 | 2 | 3 | 4;
 export type FishSpecies = 'pangasius' | 'carp';
@@ -16,6 +16,20 @@ export const MANAGER_ZONE_LABELS: Record<ManagerZone, string> = {
 };
 export const MANAGER_MAX_COUNT = 3;
 export const SALES_MAX_COUNT = 2;
+export const SALES_LEVEL_THRESHOLDS = [0, 1500, 4500, 10000, 20000] as const;
+export const SALES_COMMISSION_RATE = 0.02;
+
+export function getSalesLevel(totalRevenue: number): 1 | 2 | 3 | 4 | 5 {
+  if (totalRevenue >= SALES_LEVEL_THRESHOLDS[4]) return 5;
+  if (totalRevenue >= SALES_LEVEL_THRESHOLDS[3]) return 4;
+  if (totalRevenue >= SALES_LEVEL_THRESHOLDS[2]) return 3;
+  if (totalRevenue >= SALES_LEVEL_THRESHOLDS[1]) return 2;
+  return 1;
+}
+
+export function getSalesNegotiationBonus(level: number): number {
+  return level >= 5 ? 0.2 : level === 4 ? 0.15 : level === 3 ? 0.1 : level === 2 ? 0.05 : 0;
+}
 export type BuildingType =
   | 'barn'
   | 'market'
@@ -25,13 +39,19 @@ export type BuildingType =
   | 'bank'
   | 'tax_office'
   | 'transport_company'
-  | 'supermarket';
+  | 'supermarket'
+  | 'residential_area'
+  | 'fine_dining'
+  | 'grand_hotel';
 export type PlotState = 'UNPLOWED' | 'PLOWED' | 'growing' | 'ripe';
 export type VehicleType = 'wheelbarrow' | 'tiller' | 'tractor' | 'truck';
 export type LandExpansionStatus = 'locked' | 'rented' | 'owned';
 export type MarketSellItemKey =
   | 'wheat'
   | 'corn'
+  | 'carrot'
+  | 'tomato'
+  | 'potato'
   | 'eggs'
   | 'milk'
   | 'straw'
@@ -45,6 +65,9 @@ export type MarketSellItemKey =
 export type TruckCargoKey =
   | 'wheat'
   | 'corn'
+  | 'carrot'
+  | 'tomato'
+  | 'potato'
   | 'eggs'
   | 'milk'
   | 'flour'
@@ -62,6 +85,9 @@ export const TRUCK_CARGO_ITEMS: Array<{
 }> = [
   { key: 'wheat', label: 'Lúa mì', unit: 'bó', marketPrice: 15, supermarketPrice: Math.round(15 * 1.3) },
   { key: 'corn', label: 'Ngô', unit: 'bắp', marketPrice: 45, supermarketPrice: Math.round(45 * 1.3) },
+  { key: 'carrot', label: 'Cà rốt', unit: 'củ', marketPrice: 95, supermarketPrice: Math.round(95 * 1.3) },
+  { key: 'tomato', label: 'Cà chua', unit: 'quả', marketPrice: 180, supermarketPrice: Math.round(180 * 1.3) },
+  { key: 'potato', label: 'Khoai tây', unit: 'củ', marketPrice: 300, supermarketPrice: Math.round(300 * 1.3) },
   { key: 'eggs', label: 'Trứng gà', unit: 'vỉ', marketPrice: 35, supermarketPrice: Math.round(35 * 1.3) },
   { key: 'milk', label: 'Sữa bò', unit: 'thùng', marketPrice: 90, supermarketPrice: Math.round(90 * 1.3) },
   { key: 'flour', label: 'Bột mì', unit: 'bao', marketPrice: 75, supermarketPrice: Math.round(75 * 1.3) },
@@ -97,6 +123,10 @@ export interface SupermarketContract {
   issuedDay: number;
   completed: boolean;
   acceptedBySales?: boolean;
+  acceptedBySalesId?: string;
+  isVip?: boolean;
+  vipPriority?: boolean;
+  targetArea?: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area';
 }
 
 export type ReserveLimits = Record<MarketSellItemKey, number>;
@@ -104,6 +134,9 @@ export type ReserveLimits = Record<MarketSellItemKey, number>;
 export const DEFAULT_RESERVE_LIMITS: ReserveLimits = {
   wheat: 10,
   corn: 15,
+  carrot: 0,
+  tomato: 0,
+  potato: 0,
   straw: 20,
   chickenFeed: 10,
   eggs: 0,
@@ -123,6 +156,9 @@ export const RESERVE_LIMIT_ITEMS: Array<{
 }> = [
   { key: 'wheat', label: 'Lúa mì', unit: 'bó', hint: 'Xay bột mì' },
   { key: 'corn', label: 'Ngô', unit: 'bắp', hint: 'Thức ăn Gà' },
+  { key: 'carrot', label: 'Cà rốt', unit: 'củ', hint: 'Nông sản' },
+  { key: 'tomato', label: 'Cà chua', unit: 'quả', hint: 'Nông sản' },
+  { key: 'potato', label: 'Khoai tây', unit: 'củ', hint: 'Nông sản' },
   { key: 'straw', label: 'Rơm rạ', unit: 'bó', hint: 'Thức ăn Bò' },
   { key: 'chickenFeed', label: 'Cám (Phụ phẩm)', unit: 'bao', hint: 'Thức ăn Gà / Cá' },
   { key: 'eggs', label: 'Trứng gà', unit: 'vỉ', hint: 'Làm Bánh mì' },
@@ -146,11 +182,12 @@ export const BANK_ACCOUNTANT_INTEREST_RATE = 0.07; // 7% / game day with Account
 export const BANK_LOAN_TERM_DAYS = 3; // Maximum 3 game days per loan
 export const BANK_LOAN_PACKAGES = [200, 500, 1000] as const;
 export const STARTER_PLOT_COUNT = 4;
-export const TOTAL_PLOT_SLOTS = 13;
+export const TOTAL_PLOT_SLOTS = 20;
 export const PLOT_RENT_DAILY = 25;
-export const PLOT_BUY_PRICE = 1250; // 50x daily rent
+export const PLOT_BUY_PRICE = 1250; // Base price, dynamic price is 50x current rent
+export const LIVESTOCK_LOT_PRICE_GROWTH = 1.15;
 
-export const TOTAL_LIVESTOCK_LOTS = 6;
+export const TOTAL_LIVESTOCK_LOTS = 10;
 export const LIVESTOCK_LOT_RENT_DAILY = 80;
 export const LIVESTOCK_LOT_BUY_PRICE = 4000;
 export const PEN_BUILD_COST: Record<PenType, number> = {
@@ -173,9 +210,9 @@ export const PEN_UPGRADE_CONFIG: Record<
 };
 
 export const FISH_POND_REQUIRED_LEVEL = 6;
-export const TOTAL_FISH_POND_LOTS = 2;
-export const FISH_LOT_RENT_DAILY = 100;
-export const FISH_LOT_BUY_PRICE = 5000;
+export const TOTAL_FISH_POND_LOTS = 6;
+export const FISH_LOT_RENT_DAILY = 150;
+export const FISH_LOT_BUY_PRICE = 7500;
 export const FISH_POND_DIG_COST = 400;
 export const MAX_FISH_PER_POND = 10;
 export const FISH_EXP_PER_FISH = 12;
@@ -364,6 +401,8 @@ export const CROP_CONFIG: Record<
     harvestYield: number;
     strawYield: number;
     sellPrice: number;
+    requiredLevel: number;
+    harvestExp: number;
   }
 > = {
   wheat: {
@@ -375,6 +414,8 @@ export const CROP_CONFIG: Record<
     harvestYield: 5,
     strawYield: 3,
     sellPrice: 15,
+    requiredLevel: 1,
+    harvestExp: 1,
   },
   corn: {
     label: 'Ngô',
@@ -385,6 +426,44 @@ export const CROP_CONFIG: Record<
     harvestYield: 5,
     strawYield: 0,
     sellPrice: 45,
+    requiredLevel: 1,
+    harvestExp: 2,
+  },
+  carrot: {
+    label: 'Cà rốt',
+    seedCost: 30,
+    growDuration: 210,
+    careInterval: 70,
+    careCycles: 3,
+    harvestYield: 5,
+    strawYield: 0,
+    sellPrice: 95,
+    requiredLevel: 2,
+    harvestExp: 4,
+  },
+  tomato: {
+    label: 'Cà chua',
+    seedCost: 55,
+    growDuration: 240,
+    careInterval: 60,
+    careCycles: 4,
+    harvestYield: 5,
+    strawYield: 0,
+    sellPrice: 180,
+    requiredLevel: 3,
+    harvestExp: 7,
+  },
+  potato: {
+    label: 'Khoai tây',
+    seedCost: 90,
+    growDuration: 270,
+    careInterval: 67.5,
+    careCycles: 4,
+    harvestYield: 5,
+    strawYield: 0,
+    sellPrice: 300,
+    requiredLevel: 5,
+    harvestExp: 12,
   },
 };
 
@@ -511,8 +590,11 @@ export function isLeveledProfession(profession: ProfessionType | null): boolean 
   return profession === 'farmer' || profession === 'worker';
 }
 
-export const MAX_FARM_LEVEL = 10;
-export const FARM_LEVEL_THRESHOLDS = [0, 100, 350, 800, 1400, 2100, 3000, 4100, 5400, 7000] as const;
+export const MAX_FARM_LEVEL = 17;
+export const FARM_LEVEL_THRESHOLDS = [
+  0, 100, 350, 800, 1400, 2100, 3000, 4100, 5400, 7000, 8500, 10000, 11500,
+  13000, 15000, 17000, 19000,
+] as const;
 
 export function getMaxFarmPlotsForLevel(level: number): number {
   return Math.min(TOTAL_PLOT_SLOTS, Math.max(STARTER_PLOT_COUNT, Math.floor(level) + 3));
@@ -529,19 +611,33 @@ export const FARM_LEVEL_TITLES: Record<number, string> = {
   8: 'Tập đoàn nông nghiệp',
   9: 'Đô thị sinh thái',
   10: 'Đế chế Nông nghiệp',
+  11: 'Nông trại Khổng lồ',
+  12: 'Liên hiệp Nông sản',
+  13: 'Vùng đất Trù phú',
+  14: 'Thủ phủ Nông nghiệp',
+  15: 'Nông trại Công nghệ cao',
+  16: 'Đại Nông trang',
+  17: 'Siêu nông trại',
 };
 
 export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   1: 'Tối đa 4 ô đất trồng, Chợ Quê, Nhà Kho, Nông dân, Kế toán, Ngân Hàng & Chi Cục Thuế',
-  2: 'Tối đa 5 ô đất (+1 ô), mở khóa Chuồng Gà & Quản lý trang trại (tối đa 3 người)',
-  3: 'Tối đa 6 ô đất (+1 ô), mở khóa Chuồng Bò, Thú y & Nhân viên bán hàng (tối đa 2 người)',
+  2: 'Tối đa 5 ô đất (+1 ô), mở khóa Cà rốt, Chuồng Gà & Quản lý trang trại',
+  3: 'Tối đa 6 ô đất (+1 ô), mở khóa Cà chua, Chuồng Bò, Thú y & Nhân viên bán hàng',
   4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến, Công nhân xưởng, Tài xế, Vận tải & Siêu Thị',
-  5: 'Tối đa 8 ô đất (+1 ô), tăng năng lực tích lũy mở rộng canh tác',
-  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 2 Lô Ao Nuôi Cá Tra & Cá Chép ở phía Nam',
+  5: 'Tối đa 8 ô đất (+1 ô), mở khóa Khoai tây',
+  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 6 Lô Ao Nuôi Cá Tra & Cá Chép ở phía Nam',
   7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
   8: 'Tối đa 11 ô đất (+1 ô), tối ưu chuỗi cung ứng liên hoàn',
   9: 'Tối đa 12 ô đất (+1 ô), tiệm cận quy hoạch trang trại tối đa',
-  10: 'Đạt cấp tối đa: Toàn bộ 13 ô đất trồng, 6 lô chăn nuôi & 2 ao cá',
+  10: 'Tối đa 13 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  11: 'Tối đa 14 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  12: 'Tối đa 15 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  13: 'Tối đa 16 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  14: 'Tối đa 17 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  15: 'Tối đa 18 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  16: 'Tối đa 19 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  17: 'Cấp tối đa: 20 ô trồng, 10 lô chăn nuôi và 6 ao cá',
 };
 
 export const BARN_EXP_VALUES = {
@@ -556,6 +652,9 @@ export const BARN_EXP_VALUES = {
   cheese: 20,
   pangasius: 12,
   carp: 12,
+  carrot: 4,
+  tomato: 7,
+  potato: 12,
 } as const;
 
 export function getFarmLevelInfo(farmXp: number): {
@@ -695,6 +794,9 @@ export interface ExpansionLotSummary {
 export interface AgriSupplyOrder {
   wheatSeeds?: number;
   cornSeeds?: number;
+  carrotSeeds?: number;
+  tomatoSeeds?: number;
+  potatoSeeds?: number;
   fertilizerBags?: number;
   wateringCans?: number;
   chickenFeedBags?: number;
@@ -721,6 +823,9 @@ export interface GameResources {
   gold: number;
   wheatSeeds: number;
   cornSeeds: number;
+  carrotSeeds: number;
+  tomatoSeeds: number;
+  potatoSeeds: number;
   wateringCansTotal: number;
   wateringCansAvailable: number;
   wateringCansInUse: number;
@@ -729,6 +834,9 @@ export interface GameResources {
   chickenFeedBags: number;
   wheatStored: number;
   cornStored: number;
+  carrotStored: number;
+  tomatoStored: number;
+  potatoStored: number;
   eggsStored: number;
   milkStored: number;
   flourStored: number;
@@ -813,6 +921,10 @@ export interface FarmerSummary {
   profession: ProfessionType;
   professionLabel: string;
   level: number;
+  salesLevel?: 1 | 2 | 3 | 4 | 5;
+  totalSalesRevenue?: number;
+  salesNegotiationBonusPct?: number;
+  salesCommissionAccrued?: number;
   unitXp: number;
   prevLevelXp: number;
   nextLevelXp: number | null;
@@ -855,6 +967,8 @@ export interface PlotSummary {
   locked?: boolean;
   ownershipStatus: LandExpansionStatus;
   isStarter: boolean;
+  currentRentDaily: number;
+  currentBuyPrice: number;
 }
 
 export interface PenSummary {
@@ -890,6 +1004,8 @@ export interface LivestockLotSummary {
   status: LandExpansionStatus;
   rentDaily: number;
   buyPrice: number;
+  currentRentDaily: number;
+  currentBuyPrice: number;
   penId: string | null;
   penType: PenType | null;
   penLevel: PenLevel | null;
@@ -906,6 +1022,8 @@ export interface FishPondSummary {
   requiredFarmLevel: number;
   rentDaily: number;
   buyPrice: number;
+  currentRentDaily: number;
+  currentBuyPrice: number;
   digCost: number;
   species: FishSpecies;
   fishCount: number;
@@ -952,6 +1070,7 @@ export interface SavedFarmerData {
   rotationY: number;
   carryingWheat: number;
   carryingCorn: number;
+  carryingCrop?: CropType | null;
   vehicleId: string | null;
   assignedPlot?: string | null;
   assignedPlotId: string | null;
@@ -978,6 +1097,9 @@ export interface SavedFarmerData {
   managerPendingWheelbarrows?: number;
   salesCarryBundle?: Partial<Record<MarketSellItemKey, number>> | null;
   salesActiveContractId?: string | null;
+  salesVipMarketingRemaining?: number;
+  totalSalesRevenue?: number;
+  salesCommissionAccrued?: number;
 }
 
 export interface SavedLeavingFarmerData {
@@ -1022,6 +1144,7 @@ export interface SavedVehicleData {
   parkRotationY: number;
   cargoWheat: number;
   cargoCorn: number;
+  cropCargo?: Partial<Record<CropType, number>>;
   truckCargo?: Partial<Record<TruckCargoKey, number>>;
   pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
   impounded?: boolean;
@@ -1064,11 +1187,13 @@ export interface SavedPenData {
 export interface SavedLivestockLotData {
   id: string;
   status: LandExpansionStatus;
+  priceTier?: number;
 }
 
 export interface SavedFishPondData {
   id: string;
   status: LandExpansionStatus;
+  priceTier?: number;
   isDug: boolean;
   species: FishSpecies;
   fishCount: number;
@@ -1095,7 +1220,7 @@ export interface SavedExpansionLotData {
 }
 
 export interface SavedGameState {
-  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
+  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
   savedAt: number;
   farmXp?: number;
   reserveLimits?: Partial<ReserveLimits>;
@@ -1103,12 +1228,18 @@ export interface SavedGameState {
   gold: number;
   wheatSeeds: number;
   cornSeeds: number;
+  carrotSeeds?: number;
+  tomatoSeeds?: number;
+  potatoSeeds?: number;
   wateringCansTotal: number;
   fertilizerBags: number;
   strawStored: number;
   chickenFeedBags: number;
   wheatStored: number;
   cornStored: number;
+  carrotStored?: number;
+  tomatoStored?: number;
+  potatoStored?: number;
   eggsStored: number;
   milkStored: number;
   flourStored?: number;

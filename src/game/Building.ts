@@ -70,11 +70,21 @@ export class Building {
       this.buildTransportCompany();
     } else if (this.type === 'supermarket') {
       this.buildSupermarket();
+    } else if (this.type === 'residential_area') {
+      this.buildResidentialArea();
+    } else if (this.type === 'fine_dining') {
+      this.buildFineDining();
+    } else if (this.type === 'grand_hotel') {
+      this.buildGrandHotel();
     }
 
     const ringInner =
       this.type === 'supermarket'
         ? 6.6
+        : this.type === 'grand_hotel'
+          ? 5.8
+          : this.type === 'fine_dining' || this.type === 'residential_area'
+            ? 4.8
         : this.type === 'market' || this.type === 'agri_center' || this.type === 'transport_company'
           ? 4.6
           : this.type === 'labor_center' ||
@@ -100,6 +110,12 @@ export class Building {
         ? new THREE.BoxGeometry(6.8, 5.4, 6.4)
         : this.type === 'supermarket'
           ? new THREE.BoxGeometry(13.2, 6.6, 8.8)
+          : this.type === 'grand_hotel'
+            ? new THREE.BoxGeometry(10.5, 12.0, 8.0)
+            : this.type === 'fine_dining'
+              ? new THREE.BoxGeometry(10.0, 5.8, 7.6)
+              : this.type === 'residential_area'
+                ? new THREE.BoxGeometry(9.6, 4.8, 7.2)
           : this.type === 'transport_company'
             ? new THREE.BoxGeometry(10.0, 4.8, 6.0)
             : this.type === 'market'
@@ -116,6 +132,12 @@ export class Building {
     this.hitMesh.position.y =
       this.type === 'supermarket'
         ? 3.2
+        : this.type === 'grand_hotel'
+          ? 6.0
+          : this.type === 'fine_dining'
+            ? 2.9
+            : this.type === 'residential_area'
+              ? 2.4
         : this.type === 'barn' || this.type === 'bank' || this.type === 'tax_office'
           ? 2.6
           : 2.2;
@@ -126,6 +148,10 @@ export class Building {
     const forwardDist =
       this.type === 'supermarket'
         ? 7.2
+        : this.type === 'grand_hotel'
+          ? 5.8
+          : this.type === 'fine_dining' || this.type === 'residential_area'
+            ? 5.2
         : this.type === 'barn'
           ? 3.8
           : this.type === 'market' || this.type === 'agri_center' || this.type === 'transport_company'
@@ -1202,6 +1228,108 @@ export class Building {
       tire.castShadow = true;
       this.group.add(tire);
     }
+  }
+
+  private buildResidentialArea(): void {
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.82 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.76 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+
+    [-2.8, 0.8, 3.4].forEach((x, i) => {
+      const house = new THREE.Mesh(new THREE.BoxGeometry(i === 1 ? 2.8 : 2.4, 2.4, 3.2), wallMat);
+      house.position.set(x, 1.2, -0.2);
+      house.castShadow = true;
+      house.receiveShadow = true;
+      this.group.add(house);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(i === 1 ? 2.15 : 1.85, 1.45, 4), roofMat);
+      roof.position.set(x, 3.1, -0.2);
+      roof.rotation.y = Math.PI / 4;
+      roof.castShadow = true;
+      this.group.add(roof);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.55, 0.12), trimMat);
+      door.position.set(x, 0.78, 1.43);
+      this.group.add(door);
+    });
+
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 1.25, 0.16),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#78350f', '#fde68a', 'KHU DÂN CƯ', '#ffffff'),
+        roughness: 0.58,
+      }),
+    );
+    board.position.set(-4.0, 2.15, 2.15);
+    this.group.add(board);
+  }
+
+  private buildFineDining(): void {
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.12 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.32, metalness: 0.42 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.78,
+      roughness: 0.1,
+      metalness: 0.35,
+    });
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(9.2, 4.8, 6.2), wallMat);
+    hall.position.set(0, 2.4, -0.2);
+    hall.castShadow = true;
+    hall.receiveShadow = true;
+    this.group.add(hall);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.42, 6.8), goldMat);
+    roof.position.set(0, 4.95, -0.2);
+    roof.castShadow = true;
+    this.group.add(roof);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.8, 0.12), glassMat);
+    glass.position.set(0, 1.65, 2.95);
+    this.group.add(glass);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(7.2, 1.05, 0.18),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#0f172a', '#fbbf24', 'FINE DINING · DAO - NĨA', '#ffffff'),
+        roughness: 0.42,
+      }),
+    );
+    sign.position.set(0, 3.95, 3.12);
+    this.group.add(sign);
+  }
+
+  private buildGrandHotel(): void {
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, metalness: 0.12 });
+    const blueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.38, metalness: 0.25 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.12,
+      metalness: 0.4,
+    });
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(8.8, 10.8, 7.2), whiteMat);
+    tower.position.set(0, 5.4, -0.4);
+    tower.castShadow = true;
+    tower.receiveShadow = true;
+    this.group.add(tower);
+    [-3.3, -1.1, 1.1, 3.3].forEach((x) => {
+      [-2.9, -0.9, 1.1].forEach((z) => {
+        const windowMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.1, 0.12), glassMat);
+        windowMesh.position.set(x, 4.7 + z * 0.55, 3.24);
+        this.group.add(windowMesh);
+      });
+    });
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.5, 7.8), blueMat);
+    roof.position.set(0, 11.05, -0.4);
+    roof.castShadow = true;
+    this.group.add(roof);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(7.8, 1.15, 0.18),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#1e3a8a', '#60a5fa', 'GRAND HOTEL ★★★★★', '#ffffff'),
+        roughness: 0.38,
+      }),
+    );
+    sign.position.set(0, 9.55, 3.24);
+    this.group.add(sign);
   }
 
   /**

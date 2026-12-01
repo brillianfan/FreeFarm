@@ -5,6 +5,9 @@ import { AgriSupplyOrder, SavedServiceTruckData, ServiceTruckState } from './typ
 function mergeSupplyOrders(target: AgriSupplyOrder, add: AgriSupplyOrder): void {
   if (add.wheatSeeds) target.wheatSeeds = (target.wheatSeeds ?? 0) + add.wheatSeeds;
   if (add.cornSeeds) target.cornSeeds = (target.cornSeeds ?? 0) + add.cornSeeds;
+  if (add.carrotSeeds) target.carrotSeeds = (target.carrotSeeds ?? 0) + add.carrotSeeds;
+  if (add.tomatoSeeds) target.tomatoSeeds = (target.tomatoSeeds ?? 0) + add.tomatoSeeds;
+  if (add.potatoSeeds) target.potatoSeeds = (target.potatoSeeds ?? 0) + add.potatoSeeds;
   if (add.fertilizerBags) target.fertilizerBags = (target.fertilizerBags ?? 0) + add.fertilizerBags;
   if (add.wateringCans) target.wateringCans = (target.wateringCans ?? 0) + add.wateringCans;
   if (add.chickenFeedBags) target.chickenFeedBags = (target.chickenFeedBags ?? 0) + add.chickenFeedBags;
@@ -16,6 +19,9 @@ export function countSupplyOrderItems(order: AgriSupplyOrder | null | undefined)
   return (
     (order.wheatSeeds ?? 0) +
     (order.cornSeeds ?? 0) +
+    (order.carrotSeeds ?? 0) +
+    (order.tomatoSeeds ?? 0) +
+    (order.potatoSeeds ?? 0) +
     (order.fertilizerBags ?? 0) +
     (order.wateringCans ?? 0) +
     (order.chickenFeedBags ?? 0) +
@@ -251,6 +257,9 @@ export class ServiceDeliveryTruck {
     const palette: Array<{ key: keyof AgriSupplyOrder; color: number }> = [
       { key: 'wheatSeeds', color: 0x22c55e },
       { key: 'cornSeeds', color: 0xfacc15 },
+      { key: 'carrotSeeds', color: 0xf97316 },
+      { key: 'tomatoSeeds', color: 0xdc2626 },
+      { key: 'potatoSeeds', color: 0xa16207 },
       { key: 'fertilizerBags', color: 0x92400e },
       { key: 'wateringCans', color: 0x38bdf8 },
       { key: 'chickenFeedBags', color: 0xf59e0b },
@@ -301,6 +310,9 @@ export class ServiceDeliveryTruck {
     const totals: Required<AgriSupplyOrder> = {
       wheatSeeds: 0,
       cornSeeds: 0,
+      carrotSeeds: 0,
+      tomatoSeeds: 0,
+      potatoSeeds: 0,
       fertilizerBags: 0,
       wateringCans: 0,
       chickenFeedBags: 0,
@@ -310,6 +322,9 @@ export class ServiceDeliveryTruck {
       if (!o) return;
       totals.wheatSeeds += o.wheatSeeds ?? 0;
       totals.cornSeeds += o.cornSeeds ?? 0;
+      totals.carrotSeeds += o.carrotSeeds ?? 0;
+      totals.tomatoSeeds += o.tomatoSeeds ?? 0;
+      totals.potatoSeeds += o.potatoSeeds ?? 0;
       totals.fertilizerBags += o.fertilizerBags ?? 0;
       totals.wateringCans += o.wateringCans ?? 0;
       totals.chickenFeedBags += o.chickenFeedBags ?? 0;
@@ -324,6 +339,9 @@ export class ServiceDeliveryTruck {
     const clean: AgriSupplyOrder = {};
     if (order.wheatSeeds && order.wheatSeeds > 0) clean.wheatSeeds = Math.floor(order.wheatSeeds);
     if (order.cornSeeds && order.cornSeeds > 0) clean.cornSeeds = Math.floor(order.cornSeeds);
+    if (order.carrotSeeds && order.carrotSeeds > 0) clean.carrotSeeds = Math.floor(order.carrotSeeds);
+    if (order.tomatoSeeds && order.tomatoSeeds > 0) clean.tomatoSeeds = Math.floor(order.tomatoSeeds);
+    if (order.potatoSeeds && order.potatoSeeds > 0) clean.potatoSeeds = Math.floor(order.potatoSeeds);
     if (order.fertilizerBags && order.fertilizerBags > 0) clean.fertilizerBags = Math.floor(order.fertilizerBags);
     if (order.wateringCans && order.wateringCans > 0) clean.wateringCans = Math.floor(order.wateringCans);
     if (order.chickenFeedBags && order.chickenFeedBags > 0) clean.chickenFeedBags = Math.floor(order.chickenFeedBags);

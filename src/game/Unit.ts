@@ -38,7 +38,7 @@ export interface UnitConfig {
 
 const _deltaVec = new THREE.Vector3();
 
-export type OverheadIconKind = 'none' | 'alert' | 'water' | 'shovel' | 'zzz';
+export type OverheadIconKind = 'none' | 'alert' | 'water' | 'shovel' | 'zzz' | 'vip';
 export type OverheadLabelTone = 'normal' | 'warn' | 'strike' | 'rest' | 'water';
 
 const _compactIconCache = new Map<Exclude<OverheadIconKind, 'none'>, THREE.CanvasTexture>();
@@ -114,6 +114,27 @@ function getCompactIconTexture(kind: Exclude<OverheadIconKind, 'none'>): THREE.C
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+  } else if (kind === 'vip') {
+    ctx.fillStyle = 'rgba(88, 28, 135, 0.96)';
+    ctx.beginPath();
+    ctx.arc(48, 48, 36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#e9d5ff';
+    ctx.stroke();
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(28, 36, 40, 30);
+    ctx.strokeStyle = '#7e22ce';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(28, 36, 40, 30);
+    ctx.beginPath();
+    ctx.moveTo(40, 36);
+    ctx.lineTo(40, 30);
+    ctx.lineTo(56, 30);
+    ctx.lineTo(56, 36);
+    ctx.stroke();
+    ctx.fillStyle = '#7e22ce';
+    ctx.fillRect(44, 46, 8, 5);
   } else {
     ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
     ctx.beginPath();
@@ -863,6 +884,8 @@ export interface WorldBridge {
   returnWateringCan(): void;
   consumeFertilizer(): boolean;
   depositCrops(wheat: number, corn: number): void;
+  depositCrop(cropType: CropType, amount: number): void;
+  grantCropHarvestExperience(cropType: CropType, position: THREE.Vector3): void;
   sellAllAvailableCrops(extraWheat?: number, extraCorn?: number): {
     totalGold: number;
     wheatSold: number;
@@ -912,6 +935,9 @@ export interface WorldBridge {
   getBlockedSupplyDemands(zone?: ManagerZone): {
     wheatSeeds: number;
     cornSeeds: number;
+    carrotSeeds?: number;
+    tomatoSeeds?: number;
+    potatoSeeds?: number;
     fertilizerBags: number;
     wateringCans: number;
     wheelbarrows: number;
@@ -921,6 +947,9 @@ export interface WorldBridge {
   getManagerInventorySnapshot(excludeManagerId?: string): {
     wheatSeeds: number;
     cornSeeds: number;
+    carrotSeeds?: number;
+    tomatoSeeds?: number;
+    potatoSeeds?: number;
     fertilizerBags: number;
     wateringCansTotal: number;
     wheelbarrowsTotal: number;
@@ -928,6 +957,9 @@ export interface WorldBridge {
     strawStored: number;
     pendingWheatSeeds: number;
     pendingCornSeeds: number;
+    pendingCarrotSeeds?: number;
+    pendingTomatoSeeds?: number;
+    pendingPotatoSeeds?: number;
     pendingFertilizerBags: number;
     pendingWateringCans: number;
     pendingWheelbarrows: number;
@@ -945,7 +977,7 @@ export interface WorldBridge {
   ): { orderedItems: number; totalCost: number };
   getReserveLimits(): ReserveLimits;
   claimSalesMarketSurplus(maxBatch?: number): Partial<Record<MarketSellItemKey, number>> | null;
-  sellSalesBundleAtMarket(bundle: Partial<Record<MarketSellItemKey, number>>): {
+  sellSalesBundleAtMarket(bundle: Partial<Record<MarketSellItemKey, number>>, salesUnit: import('./Farmer').Farmer): {
     totalGold: number;
     itemCount: number;
   };
@@ -954,6 +986,9 @@ export interface WorldBridge {
     status: 'none' | 'waiting' | 'coordinating' | 'dispatched';
     contractCode?: string;
   };
+  getVipMarketingPoints(): THREE.Vector3[];
+  generateVipContract(salesUnit: import('./Farmer').Farmer): void;
+  isVipContractPrioritized(contractId: string | null): boolean;
   refundSeed(cropType: CropType): void;
   refundFertilizer(amount?: number): void;
   refundLivestockFeed(penType: PenType, amount?: number): void;
@@ -965,6 +1000,7 @@ export interface WorldBridge {
   findTruckById(id: string | null): import('./Vehicle').Truck | null;
   onTruckArrivedAtLoadingBay(truck: import('./Vehicle').Truck): void;
   onTruckArrivedAtSupermarket(truck: import('./Vehicle').Truck): void;
+  onTruckArrivedAtVipDeliveryBay(truck: import('./Vehicle').Truck): void;
   hasActiveAccountant(): boolean;
   openShop(shop: ServiceModalType): void;
   openPlannedPlotModal(plotId: string): void;

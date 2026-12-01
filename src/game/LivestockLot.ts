@@ -56,6 +56,7 @@ export class LivestockLot {
   public readonly hitMesh: THREE.Mesh;
 
   public status: LandExpansionStatus = 'locked';
+  public priceTier: number | null = null;
   public pen: LivestockPen | null = null;
 
   private lockedVisualGroup: THREE.Group;
@@ -218,8 +219,9 @@ export class LivestockLot {
     this.emptyPadGroup.add(post, this.padSignMesh);
   }
 
-  public setStatus(status: LandExpansionStatus): void {
+  public setStatus(status: LandExpansionStatus, priceTier?: number): void {
     this.status = status;
+    this.priceTier = status === 'locked' ? null : priceTier ?? this.priceTier;
     this.syncVisuals();
   }
 
@@ -271,6 +273,7 @@ export class LivestockLot {
     return {
       id: this.id,
       status: this.status,
+      priceTier: this.priceTier ?? undefined,
     };
   }
 }

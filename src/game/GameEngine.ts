@@ -3,6 +3,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AudioManager } from './AudioManager';
 import { Boss } from './Boss';
 import { Building } from './Building';
+import {
+  EAST_TOWN_BAYS,
+  EAST_TOWN_BUILDINGS,
+  getEastTownDeliveryBay,
+} from './EastTownLayout';
 import { EnvironmentBuilder } from './EnvironmentBuilder';
 import { Farmer } from './Farmer';
 import { FarmPlot } from './FarmPlot';
@@ -42,6 +47,7 @@ import {
   FISH_LOT_RENT_DAILY,
   FISH_POND_DIG_COST,
   FISH_POND_REQUIRED_LEVEL,
+  TOTAL_FISH_POND_LOTS,
   FishPondSummary,
   FishSpecies,
   FloatingTextTone,
@@ -50,10 +56,15 @@ import {
   getMaxFarmPlotsForLevel,
   getUnitNextLevelXp,
   getUnitXpForLevel,
+  getSalesLevel,
+  getSalesNegotiationBonus,
+  SALES_COMMISSION_RATE,
   isLeveledProfession,
   LIVESTOCK_CONFIG,
   LIVESTOCK_LOT_BUY_PRICE,
+  LIVESTOCK_LOT_PRICE_GROWTH,
   LIVESTOCK_LOT_RENT_DAILY,
+  LandExpansionStatus,
   LivestockLotSummary,
   MANAGER_MAX_COUNT,
   MANAGER_ZONE_LABELS,
@@ -171,6 +182,9 @@ export class GameEngine implements WorldBridge {
   private taxOffice!: Building;
   private transportCompany!: Building;
   private supermarket!: Building;
+  private residentialArea!: Building;
+  private fineDining!: Building;
+  private grandHotel!: Building;
   private waterPond!: WaterPond;
   private restArea!: RestArea;
   private buildings: Building[] = [];
@@ -197,12 +211,18 @@ export class GameEngine implements WorldBridge {
   private gold = 60;
   private wheatSeeds = 5;
   private cornSeeds = 0;
+  private carrotSeeds = 0;
+  private tomatoSeeds = 0;
+  private potatoSeeds = 0;
   private wateringCansTotal = 2;
   private fertilizerBags = 10;
   private strawStored = 0;
   private chickenFeedBags = 0;
   private wheatStored = 0;
   private cornStored = 0;
+  private carrotStored = 0;
+  private tomatoStored = 0;
+  private potatoStored = 0;
   private eggsStored = 0;
   private milkStored = 0;
   private flourStored = 0;
@@ -398,24 +418,20 @@ export class GameEngine implements WorldBridge {
   }
 
   private setupFarmEntities(): void {
-    // 1. 13 Single FarmPlots (4 Starter Owned + 9 Planned Single-Plot Slots unlocked by Farm Level)
-    const plotSpecs: Array<{ x: number; z: number; starter: boolean }> = [
-      // 4 Starter plots (Level 1)
-      { x: -6.2, z: 1.5, starter: true },
-      { x: -2.5, z: 1.5, starter: true },
-      { x: -6.2, z: 5.2, starter: true },
-      { x: -2.5, z: 5.2, starter: true },
-      // 9 Planned expandable single-plot slots
-      { x: -6.2, z: -2.2, starter: false },
-      { x: -2.5, z: -2.2, starter: false },
-      { x: 1.2, z: -2.2, starter: false },
-      { x: 1.2, z: 1.5, starter: false },
-      { x: 1.2, z: 5.2, starter: false },
-      { x: -9.9, z: 1.5, starter: false },
-      { x: -9.9, z: 5.2, starter: false },
-      { x: -6.2, z: 8.9, starter: false },
-      { x: -2.5, z: 8.9, starter: false },
+    // 1. 20 single FarmPlots (4 starter plots plus 16 level-gated expansion plots)
+    const starterPlotSpecs: Array<{ x: number; z: number; starter: boolean }> = [
+      { x: -8.1, z: 3.2, starter: true },
+      { x: -4.4, z: 3.2, starter: true },
+      { x: -8.1, z: 6.9, starter: true },
+      { x: -4.4, z: 6.9, starter: true },
     ];
+    const starterPositions = new Set(starterPlotSpecs.map(({ x, z }) => `${x},${z}`));
+    const expansionPlotSpecs = [3.2, 6.9, 10.6, 14.3, 18.0].flatMap((z) =>
+      [-11.8, -8.1, -4.4, -0.7]
+        .filter((x) => !starterPositions.has(`${x},${z}`))
+        .map((x) => ({ x, z, starter: false })),
+    );
+    const plotSpecs = [...starterPlotSpecs, ...expansionPlotSpecs];
     plotSpecs.forEach((spec, idx) => {
       const plot = new FarmPlot(
         `plot-${idx}`,
@@ -426,13 +442,16 @@ export class GameEngine implements WorldBridge {
       );
       this.plots.push(plot);
       this.scene.add(plot.group);
+      this.navGrid.markRectObstacle(spec.x, spec.z, 3.2, 3.2);
     });
 
-    // 1b. Two South Aquaculture Fish Pond Planning Lots (Unlocked at Farm Level 6+)
-    const fishPondSpecs = [
-      { id: 'fish-lot-1', label: 'Ao Nuôi Cá #1', x: 14.5, z: 14.2 },
-      { id: 'fish-lot-2', label: 'Ao Nuôi Cá #2', x: 28.0, z: 14.2 },
-    ];
+    // 1b. Six South Aquaculture Fish Pond Planning Lots (Unlocked at Farm Level 6+)
+    const fishPondSpecs = Array.from({ length: TOTAL_FISH_POND_LOTS }, (_, idx) => ({
+      id: `fish-lot-${idx + 1}`,
+      label: `Ao Nuôi Cá #${idx + 1}`,
+      x: idx % 2 === 0 ? 14.5 : 28.0,
+      z: 31.0 + Math.floor(idx / 2) * 9.5,
+    }));
     for (const spec of fishPondSpecs) {
       const pond = new FishPond(spec.id, spec.label, new THREE.Vector3(spec.x, 0, spec.z));
       this.fishPonds.push(pond);
@@ -590,20 +609,109 @@ export class GameEngine implements WorldBridge {
       id: 'supermarket-main',
       type: 'supermarket',
       name: 'Khu Siêu Thị Hiện Đại',
-      position: new THREE.Vector3(76.5, 0, -0.5),
-      rotationY: -Math.PI / 2,
+      position: new THREE.Vector3(
+        EAST_TOWN_BUILDINGS.supermarket.x,
+        0,
+        EAST_TOWN_BUILDINGS.supermarket.z,
+      ),
+      rotationY: EAST_TOWN_BUILDINGS.supermarket.rotationY,
       interactRadius: 6.8,
     });
     this.buildings.push(this.supermarket);
     this.scene.add(this.supermarket.group);
-    this.navGrid.markRectObstacle(77.5, -0.5, 9.2, 13.4);
+    this.navGrid.markRectObstacle(
+      EAST_TOWN_BUILDINGS.supermarket.x,
+      EAST_TOWN_BUILDINGS.supermarket.z,
+      13.2,
+      9.2,
+    );
     this.navGrid.markWalkableRect(
       this.supermarket.interactPoint.x,
       this.supermarket.interactPoint.z,
       4.0,
       4.4,
     );
-    this.navGrid.markTruckRoadRect(68.0, -0.5, 7.0, 5.0);
+
+    this.residentialArea = new Building({
+      id: 'residential-area',
+      type: 'residential_area',
+      name: 'Khu Dân Cư',
+      position: new THREE.Vector3(
+        EAST_TOWN_BUILDINGS.residentialArea.x,
+        0,
+        EAST_TOWN_BUILDINGS.residentialArea.z,
+      ),
+      rotationY: EAST_TOWN_BUILDINGS.residentialArea.rotationY,
+      interactRadius: 5.2,
+    });
+    this.buildings.push(this.residentialArea);
+    this.scene.add(this.residentialArea.group);
+    this.navGrid.markRectObstacle(
+      EAST_TOWN_BUILDINGS.residentialArea.x,
+      EAST_TOWN_BUILDINGS.residentialArea.z,
+      9.6,
+      7.2,
+    );
+    this.navGrid.markWalkableRect(
+      this.residentialArea.interactPoint.x,
+      this.residentialArea.interactPoint.z,
+      3.4,
+      3.0,
+    );
+
+    this.fineDining = new Building({
+      id: 'fine-dining',
+      type: 'fine_dining',
+      name: 'Nhà Hàng Cao Cấp',
+      position: new THREE.Vector3(
+        EAST_TOWN_BUILDINGS.fineDining.x,
+        0,
+        EAST_TOWN_BUILDINGS.fineDining.z,
+      ),
+      rotationY: EAST_TOWN_BUILDINGS.fineDining.rotationY,
+      interactRadius: 5.6,
+    });
+    this.buildings.push(this.fineDining);
+    this.scene.add(this.fineDining.group);
+    this.navGrid.markRectObstacle(
+      EAST_TOWN_BUILDINGS.fineDining.x,
+      EAST_TOWN_BUILDINGS.fineDining.z,
+      10.0,
+      7.6,
+    );
+    this.navGrid.markWalkableRect(
+      this.fineDining.interactPoint.x,
+      this.fineDining.interactPoint.z,
+      3.6,
+      3.2,
+    );
+
+    this.grandHotel = new Building({
+      id: 'grand-hotel',
+      type: 'grand_hotel',
+      name: 'Khách Sạn 5 Sao',
+      position: new THREE.Vector3(
+        EAST_TOWN_BUILDINGS.grandHotel.x,
+        0,
+        EAST_TOWN_BUILDINGS.grandHotel.z,
+      ),
+      rotationY: EAST_TOWN_BUILDINGS.grandHotel.rotationY,
+      interactRadius: 6.4,
+    });
+    this.buildings.push(this.grandHotel);
+    this.scene.add(this.grandHotel.group);
+    this.navGrid.markRectObstacle(
+      EAST_TOWN_BUILDINGS.grandHotel.x,
+      EAST_TOWN_BUILDINGS.grandHotel.z,
+      10.5,
+      8.0,
+    );
+    this.navGrid.markWalkableRect(
+      this.grandHotel.interactPoint.x,
+      this.grandHotel.interactPoint.z,
+      4.0,
+      3.6,
+    );
 
     // 6. Starting Wheelbarrow & Starter Hand Tiller parked north of Loading Bay beside Red Barn
     const starterWheelbarrow = new Wheelbarrow(
@@ -645,7 +753,7 @@ export class GameEngine implements WorldBridge {
     this.units.push(starterFarmer);
     this.scene.add(starterFarmer.group);
 
-    // 9. 6 West Livestock Planning Lots (Rent 80V/day or Buy 4,000V before building Coop/Barn)
+    // 9. 10 West Livestock Planning Lots (Rent 80V/day or Buy 4,000V before building Coop/Barn)
     const livestockSpecs: Array<{
       id: string;
       label: string;
@@ -659,6 +767,10 @@ export class GameEngine implements WorldBridge {
       { id: 'lot-livestock-4', label: 'Lô Chăn Nuôi #4', x: -30.0, z: 5.6, gateSide: 'north' },
       { id: 'lot-livestock-5', label: 'Lô Chăn Nuôi #5', x: -39.5, z: -6.0, gateSide: 'south' },
       { id: 'lot-livestock-6', label: 'Lô Chăn Nuôi #6', x: -39.5, z: 5.6, gateSide: 'north' },
+      { id: 'lot-livestock-7', label: 'Lô Chăn Nuôi #7', x: -49.0, z: -6.0, gateSide: 'south' },
+      { id: 'lot-livestock-8', label: 'Lô Chăn Nuôi #8', x: -49.0, z: 5.6, gateSide: 'north' },
+      { id: 'lot-livestock-9', label: 'Lô Chăn Nuôi #9', x: -58.5, z: -6.0, gateSide: 'south' },
+      { id: 'lot-livestock-10', label: 'Lô Chăn Nuôi #10', x: -58.5, z: 5.6, gateSide: 'north' },
     ];
     for (const spec of livestockSpecs) {
       const lot = new LivestockLot(
@@ -707,6 +819,28 @@ export class GameEngine implements WorldBridge {
     this.scene.add(this.restArea.group);
     this.restArea.registerObstacles(this.navGrid);
 
+    const protectedAreas: Array<[number, number, number, number]> = [
+      ...this.plots.map((plot): [number, number, number, number] => [
+        plot.position.x,
+        plot.position.z,
+        3.2,
+        3.2,
+      ]),
+      ...this.livestockLots.map((lot): [number, number, number, number] => [
+        lot.center.x,
+        lot.center.z,
+        lot.width,
+        lot.depth,
+      ]),
+      ...this.fishPonds.map((pond): [number, number, number, number] => [
+        pond.center.x,
+        pond.center.z,
+        pond.width,
+        pond.depth,
+      ]),
+    ];
+    EnvironmentBuilder.buildPerimeterTreesAndRocks(this.scene, this.navGrid, protectedAreas);
+
     // 12. Initial Supermarket B2B Supply Contracts
     this.initDayOneContracts();
   }
@@ -727,6 +861,36 @@ export class GameEngine implements WorldBridge {
     const hh = String(Math.floor(totalMinutes / 60)).padStart(2, '0');
     const mm = String(totalMinutes % 60).padStart(2, '0');
     return `${hh}:${mm}`;
+  }
+
+  private getPlotRentPrice(): number {
+    return Math.round(PLOT_RENT_DAILY * (1 + 0.2 * (this.getFarmLevel() - 1)));
+  }
+
+  private getPlotBuyPrice(): number {
+    return this.getPlotRentPrice() * 50;
+  }
+
+  private getLotPrices(
+    index: number,
+    lots: Array<{ status: LandExpansionStatus; priceTier?: number | null }>,
+    baseRent: number,
+    baseBuy: number,
+  ): { rentDaily: number; buyPrice: number; priceTier: number } {
+    const target = lots[index];
+    const priceTier =
+      target.status === 'locked'
+        ? lots.filter((lot, lotIndex) => lotIndex !== index && lot.status !== 'locked').length
+        : target.priceTier ??
+          lots
+            .slice(0, index)
+            .filter((lot) => lot.status !== 'locked').length;
+    const multiplier = LIVESTOCK_LOT_PRICE_GROWTH ** priceTier;
+    return {
+      rentDaily: Math.round(baseRent * multiplier),
+      buyPrice: Math.round(baseBuy * multiplier),
+      priceTier,
+    };
   }
 
   private createEmptyDailyLedger(day: number): DailyLedgerRecord {
@@ -845,6 +1009,7 @@ export class GameEngine implements WorldBridge {
     netRent: number;
     netLandRent: number;
     totalDueToday: number;
+    salesCommission: number;
   } {
     const rawWages = this.farmers.reduce((sum, f) => sum + f.dailyWage, 0);
     const vehicleRent = this.vehicles.reduce(
@@ -852,15 +1017,25 @@ export class GameEngine implements WorldBridge {
       0,
     );
     const plotRent = this.plots.reduce(
-      (sum, p) => sum + (!p.isStarter && p.ownershipStatus === 'rented' ? PLOT_RENT_DAILY : 0),
+      (sum, p) => sum + (!p.isStarter && p.ownershipStatus === 'rented' ? this.getPlotRentPrice() : 0),
       0,
     );
     const livestockRent = this.livestockLots.reduce(
-      (sum, l) => sum + (l.status === 'rented' ? LIVESTOCK_LOT_RENT_DAILY : 0),
+      (sum, lot, index) =>
+        sum +
+        (lot.status === 'rented'
+          ? this.getLotPrices(index, this.livestockLots, LIVESTOCK_LOT_RENT_DAILY, LIVESTOCK_LOT_BUY_PRICE)
+              .rentDaily
+          : 0),
       0,
     );
     const fishRent = this.fishPonds.reduce(
-      (sum, p) => sum + (p.status === 'rented' ? FISH_LOT_RENT_DAILY : 0),
+      (sum, pond, index) =>
+        sum +
+        (pond.status === 'rented'
+          ? this.getLotPrices(index, this.fishPonds, FISH_LOT_RENT_DAILY, FISH_LOT_BUY_PRICE)
+              .rentDaily
+          : 0),
       0,
     );
     const landRent = plotRent + livestockRent + fishRent;
@@ -871,6 +1046,10 @@ export class GameEngine implements WorldBridge {
     const netWages = Math.round(rawWages * factor);
     const netRent = Math.round(vehicleRent * factor);
     const netLandRent = Math.round(landRent * factor);
+    const salesCommission = this.farmers.reduce(
+      (sum, f) => sum + (f.profession === 'sales' ? f.salesCommissionAccrued : 0),
+      0,
+    );
     return {
       rawWages,
       vehicleRent,
@@ -879,7 +1058,8 @@ export class GameEngine implements WorldBridge {
       netWages,
       netRent,
       netLandRent,
-      totalDueToday: netWages + netRent + netLandRent,
+      salesCommission,
+      totalDueToday: netWages + netRent + netLandRent + salesCommission,
     };
   }
 
@@ -892,7 +1072,7 @@ export class GameEngine implements WorldBridge {
   }
 
   private processEndOfDayPayroll(): void {
-    const { netWages, netRent, netLandRent, totalDueToday, hasAccountant } =
+    const { netWages, netRent, netLandRent, totalDueToday, hasAccountant, salesCommission } =
       this.computePayrollBreakdown();
     const prevWageDebt = this.wageDebt;
     const totalOwed = prevWageDebt + totalDueToday;
@@ -913,6 +1093,18 @@ export class GameEngine implements WorldBridge {
             totalWageCharge,
             `Trả lương Ngày ${this.gameDay}${prevWageDebt > 0 ? ` (gồm ${prevWageDebt}V nợ cũ)` : ''}${accTag}`,
           );
+        }
+        if (salesCommission > 0) {
+          this.recordFinance(
+            'expense',
+            'wages',
+            'Hoa hồng bán hàng',
+            salesCommission,
+            `KPI 2% doanh thu Sales cuối Ngày ${this.gameDay}`,
+          );
+          for (const f of this.farmers) {
+            if (f.profession === 'sales') f.salesCommissionAccrued = 0;
+          }
         }
         if (netRent > 0) {
           this.recordFinance(
@@ -944,7 +1136,7 @@ export class GameEngine implements WorldBridge {
         this.gold = 0;
         this.wageDebt = totalOwed - paid;
 
-        const wageDue = prevWageDebt + netWages;
+        const wageDue = prevWageDebt + netWages + salesCommission;
         const paidWages = Math.min(paid, wageDue);
         paid -= paidWages;
         const paidVehicles = Math.min(paid, netRent);
@@ -959,6 +1151,28 @@ export class GameEngine implements WorldBridge {
             paidWages,
             `Còn nợ ${this.wageDebt}V cuối Ngày ${this.gameDay}`,
           );
+        }
+        if (salesCommission > 0) {
+          const commissionPaid = Math.max(
+            0,
+            Math.min(salesCommission, paidWages - prevWageDebt - netWages),
+          );
+          if (commissionPaid > 0) {
+            this.recordFinance(
+              'expense',
+              'wages',
+              'Hoa hồng bán hàng',
+              commissionPaid,
+              `Trả một phần KPI 2% cuối Ngày ${this.gameDay}`,
+            );
+            let remainingPaidCommission = commissionPaid;
+            for (const f of this.farmers) {
+              if (f.profession !== 'sales' || remainingPaidCommission <= 0) continue;
+              const paidForSales = Math.min(f.salesCommissionAccrued, remainingPaidCommission);
+              f.salesCommissionAccrued -= paidForSales;
+              remainingPaidCommission -= paidForSales;
+            }
+          }
         }
         if (paidVehicles > 0) {
           this.recordFinance(
@@ -1645,29 +1859,37 @@ export class GameEngine implements WorldBridge {
   }
 
   public getSeedCount(cropType: CropType): number {
-    return cropType === 'wheat' ? this.wheatSeeds : this.cornSeeds;
+    switch (cropType) {
+      case 'wheat':
+        return this.wheatSeeds;
+      case 'corn':
+        return this.cornSeeds;
+      case 'carrot':
+        return this.carrotSeeds;
+      case 'tomato':
+        return this.tomatoSeeds;
+      case 'potato':
+        return this.potatoSeeds;
+    }
   }
 
   public getPreferredSeedType(): CropType | null {
     if (this.getSeedCount(this.activeSeedType) > 0) return this.activeSeedType;
-    const other: CropType = this.activeSeedType === 'wheat' ? 'corn' : 'wheat';
-    if (this.getSeedCount(other) > 0) return other;
-    return null;
+    return (Object.keys(CROP_CONFIG) as CropType[]).find(
+      (crop) => this.getFarmLevel() >= CROP_CONFIG[crop].requiredLevel && this.getSeedCount(crop) > 0,
+    ) ?? null;
   }
 
   public setActiveSeedType(type: CropType): void {
+    if (this.getFarmLevel() < CROP_CONFIG[type].requiredLevel) return;
     this.activeSeedType = type;
     this.emitResources();
   }
 
   public consumeSeed(cropType: CropType): boolean {
-    if (cropType === 'wheat') {
-      if (this.wheatSeeds <= 0) return false;
-      this.wheatSeeds -= 1;
-    } else {
-      if (this.cornSeeds <= 0) return false;
-      this.cornSeeds -= 1;
-    }
+    if (this.getFarmLevel() < CROP_CONFIG[cropType].requiredLevel) return false;
+    if (this.getSeedCount(cropType) <= 0) return false;
+    this.setSeedStock(cropType, this.getSeedCount(cropType) - 1);
     this.skipSaveOnUnload = false;
     this.emitResources();
     return true;
@@ -1798,6 +2020,7 @@ export class GameEngine implements WorldBridge {
         'rice',
       );
     }
+
     const totalGrains = wheat + corn;
     if (totalGrains > 0) {
       const branGain = Math.ceil(totalGrains / 5);
@@ -1817,9 +2040,100 @@ export class GameEngine implements WorldBridge {
     this.emitResources();
   }
 
+  private setSeedStock(cropType: CropType, amount: number): void {
+    const stock = Math.max(0, Math.floor(amount));
+    switch (cropType) {
+      case 'wheat':
+        this.wheatSeeds = stock;
+        break;
+      case 'corn':
+        this.cornSeeds = stock;
+        break;
+      case 'carrot':
+        this.carrotSeeds = stock;
+        break;
+      case 'tomato':
+        this.tomatoSeeds = stock;
+        break;
+      case 'potato':
+        this.potatoSeeds = stock;
+        break;
+    }
+  }
+
+  private addCropToBarn(cropType: CropType, amount: number): void {
+    const add = Math.max(0, Math.floor(amount));
+    switch (cropType) {
+      case 'wheat':
+        this.wheatStored += add;
+        break;
+      case 'corn':
+        this.cornStored += add;
+        break;
+      case 'carrot':
+        this.carrotStored += add;
+        break;
+      case 'tomato':
+        this.tomatoStored += add;
+        break;
+      case 'potato':
+        this.potatoStored += add;
+        break;
+    }
+  }
+
+  private getStoredCropCount(cropType: CropType): number {
+    switch (cropType) {
+      case 'wheat':
+        return this.wheatStored;
+      case 'corn':
+        return this.cornStored;
+      case 'carrot':
+        return this.carrotStored;
+      case 'tomato':
+        return this.tomatoStored;
+      case 'potato':
+        return this.potatoStored;
+    }
+  }
+
+  private setStoredCropCount(cropType: CropType, amount: number): void {
+    const stock = Math.max(0, Math.floor(amount));
+    switch (cropType) {
+      case 'wheat':
+        this.wheatStored = stock;
+        break;
+      case 'corn':
+        this.cornStored = stock;
+        break;
+      case 'carrot':
+        this.carrotStored = stock;
+        break;
+      case 'tomato':
+        this.tomatoStored = stock;
+        break;
+      case 'potato':
+        this.potatoStored = stock;
+        break;
+    }
+  }
+
+  public depositCrop(cropType: CropType, amount: number): void {
+    if (amount <= 0) return;
+    this.addCropToBarn(cropType, amount);
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public grantCropHarvestExperience(cropType: CropType, position: THREE.Vector3): void {
+    this.grantFarmXp(CROP_CONFIG[cropType].harvestExp, position);
+    this.skipSaveOnUnload = false;
+  }
+
   public sellAllAvailableCrops(
     extraWheat = 0,
     extraCorn = 0,
+    extraCrops: Partial<Record<CropType, number>> = {},
   ): { totalGold: number; wheatSold: number; cornSold: number; eggsSold: number; milkSold: number } {
     const wheatSold = this.wheatStored + extraWheat;
     const cornSold = this.cornStored + extraCorn;
@@ -1830,10 +2144,18 @@ export class GameEngine implements WorldBridge {
     const cheeseSold = this.cheeseStored;
     const pangasiusSold = this.pangasiusStored;
     const carpSold = this.carpStored;
+    const newCropCounts = {
+      carrot: this.carrotStored + (extraCrops.carrot ?? 0),
+      tomato: this.tomatoStored + (extraCrops.tomato ?? 0),
+      potato: this.potatoStored + (extraCrops.potato ?? 0),
+    };
 
     const totalGold =
       wheatSold * CROP_CONFIG.wheat.sellPrice +
       cornSold * CROP_CONFIG.corn.sellPrice +
+      newCropCounts.carrot * CROP_CONFIG.carrot.sellPrice +
+      newCropCounts.tomato * CROP_CONFIG.tomato.sellPrice +
+      newCropCounts.potato * CROP_CONFIG.potato.sellPrice +
       eggsSold * LIVESTOCK_CONFIG.chicken_coop.productPrice +
       milkSold * LIVESTOCK_CONFIG.cow_barn.productPrice +
       flourSold * PROCESSING_RECIPES.flour.sellPrice +
@@ -1846,6 +2168,9 @@ export class GameEngine implements WorldBridge {
       this.gold += totalGold;
       this.wheatStored = 0;
       this.cornStored = 0;
+      this.carrotStored = 0;
+      this.tomatoStored = 0;
+      this.potatoStored = 0;
       this.eggsStored = 0;
       this.milkStored = 0;
       this.flourStored = 0;
@@ -1856,6 +2181,11 @@ export class GameEngine implements WorldBridge {
       const noteParts: string[] = [];
       if (wheatSold > 0) noteParts.push(`${wheatSold} Lúa`);
       if (cornSold > 0) noteParts.push(`${cornSold} Ngô`);
+      for (const crop of ['carrot', 'tomato', 'potato'] as const) {
+        if (newCropCounts[crop] > 0) {
+          noteParts.push(`${newCropCounts[crop]} ${CROP_CONFIG[crop].label}`);
+        }
+      }
       if (eggsSold > 0) noteParts.push(`${eggsSold} Trứng`);
       if (milkSold > 0) noteParts.push(`${milkSold} Sữa`);
       if (flourSold > 0) noteParts.push(`${flourSold} Bột`);
@@ -1901,6 +2231,7 @@ export class GameEngine implements WorldBridge {
   public sellCashProduceExcludingFeed(
     extraWheat = 0,
     extraCorn = 0,
+    extraCrops: Partial<Record<CropType, number>> = {},
   ): { totalGold: number } {
     const wheatSold = this.wheatStored + extraWheat;
     const cornSold = extraCorn;
@@ -1911,10 +2242,18 @@ export class GameEngine implements WorldBridge {
     const cheeseSold = this.cheeseStored;
     const pangasiusSold = this.pangasiusStored;
     const carpSold = this.carpStored;
+    const newCropCounts = {
+      carrot: this.carrotStored + (extraCrops.carrot ?? 0),
+      tomato: this.tomatoStored + (extraCrops.tomato ?? 0),
+      potato: this.potatoStored + (extraCrops.potato ?? 0),
+    };
 
     const totalGold =
       wheatSold * CROP_CONFIG.wheat.sellPrice +
       cornSold * CROP_CONFIG.corn.sellPrice +
+      newCropCounts.carrot * CROP_CONFIG.carrot.sellPrice +
+      newCropCounts.tomato * CROP_CONFIG.tomato.sellPrice +
+      newCropCounts.potato * CROP_CONFIG.potato.sellPrice +
       eggsSold * LIVESTOCK_CONFIG.chicken_coop.productPrice +
       milkSold * LIVESTOCK_CONFIG.cow_barn.productPrice +
       flourSold * PROCESSING_RECIPES.flour.sellPrice +
@@ -1926,6 +2265,9 @@ export class GameEngine implements WorldBridge {
     if (totalGold > 0) {
       this.gold += totalGold;
       this.wheatStored = 0;
+      this.carrotStored = 0;
+      this.tomatoStored = 0;
+      this.potatoStored = 0;
       this.eggsStored = 0;
       this.milkStored = 0;
       this.flourStored = 0;
@@ -1936,6 +2278,11 @@ export class GameEngine implements WorldBridge {
       const noteParts: string[] = [];
       if (wheatSold > 0) noteParts.push(`${wheatSold} Lúa`);
       if (cornSold > 0) noteParts.push(`${cornSold} Ngô`);
+      for (const crop of ['carrot', 'tomato', 'potato'] as const) {
+        if (newCropCounts[crop] > 0) {
+          noteParts.push(`${newCropCounts[crop]} ${CROP_CONFIG[crop].label}`);
+        }
+      }
       if (eggsSold > 0) noteParts.push(`${eggsSold} Trứng`);
       if (milkSold > 0) noteParts.push(`${milkSold} Sữa`);
       if (flourSold > 0) noteParts.push(`${flourSold} Bột`);
@@ -1975,6 +2322,13 @@ export class GameEngine implements WorldBridge {
         stock = this.cornStored;
         unitPrice = CROP_CONFIG.corn.sellPrice;
         label = 'Ngô';
+        break;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        stock = this.getStoredCropCount(item);
+        unitPrice = CROP_CONFIG[item].sellPrice;
+        label = CROP_CONFIG[item].label;
         break;
       case 'eggs':
         stock = this.eggsStored;
@@ -2032,6 +2386,11 @@ export class GameEngine implements WorldBridge {
         break;
       case 'corn':
         this.cornStored -= actualQty;
+        break;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        this.setStoredCropCount(item, this.getStoredCropCount(item) - actualQty);
         break;
       case 'eggs':
         this.eggsStored -= actualQty;
@@ -2345,6 +2704,131 @@ export class GameEngine implements WorldBridge {
     return this.supermarket;
   }
 
+  public getVipMarketingPoints(): THREE.Vector3[] {
+    return [
+      this.residentialArea.interactPoint.clone(),
+      this.fineDining.interactPoint.clone(),
+      this.grandHotel.interactPoint.clone(),
+    ];
+  }
+
+  public isVipContractPrioritized(contractId: string | null): boolean {
+    return this.supermarketContracts.some(
+      (contract) =>
+        contract.id === contractId &&
+        contract.isVip &&
+        contract.vipPriority &&
+        !contract.completed,
+    );
+  }
+
+  public generateVipContract(salesUnit: Farmer): void {
+    const offers: Array<{
+      title: string;
+      regularBonus: number;
+      durationDays: 3 | 4;
+      targetArea: 'residential_area' | 'fine_dining' | 'grand_hotel';
+      requirements: Array<{ item: TruckCargoKey; required: number }>;
+    }> = [
+      {
+        title: 'Nhà Hàng Hoàng Gia',
+        regularBonus: 400,
+        durationDays: 3,
+        targetArea: 'fine_dining',
+        requirements: [
+          { item: 'pangasius', required: 8 },
+          { item: 'bread', required: 12 },
+        ],
+      },
+      {
+        title: 'Tiệc Đặc Biệt Grand Hotel',
+        regularBonus: 475,
+        durationDays: 4,
+        targetArea: 'grand_hotel',
+        requirements: [
+          { item: 'cheese', required: 5 },
+          { item: 'bread', required: 8 },
+          { item: 'milk', required: 5 },
+        ],
+      },
+      {
+        title: 'Tiệc Cư Dân Khu Phố Mới',
+        regularBonus: 320,
+        durationDays: 3,
+        targetArea: 'residential_area',
+        requirements: [
+          { item: 'eggs', required: 8 },
+          { item: 'milk', required: 8 },
+        ],
+      },
+    ];
+    const offer = offers[(this.nextContractSeq - 1) % offers.length];
+    const seq = this.nextContractSeq++;
+    const contract: SupermarketContract = {
+      id: `contract-${seq}`,
+      code: `VIP-${String(seq).padStart(2, '0')}`,
+      title: offer.title,
+      requirements: offer.requirements.map((requirement) => ({
+        ...requirement,
+        delivered: 0,
+      })),
+      bonusGold: offer.regularBonus * 2,
+      durationDays: offer.durationDays,
+      daysRemaining: offer.durationDays,
+      issuedDay: this.gameDay,
+      completed: false,
+      isVip: true,
+      vipPriority: false,
+      targetArea: offer.targetArea,
+    };
+    this.supermarketContracts.push(contract);
+    this.skipSaveOnUnload = false;
+    this.emitContracts();
+    this.emitInspector();
+    this.spawnFloatingText(
+      salesUnit.getHeadWorldPosition(),
+      `Mang về ${contract.code}: ${contract.title}!`,
+      'gold',
+    );
+  }
+
+  public prioritizeVipContract(contractId: string): boolean {
+    const contract = this.supermarketContracts.find(
+      (candidate) => candidate.id === contractId && candidate.isVip && !candidate.completed,
+    );
+    if (!contract) return false;
+
+    const salesUnit = this.farmers.find(
+      (farmer) =>
+        farmer.profession === 'sales' &&
+        !farmer.isOnStrike &&
+        !farmer.isDismissing(),
+    );
+    if (!salesUnit) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
+        'Cần có Nhân viên Bán hàng để ưu tiên Hợp đồng VIP!',
+        'warn',
+      );
+      return false;
+    }
+
+    this.supermarketContracts.forEach((candidate) => {
+      if (candidate.isVip) candidate.vipPriority = candidate.id === contract.id;
+    });
+    contract.acceptedBySales = true;
+    contract.acceptedBySalesId = salesUnit.id;
+    salesUnit.salesActiveContractId = contract.id;
+    salesUnit.commandSalesStartWork(this);
+    this.skipSaveOnUnload = false;
+    this.audio.playCommand();
+    this.emitContracts();
+    this.emitResources();
+    this.emitInspector();
+    return true;
+  }
+
   public getGold(): number {
     return this.gold;
   }
@@ -2375,6 +2859,21 @@ export class GameEngine implements WorldBridge {
       `Quản lý -> ${MANAGER_ZONE_LABELS[zone]}`,
       'farmer',
     );
+    this.emitInspector();
+    return true;
+  }
+
+  public commandSalesVipMarketing(farmerId: string): boolean {
+    const salesUnit = this.farmers.find(
+      (farmer) => farmer.id === farmerId && farmer.profession === 'sales',
+    );
+    if (!salesUnit || salesUnit.isOnStrike || salesUnit.isDismissing()) {
+      this.audio.playWarn();
+      return false;
+    }
+    salesUnit.commandSalesVipMarketing(this);
+    this.skipSaveOnUnload = false;
+    this.audio.playCommand();
     this.emitInspector();
     return true;
   }
@@ -2698,7 +3197,10 @@ export class GameEngine implements WorldBridge {
 
   public refundSeed(cropType: CropType): void {
     if (cropType === 'wheat') this.wheatSeeds += 1;
-    else this.cornSeeds += 1;
+    else if (cropType === 'corn') this.cornSeeds += 1;
+    else if (cropType === 'carrot') this.carrotSeeds += 1;
+    else if (cropType === 'tomato') this.tomatoSeeds += 1;
+    else this.potatoSeeds += 1;
     this.emitResources();
   }
 
@@ -2758,6 +3260,10 @@ export class GameEngine implements WorldBridge {
         return this.wheatStored;
       case 'corn':
         return this.cornStored;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        return this.getStoredCropCount(item);
       case 'eggs':
         return this.eggsStored;
       case 'milk':
@@ -2788,6 +3294,11 @@ export class GameEngine implements WorldBridge {
         break;
       case 'corn':
         this.cornStored -= actual;
+        break;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        this.setStoredCropCount(item, this.getStoredCropCount(item) - actual);
         break;
       case 'eggs':
         this.eggsStored -= actual;
@@ -2827,6 +3338,11 @@ export class GameEngine implements WorldBridge {
       case 'corn':
         this.cornStored += add;
         break;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        this.addCropToBarn(item, add);
+        break;
       case 'eggs':
         this.eggsStored += add;
         break;
@@ -2860,6 +3376,10 @@ export class GameEngine implements WorldBridge {
         return this.wheatStored;
       case 'corn':
         return this.cornStored;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        return this.getStoredCropCount(item);
       case 'straw':
         return this.strawStored;
       case 'chickenFeed':
@@ -2891,6 +3411,11 @@ export class GameEngine implements WorldBridge {
         break;
       case 'corn':
         this.cornStored -= take;
+        break;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        this.setStoredCropCount(item, this.getStoredCropCount(item) - take);
         break;
       case 'straw':
         this.strawStored -= take;
@@ -2933,6 +3458,11 @@ export class GameEngine implements WorldBridge {
       case 'corn':
         this.cornStored += add;
         break;
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        this.addCropToBarn(item, add);
+        break;
       case 'straw':
         this.strawStored += add;
         break;
@@ -2969,6 +3499,10 @@ export class GameEngine implements WorldBridge {
         return { label: 'Lúa mì', unitPrice: CROP_CONFIG.wheat.sellPrice };
       case 'corn':
         return { label: 'Ngô', unitPrice: CROP_CONFIG.corn.sellPrice };
+      case 'carrot':
+      case 'tomato':
+      case 'potato':
+        return { label: CROP_CONFIG[item].label, unitPrice: CROP_CONFIG[item].sellPrice };
       case 'straw':
         return { label: 'Rơm rạ', unitPrice: SUPPLY_PRICES.strawSell };
       case 'chickenFeed':
@@ -2994,7 +3528,13 @@ export class GameEngine implements WorldBridge {
     const reserved: Partial<Record<TruckCargoKey, number>> = {};
     const trucks = this.vehicles.filter((v): v is Truck => v instanceof Truck && !v.impounded);
     for (const c of this.supermarketContracts) {
-      if (c.completed || !c.acceptedBySales) continue;
+      if (
+        c.completed ||
+        !c.acceptedBySales ||
+        (c.isVip && !c.vipPriority)
+      ) {
+        continue;
+      }
       for (const req of c.requirements) {
         const rem = Math.max(0, req.required - req.delivered);
         if (rem > 0) {
@@ -3056,23 +3596,54 @@ export class GameEngine implements WorldBridge {
     return bundle;
   }
 
+  private recordSalesTransaction(salesUnit: Farmer | null, revenue: number, vipBonus = false): number {
+    if (!salesUnit || revenue <= 0) return 0;
+    const previousLevel = salesUnit.salesLevel;
+    salesUnit.totalSalesRevenue += revenue;
+    const commission = Math.max(1, Math.round(revenue * SALES_COMMISSION_RATE));
+    salesUnit.salesCommissionAccrued += commission;
+    if (salesUnit.salesLevel !== previousLevel) {
+      salesUnit.refreshLevelBadge();
+      this.spawnFloatingText(
+        salesUnit.getHeadWorldPosition().add(new THREE.Vector3(0, 0.8, 0)),
+        `Đàm phán thăng cấp Sales Lv.${salesUnit.salesLevel}!`,
+        'gold',
+      );
+    }
+    return commission;
+  }
+
   public sellSalesBundleAtMarket(
     bundle: Partial<Record<MarketSellItemKey, number>>,
+    salesUnit: Farmer,
   ): { totalGold: number; itemCount: number } {
     let totalGold = 0;
     let itemCount = 0;
     const notes: string[] = [];
+    const negotiationBonus = salesUnit.salesNegotiationBonusPct;
 
     for (const [k, rawQty] of Object.entries(bundle) as Array<[MarketSellItemKey, number]>) {
       const qty = Math.max(0, Math.floor(rawQty ?? 0));
       if (qty <= 0) continue;
       const meta = this.getMarketItemMeta(k);
-      totalGold += qty * meta.unitPrice;
+      totalGold += Math.round(qty * meta.unitPrice * (1 + negotiationBonus));
       itemCount += qty;
       notes.push(`${qty} ${meta.label}`);
     }
 
     if (totalGold > 0) {
+      const previousLevel = salesUnit.salesLevel;
+      salesUnit.totalSalesRevenue += totalGold;
+      const commission = Math.max(1, Math.round(totalGold * SALES_COMMISSION_RATE));
+      salesUnit.salesCommissionAccrued += commission;
+      if (salesUnit.salesLevel !== previousLevel) {
+        salesUnit.refreshLevelBadge();
+        this.spawnFloatingText(
+          salesUnit.getHeadWorldPosition().add(new THREE.Vector3(0, 0.8, 0)),
+          `Đàm phán thăng cấp Sales Lv.${salesUnit.salesLevel}!`,
+          'gold',
+        );
+      }
       this.gold += totalGold;
       this.recordFinance(
         'income',
@@ -3123,17 +3694,25 @@ export class GameEngine implements WorldBridge {
     const truck = pickTruck();
 
     let contract: SupermarketContract | undefined =
+      this.supermarketContracts.find((c) => c.isVip && c.vipPriority && !c.completed) ??
       (salesUnit.salesActiveContractId
         ? this.supermarketContracts.find(
-            (c) => c.id === salesUnit.salesActiveContractId && !c.completed,
+            (c) =>
+              c.id === salesUnit.salesActiveContractId &&
+              !c.completed &&
+              (!c.isVip || c.vipPriority),
           )
         : undefined) ??
-      this.supermarketContracts.find((c) => c.acceptedBySales && !c.completed);
+      this.supermarketContracts.find(
+        (c) => c.acceptedBySales && !c.completed && (!c.isVip || c.vipPriority),
+      );
 
     if (!contract) {
       // Find a fresh contract whose remaining needs can be satisfied strictly from surplus above reserveLimits
       contract = this.supermarketContracts.find((c) => {
-        if (c.completed || c.acceptedBySales) return false;
+        if (c.completed || c.acceptedBySales || c.isVip) return false;
+        if (c.targetArea === 'fine_dining' && salesUnit.salesLevel < 2) return false;
+        if (c.targetArea === 'grand_hotel' && salesUnit.salesLevel < 3) return false;
         let totalRem = 0;
         for (const req of c.requirements) {
           const rem = Math.max(0, req.required - req.delivered);
@@ -3157,6 +3736,7 @@ export class GameEngine implements WorldBridge {
       }
 
       contract.acceptedBySales = true;
+      contract.acceptedBySalesId = salesUnit.id;
       salesUnit.salesActiveContractId = contract.id;
       this.emitContracts();
       this.spawnFloatingText(
@@ -3197,16 +3777,38 @@ export class GameEngine implements WorldBridge {
       }
     }
 
+    if (
+      contract.isVip &&
+      contract.requirements.some((req) => {
+        const remaining = Math.max(0, req.required - req.delivered);
+        const onTruck = truck.truckCargo[req.item] ?? 0;
+        const pending = truck.pendingLoadOrder[req.item] ?? 0;
+        const needFromBarn = Math.max(0, remaining - onTruck - pending);
+        return (
+          this.getBarnStockForTruckItem(req.item) -
+            (this.reserveLimits[req.item] ?? 0) <
+          needFromBarn
+        );
+      })
+    ) {
+      return { status: 'coordinating', contractCode: contract.code };
+    }
+
     // All required items are already loaded onto truck!
     if (totalMissing === 0 && totalPending === 0) {
-      if (truck.isAtUnloadingZone()) {
+      if (truck.isAtDeliveryZone(contract.targetArea ?? 'supermarket')) {
         this.fulfillContractsFromTruck(truck);
         if (contract.completed) {
           salesUnit.salesActiveContractId = null;
           return { status: 'none' };
         }
       }
-      this.driveTruckToTarget(truck.id, 'supermarket', true);
+      this.driveTruckToTarget(
+        truck.id,
+        contract.isVip ? 'vip_delivery' : 'supermarket',
+        true,
+        contract.targetArea ?? 'supermarket',
+      );
       return { status: 'dispatched', contractCode: contract.code };
     }
 
@@ -3254,6 +3856,7 @@ export class GameEngine implements WorldBridge {
       bonusGold: number;
       durationDays: number;
       reqs: Array<{ item: TruckCargoKey; required: number }>;
+      targetArea?: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area';
     }> = [
       {
         title: 'Đơn Tiệm Bánh Sáng',
@@ -3292,7 +3895,65 @@ export class GameEngine implements WorldBridge {
           { item: 'milk', required: 4 },
         ],
       },
+      {
+        title: 'Hợp đồng Fine Dining',
+        bonusGold: 680,
+        durationDays: 3,
+        targetArea: 'fine_dining',
+        reqs: [
+          { item: 'pangasius', required: 20 },
+          { item: 'bread', required: 10 },
+          { item: 'eggs', required: 15 },
+        ],
+      },
+      {
+        title: 'Hợp đồng Grand Hotel',
+        bonusGold: 950,
+        durationDays: 4,
+        targetArea: 'grand_hotel',
+        reqs: [
+          { item: 'cheese', required: 15 },
+          { item: 'bread', required: 20 },
+          { item: 'milk', required: 25 },
+        ],
+      },
     ];
+
+    if (this.getFarmLevel() >= CROP_CONFIG.carrot.requiredLevel) {
+      templates.push({
+        title: 'Đơn Cà Rốt Siêu Thị',
+        bonusGold: 300,
+        durationDays: 3,
+        reqs: [
+          { item: 'carrot', required: 12 },
+          { item: 'corn', required: 6 },
+        ],
+      });
+    }
+    if (this.getFarmLevel() >= CROP_CONFIG.tomato.requiredLevel) {
+      templates.push({
+        title: 'Đơn Nhà Hàng Cà Chua Vườn',
+        bonusGold: 520,
+        durationDays: 3,
+        targetArea: 'fine_dining',
+        reqs: [
+          { item: 'tomato', required: 10 },
+          { item: 'carrot', required: 6 },
+        ],
+      });
+    }
+    if (this.getFarmLevel() >= CROP_CONFIG.potato.requiredLevel) {
+      templates.push({
+        title: 'Đơn Tiệc Khoai Tây Khách Sạn',
+        bonusGold: 740,
+        durationDays: 4,
+        targetArea: 'grand_hotel',
+        reqs: [
+          { item: 'potato', required: 10 },
+          { item: 'tomato', required: 8 },
+        ],
+      });
+    }
 
     if (this.getFarmLevel() >= FISH_POND_REQUIRED_LEVEL) {
       templates.push(
@@ -3336,6 +3997,7 @@ export class GameEngine implements WorldBridge {
         daysRemaining: tpl.durationDays,
         issuedDay: day,
         completed: false,
+        targetArea: tpl.targetArea ?? 'supermarket',
       };
     });
   }
@@ -3417,6 +4079,24 @@ export class GameEngine implements WorldBridge {
     }
   }
 
+  public onTruckArrivedAtVipDeliveryBay(truck: Truck): void {
+    const completedCount = this.fulfillContractsFromTruck(truck);
+    if (completedCount > 0) {
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        truck.group.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
+        'Đã giao Hợp đồng VIP!',
+        'gold',
+      );
+    }
+    this.emitContracts();
+    this.emitResources();
+    this.emitExpansion();
+    if (truck.getTotalCargo() === 0 && !truck.hasPendingLoadOrder()) {
+      this.driveTruckToTarget(truck.id, 'park', true);
+    }
+  }
+
   public repaintTruck(truckId: string, paintHex: string): boolean {
     const truck = this.findTruckById(truckId);
     if (!truck) return false;
@@ -3465,8 +4145,9 @@ export class GameEngine implements WorldBridge {
 
   public driveTruckToTarget(
     truckId: string,
-    target: 'loading_bay' | 'supermarket' | 'park',
+    target: 'loading_bay' | 'supermarket' | 'vip_delivery' | 'park',
     silent = false,
+    targetArea: NonNullable<SupermarketContract['targetArea']> = 'supermarket',
   ): boolean {
     if (this.getFarmLevel() < 4) {
       if (!silent) this.audio.playWarn();
@@ -3508,11 +4189,20 @@ export class GameEngine implements WorldBridge {
     const dest =
       target === 'loading_bay'
         ? new THREE.Vector3(12.5, 0, -0.5)
-        : target === 'supermarket'
-          ? new THREE.Vector3(68.0, 0, -0.5)
-          : truck.parkPosition.clone();
+        : target === 'park'
+          ? truck.parkPosition.clone()
+          : (() => {
+              const bay = getEastTownDeliveryBay(
+                target === 'supermarket' ? 'supermarket' : targetArea,
+              );
+              return new THREE.Vector3(bay.x, 0, bay.z);
+            })();
 
-    driver.commandDriveTruckTo(dest, target, this);
+    driver.commandDriveTruckTo(
+      dest,
+      target === 'vip_delivery' ? 'delivery_bay' : target,
+      this,
+    );
     if (!silent) this.audio.playCommand();
     this.emitInspector();
     return true;
@@ -3641,14 +4331,24 @@ export class GameEngine implements WorldBridge {
   }
 
   public fulfillContractsFromTruck(truck: Truck): number {
-    if (!truck.isAtUnloadingZone()) return 0;
-
     let completedContracts = 0;
     let totalDeliveredGold = 0;
     let totalBonusGold = 0;
+    let deliverySalesUnit: Farmer | null = null;
+    let deliveredVipGoods = false;
 
     for (const contract of this.supermarketContracts) {
-      if (contract.completed) continue;
+      if (
+        contract.completed ||
+        (contract.isVip && (!contract.acceptedBySales || !contract.vipPriority)) ||
+        !truck.isAtDeliveryZone(contract.targetArea ?? 'supermarket')
+      ) {
+        continue;
+      }
+      const salesUnit = contract.acceptedBySalesId
+        ? this.farmers.find((f) => f.id === contract.acceptedBySalesId) ?? null
+        : null;
+      const negotiationBonus = salesUnit?.salesNegotiationBonusPct ?? 0;
       for (const req of contract.requirements) {
         const needed = req.required - req.delivered;
         if (needed <= 0) continue;
@@ -3657,26 +4357,40 @@ export class GameEngine implements WorldBridge {
 
         const take = truck.unloadTruckItem(req.item, Math.min(needed, onTruck));
         if (take > 0) {
+          deliverySalesUnit ??= salesUnit;
+          deliveredVipGoods ||= Boolean(contract.isVip);
           req.delivered += take;
           const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
-          const unitPrice = def?.supermarketPrice ?? 20;
-          totalDeliveredGold += take * unitPrice;
+          const unitPrice = contract.isVip ? (def?.marketPrice ?? 20) : (def?.supermarketPrice ?? 20);
+          totalDeliveredGold += Math.round(take * unitPrice * (1 + negotiationBonus));
         }
       }
 
       const allDone = contract.requirements.every((r) => r.delivered >= r.required);
       if (allDone) {
         contract.completed = true;
+        contract.vipPriority = false;
         completedContracts++;
-        totalBonusGold += contract.bonusGold;
+        if (salesUnit) {
+          deliverySalesUnit = salesUnit;
+          if (salesUnit.salesActiveContractId === contract.id) {
+            salesUnit.salesActiveContractId = null;
+          }
+        }
+        const vipBonusMultiplier = salesUnit?.salesLevel === 5 ? 1.1 : 1;
+        totalBonusGold += Math.round(contract.bonusGold * vipBonusMultiplier);
         this.recordFinance(
           'income',
           'supermarket_wholesale',
-          'Bán sỉ & Hợp đồng Siêu Thị',
+          contract.isVip ? 'Giao Hợp đồng VIP' : 'Bán sỉ & Hợp đồng Siêu Thị',
           contract.bonusGold,
           `Thưởng hoàn thành ${contract.code} (${contract.title})`,
         );
       }
+    }
+
+    if (totalDeliveredGold > 0 || totalBonusGold > 0) {
+      this.recordSalesTransaction(deliverySalesUnit, totalDeliveredGold + totalBonusGold);
     }
 
     if (totalDeliveredGold > 0) {
@@ -3684,7 +4398,7 @@ export class GameEngine implements WorldBridge {
       this.recordFinance(
         'income',
         'supermarket_wholesale',
-        'Bán sỉ & Hợp đồng Siêu Thị',
+        deliveredVipGoods ? 'Giao hàng Hợp đồng VIP' : 'Bán sỉ & Hợp đồng Siêu Thị',
         totalDeliveredGold,
         `Giao hàng theo hợp đồng B2B (+30%)`,
       );
@@ -3695,7 +4409,7 @@ export class GameEngine implements WorldBridge {
       this.supermarket.triggerPulse();
       this.audio.playCoin();
       this.spawnFloatingText(
-        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 5.2, 0)),
+        truck.group.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
         `HOÀN THÀNH HỢP ĐỒNG! +${totalDeliveredGold + totalBonusGold}V (Thưởng +${totalBonusGold}V)`,
         'gold',
       );
@@ -3703,7 +4417,7 @@ export class GameEngine implements WorldBridge {
       this.supermarket.triggerPulse();
       this.audio.playCoin();
       this.spawnFloatingText(
-        this.supermarket.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+        truck.group.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
         `Giao hợp đồng +${totalDeliveredGold}V`,
         'gold',
       );
@@ -4529,26 +5243,42 @@ export class GameEngine implements WorldBridge {
     return true;
   }
 
-  // --- Land Planning: Single FarmPlots, 6 West LivestockLots & Lv.1-4 Pens, 2 South FishPonds ---
+  // --- Land Planning: 20 FarmPlots, 10 West LivestockLots, and 6 South FishPonds ---
   private buildLivestockLotSummaries(): LivestockLotSummary[] {
-    return this.livestockLots.map((lot) => ({
-      id: lot.id,
-      label: lot.label,
-      status: lot.status,
-      rentDaily: LIVESTOCK_LOT_RENT_DAILY,
-      buyPrice: LIVESTOCK_LOT_BUY_PRICE,
-      penId: lot.pen?.id ?? null,
-      penType: lot.pen?.type ?? null,
-      penLevel: lot.pen?.level ?? null,
-      animalCount: lot.pen?.animalCount ?? 0,
-      maxAnimals: lot.pen?.getMaxAnimals() ?? 0,
-    }));
+    return this.livestockLots.map((lot, index) => {
+      const prices = this.getLotPrices(
+        index,
+        this.livestockLots,
+        LIVESTOCK_LOT_RENT_DAILY,
+        LIVESTOCK_LOT_BUY_PRICE,
+      );
+      return {
+        id: lot.id,
+        label: lot.label,
+        status: lot.status,
+        rentDaily: LIVESTOCK_LOT_RENT_DAILY,
+        buyPrice: LIVESTOCK_LOT_BUY_PRICE,
+        currentRentDaily: prices.rentDaily,
+        currentBuyPrice: prices.buyPrice,
+        penId: lot.pen?.id ?? null,
+        penType: lot.pen?.type ?? null,
+        penLevel: lot.pen?.level ?? null,
+        animalCount: lot.pen?.animalCount ?? 0,
+        maxAnimals: lot.pen?.getMaxAnimals() ?? 0,
+      };
+    });
   }
 
   private buildFishPondSummary(pond: FishPond): FishPondSummary {
     const assigned = pond.assignedFarmerId
       ? this.farmers.find((f) => f.id === pond.assignedFarmerId) ?? null
       : null;
+    const prices = this.getLotPrices(
+      this.fishPonds.indexOf(pond),
+      this.fishPonds,
+      FISH_LOT_RENT_DAILY,
+      FISH_LOT_BUY_PRICE,
+    );
     return {
       id: pond.id,
       label: pond.label,
@@ -4558,6 +5288,8 @@ export class GameEngine implements WorldBridge {
       requiredFarmLevel: FISH_POND_REQUIRED_LEVEL,
       rentDaily: FISH_LOT_RENT_DAILY,
       buyPrice: FISH_LOT_BUY_PRICE,
+      currentRentDaily: prices.rentDaily,
+      currentBuyPrice: prices.buyPrice,
       digCost: FISH_POND_DIG_COST,
       species: pond.species,
       fishCount: pond.fishCount,
@@ -4627,7 +5359,8 @@ export class GameEngine implements WorldBridge {
     }
 
     const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
-    const cost = Math.round(PLOT_RENT_DAILY * factor);
+    const rentPrice = this.getPlotRentPrice();
+    const cost = Math.round(rentPrice * factor);
     if (this.gold < cost) {
       this.audio.playWarn();
       this.spawnFloatingText(
@@ -4645,7 +5378,7 @@ export class GameEngine implements WorldBridge {
       'land_rent',
       'Tiền thuê đất',
       cost,
-      `Thuê ${plot.label} (${PLOT_RENT_DAILY}V/ngày)`,
+      `Thuê ${plot.label} (${rentPrice}V/ngày)`,
     );
     this.skipSaveOnUnload = false;
     this.audio.playCoin();
@@ -4676,7 +5409,7 @@ export class GameEngine implements WorldBridge {
       return false;
     }
 
-    const cost = PLOT_BUY_PRICE;
+    const cost = this.getPlotBuyPrice();
     if (this.gold < cost) {
       this.audio.playWarn();
       this.spawnFloatingText(
@@ -4743,7 +5476,15 @@ export class GameEngine implements WorldBridge {
     if (!lot || lot.status !== 'locked') return false;
 
     const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
-    const cost = Math.round(LIVESTOCK_LOT_RENT_DAILY * factor);
+    const index = this.livestockLots.indexOf(lot);
+    const prices = this.getLotPrices(
+      index,
+      this.livestockLots,
+      LIVESTOCK_LOT_RENT_DAILY,
+      LIVESTOCK_LOT_BUY_PRICE,
+    );
+    const rentPrice = prices.rentDaily;
+    const cost = Math.round(rentPrice * factor);
     if (this.gold < cost) {
       this.audio.playWarn();
       this.spawnFloatingText(
@@ -4755,14 +5496,14 @@ export class GameEngine implements WorldBridge {
     }
 
     this.gold -= cost;
-    lot.setStatus('rented');
+    lot.setStatus('rented', prices.priceTier);
     this.syncAllLotsNavGrid();
     this.recordFinance(
       'expense',
       'land_rent',
       'Tiền thuê đất',
       cost,
-      `Thuê ${lot.label} (${LIVESTOCK_LOT_RENT_DAILY}V/ngày)`,
+      `Thuê ${lot.label} (${rentPrice}V/ngày)`,
     );
     this.skipSaveOnUnload = false;
     this.audio.playCoin();
@@ -4782,7 +5523,13 @@ export class GameEngine implements WorldBridge {
     const lot = this.livestockLots.find((l) => l.id === lotId);
     if (!lot || lot.status === 'owned') return false;
 
-    const cost = LIVESTOCK_LOT_BUY_PRICE;
+    const prices = this.getLotPrices(
+      this.livestockLots.indexOf(lot),
+      this.livestockLots,
+      LIVESTOCK_LOT_RENT_DAILY,
+      LIVESTOCK_LOT_BUY_PRICE,
+    );
+    const cost = prices.buyPrice;
     if (this.gold < cost) {
       this.audio.playWarn();
       this.spawnFloatingText(
@@ -4794,7 +5541,7 @@ export class GameEngine implements WorldBridge {
     }
 
     this.gold -= cost;
-    lot.setStatus('owned');
+    lot.setStatus('owned', prices.priceTier);
     this.syncAllLotsNavGrid();
     this.recordFinance(
       'expense',
@@ -5000,7 +5747,13 @@ export class GameEngine implements WorldBridge {
     }
 
     const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
-    const cost = Math.round(FISH_LOT_RENT_DAILY * factor);
+    const currentPrices = this.getLotPrices(
+      this.fishPonds.indexOf(pond),
+      this.fishPonds,
+      FISH_LOT_RENT_DAILY,
+      FISH_LOT_BUY_PRICE,
+    );
+    const cost = Math.round(currentPrices.rentDaily * factor);
     if (this.gold < cost) {
       this.audio.playWarn();
       this.spawnFloatingText(
@@ -5012,14 +5765,14 @@ export class GameEngine implements WorldBridge {
     }
 
     this.gold -= cost;
-    pond.setStatus('rented');
+    pond.setStatus('rented', currentPrices.priceTier);
     this.syncAllLotsNavGrid();
     this.recordFinance(
       'expense',
       'land_rent',
       'Tiền thuê đất',
       cost,
-      `Thuê ${pond.label} (${FISH_LOT_RENT_DAILY}V/ngày)`,
+      `Thuê ${pond.label} (${currentPrices.rentDaily}V/ngày)`,
     );
     this.skipSaveOnUnload = false;
     this.audio.playCoin();
@@ -5048,7 +5801,13 @@ export class GameEngine implements WorldBridge {
       return false;
     }
 
-    const cost = FISH_LOT_BUY_PRICE;
+    const currentPrices = this.getLotPrices(
+      this.fishPonds.indexOf(pond),
+      this.fishPonds,
+      FISH_LOT_RENT_DAILY,
+      FISH_LOT_BUY_PRICE,
+    );
+    const cost = currentPrices.buyPrice;
     if (this.gold < cost) {
       this.audio.playWarn();
       this.spawnFloatingText(
@@ -5060,7 +5819,7 @@ export class GameEngine implements WorldBridge {
     }
 
     this.gold -= cost;
-    pond.setStatus('owned');
+    pond.setStatus('owned', currentPrices.priceTier);
     this.syncAllLotsNavGrid();
     this.recordFinance(
       'expense',
@@ -5317,6 +6076,18 @@ export class GameEngine implements WorldBridge {
       this.cornSeeds += order.cornSeeds;
       parts.push(`+${order.cornSeeds} Hạt Ngô`);
     }
+    if (order.carrotSeeds) {
+      this.carrotSeeds += order.carrotSeeds;
+      parts.push(`+${order.carrotSeeds} Hạt Cà rốt`);
+    }
+    if (order.tomatoSeeds) {
+      this.tomatoSeeds += order.tomatoSeeds;
+      parts.push(`+${order.tomatoSeeds} Hạt Cà chua`);
+    }
+    if (order.potatoSeeds) {
+      this.potatoSeeds += order.potatoSeeds;
+      parts.push(`+${order.potatoSeeds} Hạt Khoai tây`);
+    }
     if (order.fertilizerBags) {
       this.fertilizerBags += order.fertilizerBags;
       parts.push(`+${order.fertilizerBags} Phân bón`);
@@ -5350,6 +6121,15 @@ export class GameEngine implements WorldBridge {
     const clean: AgriSupplyOrder = {
       wheatSeeds: Math.max(0, Math.floor(order.wheatSeeds ?? 0)),
       cornSeeds: Math.max(0, Math.floor(order.cornSeeds ?? 0)),
+      carrotSeeds: this.getFarmLevel() >= CROP_CONFIG.carrot.requiredLevel
+        ? Math.max(0, Math.floor(order.carrotSeeds ?? 0))
+        : 0,
+      tomatoSeeds: this.getFarmLevel() >= CROP_CONFIG.tomato.requiredLevel
+        ? Math.max(0, Math.floor(order.tomatoSeeds ?? 0))
+        : 0,
+      potatoSeeds: this.getFarmLevel() >= CROP_CONFIG.potato.requiredLevel
+        ? Math.max(0, Math.floor(order.potatoSeeds ?? 0))
+        : 0,
       fertilizerBags: Math.max(0, Math.floor(order.fertilizerBags ?? 0)),
       wateringCans: Math.max(0, Math.floor(order.wateringCans ?? 0)),
       chickenFeedBags: Math.max(0, Math.floor(order.chickenFeedBags ?? 0)),
@@ -5364,6 +6144,9 @@ export class GameEngine implements WorldBridge {
     const totalCost =
       (clean.wheatSeeds ?? 0) * Math.round(CROP_CONFIG.wheat.seedCost * 0.8) +
       (clean.cornSeeds ?? 0) * Math.round(CROP_CONFIG.corn.seedCost * 0.8) +
+      (clean.carrotSeeds ?? 0) * Math.round(CROP_CONFIG.carrot.seedCost * 0.8) +
+      (clean.tomatoSeeds ?? 0) * Math.round(CROP_CONFIG.tomato.seedCost * 0.8) +
+      (clean.potatoSeeds ?? 0) * Math.round(CROP_CONFIG.potato.seedCost * 0.8) +
       (clean.fertilizerBags ?? 0) * Math.round(SUPPLY_PRICES.fertilizer * 0.8) +
       (clean.wateringCans ?? 0) * Math.round(SUPPLY_PRICES.wateringCan * 0.8) +
       Math.round(9.6 * (clean.chickenFeedBags ?? 0)) +
@@ -5406,9 +6189,20 @@ export class GameEngine implements WorldBridge {
   }
 
   public buySeeds(cropType: CropType, quantity = 1, wholesale = false): boolean {
+    const qty = Math.floor(quantity);
+    if (qty <= 0) return false;
+    if (getFarmLevelInfo(this.farmXp).level < CROP_CONFIG[cropType].requiredLevel) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        (wholesale ? this.agriCenter : this.market).group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `${CROP_CONFIG[cropType].label} mở khóa ở Trang trại Lv.${CROP_CONFIG[cropType].requiredLevel}`,
+        'warn',
+      );
+      return false;
+    }
     const baseUnit = CROP_CONFIG[cropType].seedCost;
     const unitCost = wholesale ? Math.round(baseUnit * 0.8) : baseUnit;
-    const totalCost = unitCost * quantity;
+    const totalCost = unitCost * qty;
     const anchor = wholesale ? this.agriCenter : this.market;
 
     if (this.gold < totalCost) {
@@ -5423,36 +6217,42 @@ export class GameEngine implements WorldBridge {
 
     this.gold -= totalCost;
     this.activeSeedType = cropType;
-    if (wholesale && quantity >= 10) {
-      this.serviceTruck.dispatchOrder(
-        cropType === 'wheat' ? { wheatSeeds: quantity } : { cornSeeds: quantity },
-        this.navGrid,
-      );
+    const seedOrder: AgriSupplyOrder = {};
+    if (cropType === 'wheat') seedOrder.wheatSeeds = qty;
+    else if (cropType === 'corn') seedOrder.cornSeeds = qty;
+    else if (cropType === 'carrot') seedOrder.carrotSeeds = qty;
+    else if (cropType === 'tomato') seedOrder.tomatoSeeds = qty;
+    else seedOrder.potatoSeeds = qty;
+    if (wholesale && qty >= 10) {
+      this.serviceTruck.dispatchOrder(seedOrder, this.navGrid);
       this.recordFinance(
         'expense',
         'supplies_livestock',
         'Mua sỉ hạt giống (Xe giao hàng)',
         totalCost,
-        `Đặt giao ${quantity} Hạt ${CROP_CONFIG[cropType].label}`,
+        `Đặt giao ${qty} Hạt ${CROP_CONFIG[cropType].label}`,
       );
       this.spawnFloatingText(
         anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
-        `Xe dịch vụ giao ${quantity} Hạt ${CROP_CONFIG[cropType].label} (-${totalCost}V)`,
+        `Xe dịch vụ giao ${qty} Hạt ${CROP_CONFIG[cropType].label} (-${totalCost}V)`,
         'seed',
       );
     } else {
-      if (cropType === 'wheat') this.wheatSeeds += quantity;
-      else this.cornSeeds += quantity;
+      if (cropType === 'wheat') this.wheatSeeds += qty;
+      else if (cropType === 'corn') this.cornSeeds += qty;
+      else if (cropType === 'carrot') this.carrotSeeds += qty;
+      else if (cropType === 'tomato') this.tomatoSeeds += qty;
+      else this.potatoSeeds += qty;
       this.recordFinance(
         'expense',
         'supplies_livestock',
         wholesale ? 'Mua sỉ hạt giống' : 'Mua hạt giống',
         totalCost,
-        `+${quantity} Hạt ${CROP_CONFIG[cropType].label}`,
+        `+${qty} Hạt ${CROP_CONFIG[cropType].label}`,
       );
       this.spawnFloatingText(
         anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
-        `+${quantity} Hạt ${CROP_CONFIG[cropType].label} (-${totalCost}V)`,
+        `+${qty} Hạt ${CROP_CONFIG[cropType].label} (-${totalCost}V)`,
         'seed',
       );
     }
@@ -5929,16 +6729,16 @@ export class GameEngine implements WorldBridge {
   }
 
   public focusSupermarket(): void {
-    this.camTargetDesired.set(71.0, 0, -0.5);
+    this.camTargetDesired.set(76.5, 0, -6.0);
     this.camYawDesired = Math.PI * 0.25;
     this.camPitchDesired = 0.72;
     this.camDistDesired = 32;
   }
 
-  // --- SaveManager v17 Integration ---
+  // --- SaveManager v20 Integration ---
   public saveGame(): void {
     const payload: SavedGameState = {
-      version: 17,
+      version: 20,
       savedAt: Date.now(),
       farmXp: this.farmXp,
       reserveLimits: { ...this.reserveLimits },
@@ -5949,12 +6749,18 @@ export class GameEngine implements WorldBridge {
       gold: this.gold,
       wheatSeeds: this.wheatSeeds,
       cornSeeds: this.cornSeeds,
+      carrotSeeds: this.carrotSeeds,
+      tomatoSeeds: this.tomatoSeeds,
+      potatoSeeds: this.potatoSeeds,
       wateringCansTotal: this.wateringCansTotal,
       fertilizerBags: this.fertilizerBags,
       strawStored: this.strawStored,
       chickenFeedBags: this.chickenFeedBags,
       wheatStored: this.wheatStored,
       cornStored: this.cornStored,
+      carrotStored: this.carrotStored,
+      tomatoStored: this.tomatoStored,
+      potatoStored: this.potatoStored,
       eggsStored: this.eggsStored,
       milkStored: this.milkStored,
       flourStored: this.flourStored,
@@ -6005,6 +6811,7 @@ export class GameEngine implements WorldBridge {
         rotationY: Number(f.group.rotation.y.toFixed(3)),
         carryingWheat: f.carryingCrop === 'wheat' ? 1 : 0,
         carryingCorn: f.carryingCrop === 'corn' ? 1 : 0,
+        carryingCrop: f.carryingCrop,
         vehicleId: f.attachedVehicle ? f.attachedVehicle.id : null,
         assignedPlot: f.assignedPlot,
         assignedPlotId: f.assignedPlotId,
@@ -6031,6 +6838,9 @@ export class GameEngine implements WorldBridge {
         managerPendingWheelbarrows: f.managerPendingWheelbarrows,
         salesCarryBundle: f.salesCarryBundle ? { ...f.salesCarryBundle } : null,
         salesActiveContractId: f.salesActiveContractId,
+        salesVipMarketingRemaining: f.salesVipMarketingRemaining,
+        totalSalesRevenue: f.totalSalesRevenue,
+        salesCommissionAccrued: f.salesCommissionAccrued,
       })),
       leavingFarmers: this.leavingFarmers.map((lf) => lf.serializeLeaving()),
       vehicles: this.vehicles.map((v) => v.serialize()),
@@ -6058,12 +6868,18 @@ export class GameEngine implements WorldBridge {
     this.gold = Math.max(0, Math.floor(data.gold ?? 60));
     this.wheatSeeds = Math.max(0, Math.floor(data.wheatSeeds ?? 5));
     this.cornSeeds = Math.max(0, Math.floor(data.cornSeeds ?? 0));
+    this.carrotSeeds = Math.max(0, Math.floor(data.carrotSeeds ?? 0));
+    this.tomatoSeeds = Math.max(0, Math.floor(data.tomatoSeeds ?? 0));
+    this.potatoSeeds = Math.max(0, Math.floor(data.potatoSeeds ?? 0));
     this.wateringCansTotal = Math.max(1, Math.floor(data.wateringCansTotal ?? 2));
     this.fertilizerBags = Math.max(0, Math.floor(data.fertilizerBags ?? 10));
     this.strawStored = Math.max(0, Math.floor(data.strawStored ?? 0));
     this.chickenFeedBags = Math.max(0, Math.floor(data.chickenFeedBags ?? 0));
     this.wheatStored = Math.max(0, Math.floor(data.wheatStored ?? 0));
     this.cornStored = Math.max(0, Math.floor(data.cornStored ?? 0));
+    this.carrotStored = Math.max(0, Math.floor(data.carrotStored ?? 0));
+    this.tomatoStored = Math.max(0, Math.floor(data.tomatoStored ?? 0));
+    this.potatoStored = Math.max(0, Math.floor(data.potatoStored ?? 0));
     this.eggsStored = Math.max(0, Math.floor(data.eggsStored ?? 0));
     this.milkStored = Math.max(0, Math.floor(data.milkStored ?? 0));
     this.flourStored = Math.max(0, Math.floor(data.flourStored ?? 0));
@@ -6081,7 +6897,8 @@ export class GameEngine implements WorldBridge {
       }
     }
     this.silentTruckIds.clear();
-    this.activeSeedType = data.activeSeedType === 'corn' ? 'corn' : 'wheat';
+    this.activeSeedType =
+      data.activeSeedType in CROP_CONFIG ? data.activeSeedType : 'wheat';
     this.nextFarmerSeq = Math.max(2, Math.floor(data.nextFarmerSeq ?? 2));
     this.nextVehicleSeq = Math.max(3, Math.floor(data.nextVehicleSeq ?? 3));
 
@@ -6251,7 +7068,7 @@ export class GameEngine implements WorldBridge {
             vData.paintColor,
           );
         } else {
-          vehicle.restoreCargo(vData.cargoWheat ?? 0, vData.cargoCorn ?? 0);
+          vehicle.restoreCargo(vData.cargoWheat ?? 0, vData.cargoCorn ?? 0, vData.cropCargo);
         }
         if (vData.impounded) {
           vehicle.setImpounded(true, new THREE.Vector3(vData.x ?? 21.6, 0, vData.z ?? -25.2));
@@ -6330,7 +7147,12 @@ export class GameEngine implements WorldBridge {
     if (Array.isArray(data.livestockLots)) {
       for (const lotData of data.livestockLots) {
         const lot = this.livestockLots.find((l) => l.id === lotData.id);
-        if (lot) lot.setStatus(lotData.status ?? 'locked');
+        if (!lot) continue;
+        const status = lotData.status ?? 'locked';
+        const tier =
+          lotData.priceTier ??
+          this.livestockLots.filter((candidate) => candidate.status !== 'locked').length;
+        lot.setStatus(status, tier);
       }
     }
 
@@ -6348,7 +7170,10 @@ export class GameEngine implements WorldBridge {
         const lot = this.livestockLots.find((l) => l.id === targetLotId);
         if (!lot) continue;
         if (lot.status === 'locked') {
-          lot.setStatus('owned');
+          const tier = this.livestockLots.filter(
+            (candidate) => candidate.status !== 'locked',
+          ).length;
+          lot.setStatus('owned', tier);
         }
         const lotIdx = lot.id.split('-').pop() ?? String(this.nextPenSeq);
         const customLabel = `${LIVESTOCK_CONFIG[penData.type].label} #${lotIdx}`;
@@ -6502,7 +7327,13 @@ export class GameEngine implements WorldBridge {
         fData.managerZone ?? MANAGER_ZONE_ORDER[idx % MANAGER_ZONE_ORDER.length],
         fData.salesCarryBundle ?? null,
         fData.salesActiveContractId ?? null,
+        fData.salesVipMarketingRemaining ?? 0,
+        fData.totalSalesRevenue ?? 0,
+        fData.salesCommissionAccrued ?? 0,
       );
+      if (fData.carryingCrop && fData.carryingCrop in CROP_CONFIG) {
+        farmer.carryingCrop = fData.carryingCrop;
+      }
       farmer.setOnStrike(this.isOnStrike);
       this.farmers.push(farmer);
       this.units.push(farmer);
@@ -6783,6 +7614,9 @@ export class GameEngine implements WorldBridge {
       gold: this.gold,
       wheatSeeds: this.wheatSeeds,
       cornSeeds: this.cornSeeds,
+      carrotSeeds: this.carrotSeeds,
+      tomatoSeeds: this.tomatoSeeds,
+      potatoSeeds: this.potatoSeeds,
       wateringCansTotal: this.wateringCansTotal,
       wateringCansAvailable: cansAvail,
       wateringCansInUse: cansInUse,
@@ -6791,6 +7625,9 @@ export class GameEngine implements WorldBridge {
       chickenFeedBags: this.chickenFeedBags,
       wheatStored: this.wheatStored,
       cornStored: this.cornStored,
+      carrotStored: this.carrotStored,
+      tomatoStored: this.tomatoStored,
+      potatoStored: this.potatoStored,
       eggsStored: this.eggsStored,
       milkStored: this.milkStored,
       flourStored: this.flourStored,
@@ -6979,6 +7816,10 @@ export class GameEngine implements WorldBridge {
       profession: prof,
       professionLabel: PROFESSION_CONFIG[prof].label,
       level: leveled ? f.level : 1,
+      salesLevel: prof === 'sales' ? f.salesLevel : undefined,
+      totalSalesRevenue: prof === 'sales' ? f.totalSalesRevenue : undefined,
+      salesNegotiationBonusPct: prof === 'sales' ? Math.round(f.salesNegotiationBonusPct * 100) : undefined,
+      salesCommissionAccrued: prof === 'sales' ? f.salesCommissionAccrued : undefined,
       unitXp: leveled ? f.unitXp : 0,
       prevLevelXp: leveled ? getUnitXpForLevel(f.level) : 0,
       nextLevelXp: leveled ? getUnitNextLevelXp(f.level) : null,
@@ -7026,6 +7867,8 @@ export class GameEngine implements WorldBridge {
       locked: p.locked,
       ownershipStatus: p.ownershipStatus,
       isStarter: p.isStarter,
+      currentRentDaily: this.getPlotRentPrice(),
+      currentBuyPrice: this.getPlotBuyPrice(),
     };
   }
 

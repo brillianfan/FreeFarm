@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EAST_TOWN_BAYS } from './EastTownLayout';
 import { Building } from './Building';
 import { FarmPlot } from './FarmPlot';
 import { FishPond } from './FishPond';
@@ -14,6 +15,8 @@ import {
   getUnitNextLevelXp,
   getUnitWorkSpeedMultiplier,
   getUnitXpForLevel,
+  getSalesLevel,
+  getSalesNegotiationBonus,
   isLeveledProfession,
   LIVESTOCK_CONFIG,
   MANAGER_ZONE_LABELS,
@@ -120,6 +123,8 @@ export type FarmerTaskState =
   | 'salesFetchingMarketGoods'
   | 'salesSellingAtMarket'
   | 'salesCoordinatingContract'
+  | 'salesVipMarketing'
+  | 'salesVipReturning'
   | 'dismissingToBarn'
   | 'dismissingToLaborCenter';
 
@@ -295,8 +300,19 @@ export class Farmer extends Unit {
 
   public salesCarryBundle: Partial<Record<MarketSellItemKey, number>> | null = null;
   public salesActiveContractId: string | null = null;
+  public totalSalesRevenue = 0;
+  public salesCommissionAccrued = 0;
+  public get salesLevel(): 1 | 2 | 3 | 4 | 5 {
+    return getSalesLevel(this.totalSalesRevenue);
+  }
+  public get salesNegotiationBonusPct(): number {
+    return getSalesNegotiationBonus(this.salesLevel);
+  }
   private salesScanTimer = 1.4;
   private salesWaitTimer = 0;
+  public salesVipMarketingRemaining = 0;
+  private salesVipMarketingStops: THREE.Vector3[] = [];
+  private salesVipMarketingStopIndex = 0;
 
   public level = 1;
   public unitXp = 0;
@@ -775,6 +791,9 @@ export class Farmer extends Unit {
     if (this.isOnStrike) {
       return { iconKind: 'alert', tone: 'strike' };
     }
+    if (this.taskState === 'salesVipMarketing' || this.taskState === 'salesVipReturning') {
+      return { iconKind: 'vip', tone: 'normal' };
+    }
     if (this.taskState === 'resting' || this.taskState === 'movingToRest') {
       return { iconKind: 'zzz', tone: 'rest' };
     }
@@ -1019,6 +1038,10 @@ export class Farmer extends Unit {
       this.carryingCrop = null;
       world.depositCrops(0, 1);
       storedAnything = true;
+    } else if (this.carryingCrop) {
+      world.depositCrop(this.carryingCrop, 1);
+      this.carryingCrop = null;
+      storedAnything = true;
     }
     if (this.carryingPenFeed) {
       this.carryingPenFeed = false;
@@ -1166,6 +1189,9 @@ export class Farmer extends Unit {
         const cargo = vehicle.unloadAll();
         if (cargo.wheat > 0 || cargo.corn > 0) {
           world.depositCrops(cargo.wheat, cargo.corn);
+        }
+        for (const crop of ['carrot', 'tomato', 'potato'] as const) {
+          if (cargo[crop] > 0) world.depositCrop(crop, cargo[crop]);
         }
         vehicle.parkAtDesignatedSpot();
         this.detachVehicle();
@@ -2499,33 +2525,37 @@ export class Farmer extends Unit {
       : undefined;
 
     this.moveToAStar(barn.interactPoint, 1.2, () => {
-      let depWheat = 0;
-      let depCorn = 0;
+      const cropCargo: Record<CropType, number> = {
+        wheat: 0,
+        corn: 0,
+        carrot: 0,
+        tomato: 0,
+        potato: 0,
+      };
 
       if (this.attachedVehicle) {
         const unloaded = this.attachedVehicle.unloadAll();
-        depWheat = unloaded.wheat;
-        depCorn = unloaded.corn;
-      } else if (this.carryingCrop === 'wheat') {
-        depWheat = 1;
-        this.carryingCrop = null;
-      } else if (this.carryingCrop === 'corn') {
-        depCorn = 1;
+        Object.assign(cropCargo, unloaded);
+      } else if (this.carryingCrop) {
+        cropCargo[this.carryingCrop] = 1;
         this.carryingCrop = null;
       }
       this.syncPropsVisibility();
 
-      if (depWheat > 0 || depCorn > 0) {
-        world.depositCrops(depWheat, depCorn);
+      if (Object.values(cropCargo).some((amount) => amount > 0)) {
+        world.depositCrops(cropCargo.wheat, cropCargo.corn);
+        for (const crop of ['carrot', 'tomato', 'potato'] as const) {
+          if (cropCargo[crop] > 0) world.depositCrop(crop, cropCargo[crop]);
+        }
         barn.triggerPulse();
         world.playSound('harvest');
-        const parts: string[] = [];
-        if (depWheat > 0) parts.push(`+${depWheat} Lúa`);
-        if (depCorn > 0) parts.push(`+${depCorn} Ngô`);
+        const parts = (Object.keys(cropCargo) as CropType[])
+          .filter((crop) => cropCargo[crop] > 0)
+          .map((crop) => `+${cropCargo[crop]} ${CROP_CONFIG[crop].label}`);
         world.spawnFloatingText(
           barn.group.position.clone().add(new THREE.Vector3(0, 3.6, 0)),
           parts.join(', '),
-          depCorn > 0 && depWheat === 0 ? 'corn' : 'rice',
+          cropCargo.corn > 0 ? 'corn' : 'rice',
         );
       }
 
@@ -2718,7 +2748,7 @@ export class Farmer extends Unit {
 
   public commandDriveTruckTo(
     dest: THREE.Vector3,
-    targetKind: 'loading_bay' | 'supermarket' | 'park' | 'road',
+    targetKind: 'loading_bay' | 'supermarket' | 'delivery_bay' | 'park' | 'road',
     world: WorldBridge,
   ): void {
     if (!this.attachedVehicle || this.attachedVehicle.type !== 'truck') return;
@@ -2754,6 +2784,8 @@ export class Farmer extends Unit {
           world.onTruckArrivedAtLoadingBay(truck);
         } else if (targetKind === 'supermarket') {
           world.onTruckArrivedAtSupermarket(truck);
+        } else if (targetKind === 'delivery_bay') {
+          world.onTruckArrivedAtVipDeliveryBay(truck);
         }
         this.syncPropsVisibility();
       },
@@ -3171,6 +3203,43 @@ export class Farmer extends Unit {
     }
   }
 
+  public commandSalesVipMarketing(world: WorldBridge): void {
+    if (this.profession !== 'sales' || this.isOnStrike || this.isDismissing()) return;
+    if (this.hasSalesCarryBundle() && this.salesCarryBundle) {
+      world.refundSalesBundleToBarn(this.salesCarryBundle);
+      this.salesCarryBundle = null;
+    }
+    this.cancelAction();
+    this.salesVipMarketingRemaining = 45;
+    this.salesVipMarketingStops = world.getVipMarketingPoints();
+    this.salesVipMarketingStopIndex = 0;
+    this.taskState = 'salesVipMarketing';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+  }
+
+  private completeSalesVipMarketing(world: WorldBridge): void {
+    world.generateVipContract(this);
+    this.salesVipMarketingRemaining = 0;
+    this.salesVipMarketingStops = [];
+    this.salesVipMarketingStopIndex = 0;
+    this.taskState = 'salesVipReturning';
+    this.activity = 'moving';
+    this.moveToAStar(world.getBarn().interactPoint, 0.9, () => {
+      this.commandSalesStartWork(world);
+    });
+  }
+
+  private resumeSalesVipMarketing(world: WorldBridge, remaining: number): void {
+    this.cancelAction();
+    this.salesVipMarketingRemaining = Math.max(0, remaining);
+    this.salesVipMarketingStops = world.getVipMarketingPoints();
+    this.salesVipMarketingStopIndex = 0;
+    this.taskState = 'salesVipMarketing';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+  }
+
   private dispatchSalesRetailToMarket(world: WorldBridge): void {
     const market = world.getMarket();
     this.taskState = 'salesSellingAtMarket';
@@ -3183,7 +3252,7 @@ export class Farmer extends Unit {
 
       const bundle = this.salesCarryBundle ?? {};
       this.salesCarryBundle = null;
-      const res = world.sellSalesBundleAtMarket(bundle);
+      const res = world.sellSalesBundleAtMarket(bundle, this);
       market.triggerPulse();
       if (res.totalGold > 0) {
         world.playSound('coin');
@@ -3203,7 +3272,14 @@ export class Farmer extends Unit {
     const contractStatus = world.tryCoordinateSalesContract(this);
     if (contractStatus.status !== 'none') {
       this.taskState = 'salesCoordinatingContract';
-      this.salesWaitTimer = contractStatus.status === 'dispatched' ? 3.5 : 2.2;
+      const priorityVip = world.isVipContractPrioritized(this.salesActiveContractId);
+      const prospectingMultiplier = this.salesLevel >= 4 ? 0.8 : 1;
+      this.salesWaitTimer =
+        (contractStatus.status === 'dispatched'
+          ? 3.5
+          : priorityVip
+            ? 0.75
+            : 2.2) * prospectingMultiplier;
       this.syncPropsVisibility();
       return;
     }
@@ -3320,8 +3396,25 @@ export class Farmer extends Unit {
     if (this.attachedVehicle?.type === 'truck') {
       if (building.type === 'barn') {
         this.commandDriveTruckTo(new THREE.Vector3(12.5, 0, -0.5), 'loading_bay', world);
-      } else if (building.type === 'supermarket') {
-        this.commandDriveTruckTo(new THREE.Vector3(68.0, 0, -0.5), 'supermarket', world);
+      } else if (
+        building.type === 'supermarket' ||
+        building.type === 'residential_area' ||
+        building.type === 'fine_dining' ||
+        building.type === 'grand_hotel'
+      ) {
+        const bay =
+          building.type === 'supermarket'
+            ? EAST_TOWN_BAYS.supermarket
+            : building.type === 'residential_area'
+              ? EAST_TOWN_BAYS.residentialArea
+              : building.type === 'fine_dining'
+                ? EAST_TOWN_BAYS.fineDining
+                : EAST_TOWN_BAYS.grandHotel;
+        this.commandDriveTruckTo(
+          new THREE.Vector3(bay.x, 0, bay.z),
+          building.type === 'supermarket' ? 'supermarket' : 'delivery_bay',
+          world,
+        );
       } else if (building.type === 'transport_company') {
         this.commandDriveTruckTo(this.attachedVehicle.parkPosition, 'park', world);
       } else {
@@ -3547,9 +3640,9 @@ export class Farmer extends Unit {
       case 'waitingCare': {
         if (!plot) return 'Đang theo dõi ruộng';
         const cfg = CROP_CONFIG[plot.cropType];
-        if (plot.careCycle < 3) {
+        if (plot.careCycle < cfg.careCycles) {
           const sec = Math.max(0, Math.ceil(plot.careCycle * cfg.careInterval - plot.growthTimer));
-          return `Chờ cây lớn: ${sec}s (Đợt ${plot.careCycle}/3)`;
+          return `Chờ cây lớn: ${sec}s (Đợt ${plot.careCycle}/${cfg.careCycles})`;
         }
         const rem = Math.max(0, Math.ceil(cfg.growDuration - plot.growthTimer));
         return `Chờ cây chín: ${rem}s`;
@@ -3655,6 +3748,10 @@ export class Farmer extends Unit {
         return 'Đang mang hàng dư ra Chợ Quê bán lấy vàng';
       case 'salesCoordinatingContract':
         return 'Đang chốt Hợp đồng Siêu Thị & điều phối Xe Tải giao hàng';
+      case 'salesVipMarketing':
+        return `Đang tiếp thị tìm Hợp đồng VIP (${Math.ceil(this.salesVipMarketingRemaining)}s)`;
+      case 'salesVipReturning':
+        return 'Đang mang Hợp đồng VIP về Nhà Kho';
       case 'dismissingToBarn':
         return 'Đang mang đồ về cất Nhà Kho trước khi nghỉ';
       case 'dismissingToLaborCenter':
@@ -3697,6 +3794,9 @@ export class Farmer extends Unit {
     savedManagerZone: ManagerZone = 'crops',
     savedSalesCarryBundle: Partial<Record<MarketSellItemKey, number>> | null = null,
     savedSalesActiveContractId: string | null = null,
+    savedSalesVipMarketingRemaining = 0,
+    savedTotalSalesRevenue = 0,
+    savedSalesCommissionAccrued = 0,
   ): void {
     if (isLeveledProfession(this.profession)) {
       if (typeof savedLevel === 'number') {
@@ -3733,6 +3833,9 @@ export class Farmer extends Unit {
     this.managerPendingWheelbarrows = savedManagerPendingWheelbarrows ?? 0;
     this.salesCarryBundle = savedSalesCarryBundle ? { ...savedSalesCarryBundle } : null;
     this.salesActiveContractId = savedSalesActiveContractId ?? null;
+    this.salesVipMarketingRemaining = Math.max(0, savedSalesVipMarketingRemaining);
+    this.totalSalesRevenue = Math.max(0, Math.floor(savedTotalSalesRevenue));
+    this.salesCommissionAccrued = Math.max(0, Math.floor(savedSalesCommissionAccrued));
 
     if (vehicle) {
       this.attachVehicle(vehicle);
@@ -3851,7 +3954,17 @@ export class Farmer extends Unit {
         this.commandManagerStartPatrol(world);
       }
     } else if (this.profession === 'sales' && !this.attachedVehicle) {
-      this.commandSalesStartWork(world);
+      if (savedTaskState === 'salesVipMarketing') {
+        this.resumeSalesVipMarketing(world, this.salesVipMarketingRemaining);
+      } else if (savedTaskState === 'salesVipReturning') {
+        this.taskState = 'salesVipReturning';
+        this.activity = 'moving';
+        this.moveToAStar(world.getBarn().interactPoint, 0.9, () => {
+          this.commandSalesStartWork(world);
+        });
+      } else {
+        this.commandSalesStartWork(world);
+      }
     } else {
       this.assignedPlot = null;
       this.assignedPlotId = null;
@@ -4035,6 +4148,10 @@ export class Farmer extends Unit {
         const harvested = plot ? plot.harvest() : null;
         if (harvested) {
           const yieldAmount = CROP_CONFIG[harvested].harvestYield;
+          world.grantCropHarvestExperience(
+            harvested,
+            plot?.position.clone().add(new THREE.Vector3(0, 1.4, 0)) ?? this.getHeadWorldPosition(),
+          );
           world.playSound('harvest');
           if (this.attachedVehicle) {
             this.attachedVehicle.loadCrop(harvested, yieldAmount);
@@ -4309,9 +4426,35 @@ export class Farmer extends Unit {
         if (res.status === 'none') {
           this.commandSalesStartWork(world);
         } else {
-          this.salesWaitTimer = res.status === 'dispatched' ? 3.5 : 2.2;
+          const prospectingMultiplier = this.salesLevel >= 4 ? 0.8 : 1;
+          const priorityVip = world.isVipContractPrioritized(this.salesActiveContractId);
+          this.salesWaitTimer =
+            (res.status === 'dispatched'
+              ? 3.5
+              : priorityVip
+                ? 0.75
+                : 2.2) * prospectingMultiplier;
         }
       }
+    } else if (this.taskState === 'salesVipMarketing') {
+      this.salesVipMarketingRemaining = Math.max(0, this.salesVipMarketingRemaining - delta);
+      const moved = this.updateMovement(delta, speedMult);
+      if (!moved && !this.targetPos) {
+        const nextStop = this.salesVipMarketingStops[this.salesVipMarketingStopIndex];
+        if (nextStop) {
+          this.salesVipMarketingStopIndex++;
+          this.activity = 'moving';
+          this.moveToAStar(nextStop, 0.9, () => {
+            this.activity = 'working';
+          });
+        } else if (this.salesVipMarketingRemaining <= 0) {
+          this.completeSalesVipMarketing(world);
+        } else {
+          this.activity = 'working';
+        }
+      }
+    } else if (this.taskState === 'salesVipReturning') {
+      this.updateMovement(delta, speedMult);
     } else if (this.taskState === 'operatingProcessor') {
       this.activity = 'working';
       const proc = world.findProcessorById(this.assignedProcessorId);

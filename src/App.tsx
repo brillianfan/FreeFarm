@@ -65,7 +65,6 @@ import {
   FinanceCategoryKey,
   FinanceSummary,
   FISH_CONFIG,
-  FISH_LOT_BUY_PRICE,
   FISH_LOT_RENT_DAILY,
   FISH_POND_DIG_COST,
   FISH_POND_REQUIRED_LEVEL,
@@ -94,7 +93,6 @@ import {
   PenLevel,
   PenSummary,
   PenType,
-  PLOT_BUY_PRICE,
   PLOT_RENT_DAILY,
   PlotSummary,
   PROCESSING_RECIPES,
@@ -132,6 +130,35 @@ const TONE_CLASS: Record<FloatingTextTone, string> = {
   water: 'text-cyan-200 bg-[#082230]/95 border-cyan-400/60',
   warn: 'text-rose-300 bg-[#260d11]/95 border-rose-400/50',
 };
+
+function getStoredContractItem(resources: GameResources, item: TruckCargoKey): number {
+  switch (item) {
+    case 'wheat':
+      return resources.wheatStored;
+    case 'corn':
+      return resources.cornStored;
+    case 'carrot':
+      return resources.carrotStored;
+    case 'tomato':
+      return resources.tomatoStored;
+    case 'potato':
+      return resources.potatoStored;
+    case 'eggs':
+      return resources.eggsStored;
+    case 'milk':
+      return resources.milkStored;
+    case 'flour':
+      return resources.flourStored;
+    case 'bread':
+      return resources.breadStored;
+    case 'cheese':
+      return resources.cheeseStored;
+    case 'pangasius':
+      return resources.pangasiusStored;
+    case 'carp':
+      return resources.carpStored;
+  }
+}
 
 const PROFESSION_ORDER: ProfessionType[] = [
   'farmer',
@@ -264,6 +291,9 @@ export default function App() {
     gold: 60,
     wheatSeeds: 5,
     cornSeeds: 0,
+    carrotSeeds: 0,
+    tomatoSeeds: 0,
+    potatoSeeds: 0,
     wateringCansTotal: 2,
     wateringCansAvailable: 2,
     wateringCansInUse: 0,
@@ -272,6 +302,9 @@ export default function App() {
     chickenFeedBags: 0,
     wheatStored: 0,
     cornStored: 0,
+    carrotStored: 0,
+    tomatoStored: 0,
+    potatoStored: 0,
     eggsStored: 0,
     milkStored: 0,
     flourStored: 0,
@@ -429,10 +462,14 @@ export default function App() {
   const [fishPondsList, setFishPondsList] = useState<FishPondSummary[]>([]);
   const [vehiclesList, setVehiclesList] = useState<VehicleSummary[]>([]);
   const [contracts, setContracts] = useState<SupermarketContract[]>([]);
+  const [contractsTab, setContractsTab] = useState<'b2b' | 'vip'>('b2b');
   const [selectedTruckId, setSelectedTruckId] = useState<string | null>(null);
   const [truckLoadDraft, setTruckLoadDraft] = useState<Record<TruckCargoKey, number>>({
     wheat: 0,
     corn: 0,
+    carrot: 0,
+    tomato: 0,
+    potato: 0,
     eggs: 0,
     milk: 0,
     flour: 0,
@@ -448,6 +485,9 @@ export default function App() {
   const [marketSellQty, setMarketSellQty] = useState<Record<MarketSellItemKey, number>>({
     wheat: 1,
     corn: 1,
+    carrot: 1,
+    tomato: 1,
+    potato: 1,
     eggs: 1,
     milk: 1,
     straw: 1,
@@ -461,6 +501,9 @@ export default function App() {
   const [agriCart, setAgriCart] = useState<Required<AgriSupplyOrder>>({
     wheatSeeds: 0,
     cornSeeds: 0,
+    carrotSeeds: 0,
+    tomatoSeeds: 0,
+    potatoSeeds: 0,
     fertilizerBags: 0,
     wateringCans: 0,
     chickenFeedBags: 0,
@@ -921,15 +964,17 @@ export default function App() {
   const truckRentFee = resources.hasAccountant
     ? Math.round(SUPPLY_PRICES.truckRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
     : SUPPLY_PRICES.truckRentDaily;
+  const plotRentPrice = Math.round(
+    PLOT_RENT_DAILY * (1 + 0.2 * (resources.farmLevel - 1)),
+  );
   const plotRentFee = resources.hasAccountant
-    ? Math.round(PLOT_RENT_DAILY * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : PLOT_RENT_DAILY;
-  const livestockLotRentFee = resources.hasAccountant
-    ? Math.round(LIVESTOCK_LOT_RENT_DAILY * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : LIVESTOCK_LOT_RENT_DAILY;
-  const fishLotRentFee = resources.hasAccountant
-    ? Math.round(FISH_LOT_RENT_DAILY * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : FISH_LOT_RENT_DAILY;
+    ? Math.round(plotRentPrice * (1 - ACCOUNTANT_DISCOUNT_RATE))
+    : plotRentPrice;
+  const plotBuyPrice = plotRentPrice * 50;
+  const getLotRentFee = (dailyRent: number) =>
+    resources.hasAccountant
+      ? Math.round(dailyRent * (1 - ACCOUNTANT_DISCOUNT_RATE))
+      : dailyRent;
   const rentedVehicles = vehiclesList.filter((v) => v.isRented);
   const trucksList = vehiclesList.filter((v) => v.type === 'truck');
   const activeTruck =
@@ -944,6 +989,12 @@ export default function App() {
         return resources.wheatStored;
       case 'corn':
         return resources.cornStored;
+      case 'carrot':
+        return resources.carrotStored;
+      case 'tomato':
+        return resources.tomatoStored;
+      case 'potato':
+        return resources.potatoStored;
       case 'eggs':
         return resources.eggsStored;
       case 'milk':
@@ -983,6 +1034,27 @@ export default function App() {
       stock: resources.cornStored,
       price: CROP_CONFIG.corn.sellPrice,
       feedNote: 'Thức ăn Gà',
+    },
+    {
+      key: 'carrot',
+      label: 'Cà rốt',
+      unit: 'củ',
+      stock: resources.carrotStored,
+      price: CROP_CONFIG.carrot.sellPrice,
+    },
+    {
+      key: 'tomato',
+      label: 'Cà chua',
+      unit: 'quả',
+      stock: resources.tomatoStored,
+      price: CROP_CONFIG.tomato.sellPrice,
+    },
+    {
+      key: 'potato',
+      label: 'Khoai tây',
+      unit: 'củ',
+      stock: resources.potatoStored,
+      price: CROP_CONFIG.potato.sellPrice,
     },
     {
       key: 'eggs',
@@ -1823,6 +1895,20 @@ export default function App() {
                       ? ` · ${inspector.selectedFarmer.workSpeedPct}%`
                       : ''}
                   </div>
+                  {inspector.selectedFarmer.profession === 'sales' && (
+                    <div className="mt-1 grid grid-cols-2 gap-1 text-[10px]">
+                      <span className="text-emerald-300">Sales Lv.{inspector.selectedFarmer.salesLevel}</span>
+                      <span className="text-amber-200 text-right">
+                        {inspector.selectedFarmer.salesNegotiationBonusPct}% đàm phán
+                      </span>
+                      <span className="text-slate-300">
+                        Doanh số: {inspector.selectedFarmer.totalSalesRevenue?.toLocaleString()}V
+                      </span>
+                      <span className="text-cyan-300 text-right">
+                        Hoa hồng: {inspector.selectedFarmer.salesCommissionAccrued?.toLocaleString()}V
+                      </span>
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1940,14 +2026,38 @@ export default function App() {
                   </div>
                 )}
                 {inspector.selectedFarmer.profession === 'sales' && (
-                  <button
-                    type="button"
-                    onClick={openBarnReserveModal}
-                    className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer whitespace-nowrap"
-                  >
-                    <Warehouse className="w-3 h-3 shrink-0" />
-                    <span>Hạn mức Kho An toàn</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        engineRef.current?.commandSalesVipMarketing(
+                          inspector.selectedFarmer!.id,
+                        )
+                      }
+                      disabled={
+                        inspector.selectedFarmer.taskState === 'salesVipMarketing' ||
+                        inspector.selectedFarmer.taskState === 'salesVipReturning' ||
+                        inspector.selectedFarmer.isOnStrike
+                      }
+                      className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-violet-700 hover:bg-violet-600 disabled:opacity-50 text-white cursor-pointer whitespace-nowrap"
+                      title="Sales đi khảo sát Khu Dân Cư, Nhà Hàng và Khách Sạn trong 45 giây"
+                    >
+                      <Briefcase className="w-3 h-3 shrink-0" />
+                      <span>
+                        {inspector.selectedFarmer.taskState === 'salesVipMarketing'
+                          ? 'Đang tiếp thị VIP'
+                          : 'Đi Tiếp Thị (Tìm Hợp Đồng VIP)'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openBarnReserveModal}
+                      className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <Warehouse className="w-3 h-3 shrink-0" />
+                      <span>Hạn mức Kho An toàn</span>
+                    </button>
+                  </>
                 )}
                 {(inspector.selectedFarmer.profession === 'farmer' ||
                   inspector.selectedFarmer.profession === 'worker') && (
@@ -2032,12 +2142,12 @@ export default function App() {
                       type="button"
                       disabled={
                         resources.unlockedPlotCount >= resources.maxPlotsForLevel ||
-                        resources.gold < PLOT_BUY_PRICE
+                        resources.gold < plotBuyPrice
                       }
                       onClick={() => engineRef.current?.buySinglePlot(inspector.selectedPlot!.id)}
                       className="flex-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer whitespace-nowrap"
                     >
-                      Mua {PLOT_BUY_PRICE.toLocaleString('vi-VN')}V
+                      Mua {plotBuyPrice.toLocaleString('vi-VN')}V
                     </button>
                   </div>
                 </>
@@ -2433,7 +2543,7 @@ export default function App() {
                           ? 'Đã xới luống'
                           : activeInspectPlot.state === 'ripe'
                             ? 'Chín · Thu hoạch'
-                            : `Đợt ${activeInspectPlot.careCycle}/3`}
+                            : `Đợt ${activeInspectPlot.careCycle}/${CROP_CONFIG[activeInspectPlot.cropType].careCycles}`}
                     </span>
                   </div>
                   <div className="font-semibold text-sky-200">{activeInspectPlot.statusText}</div>
@@ -2462,31 +2572,36 @@ export default function App() {
 
               <div>
                 <label className="block text-[11px] text-slate-300 mb-1">
-                  Chọn Loại cây trồng (3 phút · 3 lần chăm sóc)
+                  Chọn Loại cây trồng (
+                  {CROP_CONFIG[assignCropType].growDuration} giây ·{' '}
+                  {CROP_CONFIG[assignCropType].careCycles} lượt chăm sóc)
                 </label>
                 <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAssignCropType('wheat')}
-                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                      assignCropType === 'wheat'
-                        ? 'bg-lime-700/70 border-lime-400 text-white'
-                        : 'bg-[#202c24] border-white/10 text-slate-300'
-                    }`}
-                  >
-                    Lúa mì ({resources.wheatSeeds} hạt)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAssignCropType('corn')}
-                    className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                      assignCropType === 'corn'
-                        ? 'bg-amber-700/70 border-amber-400 text-white'
-                        : 'bg-[#202c24] border-white/10 text-slate-300'
-                    }`}
-                  >
-                    Ngô ({resources.cornSeeds} hạt)
-                  </button>
+                  {(Object.keys(CROP_CONFIG) as CropType[]).map((cropType) => {
+                    const crop = CROP_CONFIG[cropType];
+                    const seedCount = resources[`${cropType}Seeds` as
+                      | 'wheatSeeds'
+                      | 'cornSeeds'
+                      | 'carrotSeeds'
+                      | 'tomatoSeeds'
+                      | 'potatoSeeds'];
+                    const isLocked = resources.farmLevel < crop.requiredLevel;
+                    return (
+                      <button
+                        key={cropType}
+                        type="button"
+                        onClick={() => setAssignCropType(cropType)}
+                        disabled={isLocked}
+                        className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-40 cursor-pointer ${
+                          assignCropType === cropType
+                            ? 'bg-lime-700/70 border-lime-400 text-white'
+                            : 'bg-[#202c24] border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {crop.label} ({seedCount} hạt){isLocked ? ` · Lv.${crop.requiredLevel}` : ''}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -3452,6 +3567,59 @@ export default function App() {
                 </div>
               </div>
 
+              {(['carrot', 'tomato', 'potato'] as const).map((cropType) => {
+                const crop = CROP_CONFIG[cropType];
+                const seedCount =
+                  cropType === 'carrot'
+                    ? resources.carrotSeeds
+                    : cropType === 'tomato'
+                      ? resources.tomatoSeeds
+                      : resources.potatoSeeds;
+                const colorClass =
+                  cropType === 'carrot'
+                    ? 'bg-orange-600 hover:bg-orange-500'
+                    : cropType === 'tomato'
+                      ? 'bg-rose-600 hover:bg-rose-500'
+                      : 'bg-yellow-700 hover:bg-yellow-600';
+                return (
+                  <div
+                    key={cropType}
+                    className="p-3 rounded-lg bg-[#202c24] border border-white/10"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="font-medium text-slate-100">
+                        {crop.label} (Bán {crop.sellPrice}V · Kho: {seedCount} hạt)
+                      </span>
+                      <span className="font-mono-num text-amber-300">
+                        {resources.farmLevel < crop.requiredLevel
+                          ? `Mở Lv.${crop.requiredLevel}`
+                          : `Mua ${crop.seedCost}V`}
+                      </span>
+                    </div>
+                    <div className="mb-2 text-[10px] text-slate-400">
+                      Chín sau {crop.growDuration}s · {crop.careCycles} lượt chăm sóc · +
+                      {crop.harvestExp} EXP
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[1, 5].map((quantity) => (
+                        <button
+                          key={quantity}
+                          type="button"
+                          onClick={() => engineRef.current?.buySeeds(cropType, quantity)}
+                          disabled={
+                            resources.farmLevel < crop.requiredLevel ||
+                            resources.gold < crop.seedCost * quantity
+                          }
+                          className={`px-3 py-2 rounded-lg font-semibold disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer ${colorClass}`}
+                        >
+                          +{quantity} Hạt ({crop.seedCost * quantity}V)
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+
               <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2.5">
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
@@ -3777,9 +3945,13 @@ export default function App() {
                 key: keyof Required<AgriSupplyOrder>;
                 label: string;
                 unitCostLabel: string;
+                requiredLevel?: number;
               }> = [
                 { key: 'wheatSeeds', label: 'Hạt Lúa mì', unitCostLabel: '4V' },
                 { key: 'cornSeeds', label: 'Hạt Ngô', unitCostLabel: '12V' },
+                { key: 'carrotSeeds', label: 'Hạt Cà rốt', unitCostLabel: '24V', requiredLevel: 2 },
+                { key: 'tomatoSeeds', label: 'Hạt Cà chua', unitCostLabel: '44V', requiredLevel: 3 },
+                { key: 'potatoSeeds', label: 'Hạt Khoai tây', unitCostLabel: '72V', requiredLevel: 5 },
                 { key: 'fertilizerBags', label: 'Phân bón', unitCostLabel: '8V' },
                 { key: 'wateringCans', label: 'Bình tưới', unitCostLabel: '24V' },
                 { key: 'chickenFeedBags', label: 'Cám gà', unitCostLabel: '9.6V' },
@@ -3788,6 +3960,9 @@ export default function App() {
               const totalCartQty =
                 agriCart.wheatSeeds +
                 agriCart.cornSeeds +
+                agriCart.carrotSeeds +
+                agriCart.tomatoSeeds +
+                agriCart.potatoSeeds +
                 agriCart.fertilizerBags +
                 agriCart.wateringCans +
                 agriCart.chickenFeedBags +
@@ -3795,6 +3970,9 @@ export default function App() {
               const totalCartCost =
                 agriCart.wheatSeeds * 4 +
                 agriCart.cornSeeds * 12 +
+                agriCart.carrotSeeds * 24 +
+                agriCart.tomatoSeeds * 44 +
+                agriCart.potatoSeeds * 72 +
                 agriCart.fertilizerBags * 8 +
                 agriCart.wateringCans * 24 +
                 Math.round(9.6 * agriCart.chickenFeedBags) +
@@ -3825,7 +4003,11 @@ export default function App() {
                     {cartRows.map((row) => (
                       <div
                         key={row.key}
-                        className="flex items-center justify-between gap-1 px-2 py-1.5 rounded bg-[#151e18] border border-white/10"
+                        className={`flex items-center justify-between gap-1 px-2 py-1.5 rounded bg-[#151e18] border border-white/10 ${
+                          row.requiredLevel && resources.farmLevel < row.requiredLevel
+                            ? 'opacity-50'
+                            : ''
+                        }`}
                       >
                         <div className="min-w-0">
                           <div className="text-[11px] text-slate-100 truncate">{row.label}</div>
@@ -3848,14 +4030,16 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => updateCart(row.key, 1)}
-                            className="w-5 h-5 flex items-center justify-center rounded bg-[#222f26] hover:bg-white/10 text-slate-200 cursor-pointer"
+                            disabled={row.requiredLevel !== undefined && resources.farmLevel < row.requiredLevel}
+                            className="w-5 h-5 flex items-center justify-center rounded bg-[#222f26] hover:bg-white/10 disabled:opacity-40 text-slate-200 cursor-pointer"
                           >
                             +
                           </button>
                           <button
                             type="button"
                             onClick={() => updateCart(row.key, 5)}
-                            className="px-1 h-5 rounded bg-emerald-800/70 hover:bg-emerald-700 text-[10px] font-mono-num text-emerald-100 cursor-pointer"
+                            disabled={row.requiredLevel !== undefined && resources.farmLevel < row.requiredLevel}
+                            className="px-1 h-5 rounded bg-emerald-800/70 hover:bg-emerald-700 disabled:opacity-40 text-[10px] font-mono-num text-emerald-100 cursor-pointer"
                           >
                             +5
                           </button>
@@ -3877,6 +4061,9 @@ export default function App() {
                           setAgriCart({
                             wheatSeeds: 0,
                             cornSeeds: 0,
+                            carrotSeeds: 0,
+                            tomatoSeeds: 0,
+                            potatoSeeds: 0,
                             fertilizerBags: 0,
                             wateringCans: 0,
                             chickenFeedBags: 0,
@@ -3898,6 +4085,9 @@ export default function App() {
                         setAgriCart({
                           wheatSeeds: 0,
                           cornSeeds: 0,
+                          carrotSeeds: 0,
+                          tomatoSeeds: 0,
+                          potatoSeeds: 0,
                           fertilizerBags: 0,
                           wateringCans: 0,
                           chickenFeedBags: 0,
@@ -4639,7 +4829,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Land Planning Modal (Ô Đất Trồng · 6 Lô Chăn Nuôi Tây · 2 Ao Cá Nam) */}
+      {/* Land Planning Modal (20 Ô Đất Trồng · 10 Lô Chăn Nuôi Tây · 6 Ao Cá Nam) */}
       {activeShop === 'land_expansion' && (
         <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[470px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-lime-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -4683,7 +4873,7 @@ export default function App() {
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Chăn nuôi ({resources.unlockedLivestockLotCount}/6)
+              Chăn nuôi ({resources.unlockedLivestockLotCount}/{livestockLotsList.length})
             </button>
             <button
               type="button"
@@ -4700,7 +4890,7 @@ export default function App() {
               {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
                 <Lock className="w-3 h-3 text-amber-300 shrink-0" />
               )}
-              <span>Ao Cá ({resources.unlockedFishLotCount}/2)</span>
+              <span>Ao Cá ({resources.unlockedFishLotCount}/{fishPondsList.length})</span>
             </button>
           </div>
 
@@ -4718,11 +4908,11 @@ export default function App() {
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed">
                     Khởi đầu có sẵn <strong>4 ô đất</strong>. Mỗi cấp trang trại (+1 Lv) mở thêm{' '}
-                    <strong className="text-lime-300">+1 ô tối đa</strong> (tối đa Lv.10 ={' '}
+                    <strong className="text-lime-300">+1 ô tối đa</strong> (tối đa Lv.{MAX_FARM_LEVEL} ={' '}
                     {getMaxFarmPlotsForLevel(MAX_FARM_LEVEL)} ô). Thuê{' '}
                     <strong className="font-mono-num">{plotRentFee}V/ngày</strong> hoặc Mua đứt{' '}
                     <strong className="font-mono-num">
-                      {PLOT_BUY_PRICE.toLocaleString('vi-VN')}V/ô
+                      {plotBuyPrice.toLocaleString('vi-VN')}V/ô
                     </strong>
                     .
                   </p>
@@ -4794,10 +4984,10 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => engineRef.current?.buySinglePlot(plot.id)}
-                                disabled={capReached || resources.gold < PLOT_BUY_PRICE}
+                                disabled={capReached || resources.gold < plotBuyPrice}
                                 className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                               >
-                                Mua ({PLOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                                Mua ({plotBuyPrice.toLocaleString('vi-VN')}V)
                               </button>
                             </div>
                           )}
@@ -4807,10 +4997,10 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => engineRef.current?.buySinglePlot(plot.id)}
-                                disabled={resources.gold < PLOT_BUY_PRICE}
+                                disabled={resources.gold < plotBuyPrice}
                                 className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                               >
-                                Mua đứt ({PLOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                                Mua đứt ({plotBuyPrice.toLocaleString('vi-VN')}V)
                               </button>
                               <button
                                 type="button"
@@ -4831,12 +5021,10 @@ export default function App() {
             {landModalTab === 'livestock' && (
               <>
                 <div className="p-2.5 rounded-lg bg-[#251f15] border border-amber-400/30 text-slate-300 leading-relaxed text-[11px]">
-                  Khu phía Tây có <strong className="text-amber-300">6 Lô Chăn Nuôi</strong>. Thuê{' '}
-                  <strong className="font-mono-num">{livestockLotRentFee}V/ngày</strong> hoặc Mua đứt{' '}
-                  <strong className="font-mono-num">
-                    {LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V
-                  </strong>
-                  , sau đó chọn xây <strong>Chuồng Gà (150V · Lv.2+)</strong> hoặc{' '}
+                  Khu phía Tây có <strong className="text-amber-300">10 Lô Chăn Nuôi</strong>.
+                  Giá gốc lô đầu là thuê {LIVESTOCK_LOT_RENT_DAILY}V/ngày hoặc mua{' '}
+                  {LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V; mỗi lô đã thuê/mua làm giá lô
+                  kế tiếp tăng 15%. Sau đó chọn xây <strong>Chuồng Gà (150V · Lv.2+)</strong> hoặc{' '}
                   <strong>Chuồng Bò (300V · Lv.3+)</strong> và nâng cấp tối đa Cấp 4 (20 con).
                 </div>
 
@@ -4867,6 +5055,9 @@ export default function App() {
                                   ? 'Lô đất trống khu Tây'
                                   : 'Đã mở đất · Sẵn sàng xây chuồng'}
                             </div>
+                            <div className="text-[10px] text-amber-200/80">
+                              Thuê {lot.currentRentDaily}V/ngày · Mua {lot.currentBuyPrice.toLocaleString('vi-VN')}V
+                            </div>
                           </div>
                           <span
                             className={`text-[11px] font-semibold ${
@@ -4880,7 +5071,7 @@ export default function App() {
                             {lot.status === 'owned'
                               ? 'Sở hữu'
                               : lot.status === 'rented'
-                                ? `Thuê ${livestockLotRentFee}V/ng`
+                                ? `Thuê ${getLotRentFee(lot.currentRentDaily)}V/ng`
                                 : 'Chưa mở'}
                           </span>
                         </div>
@@ -4890,18 +5081,18 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => engineRef.current?.rentLivestockLot(lot.id)}
-                              disabled={resources.gold < livestockLotRentFee}
+                              disabled={resources.gold < getLotRentFee(lot.currentRentDaily)}
                               className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                             >
-                              Thuê ({livestockLotRentFee}V/ng)
+                              Thuê ({getLotRentFee(lot.currentRentDaily)}V/ng)
                             </button>
                             <button
                               type="button"
                               onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
-                              disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                              disabled={resources.gold < lot.currentBuyPrice}
                               className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                             >
-                              Mua ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                              Mua ({lot.currentBuyPrice.toLocaleString('vi-VN')}V)
                             </button>
                           </div>
                         )}
@@ -4951,10 +5142,10 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
-                                  disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                                  disabled={resources.gold < lot.currentBuyPrice}
                                   className="px-2.5 py-1 rounded bg-emerald-700/80 hover:bg-emerald-600 disabled:bg-slate-700 text-[11px] font-semibold text-white cursor-pointer"
                                 >
-                                  Mua đứt ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                                  Mua đứt ({lot.currentBuyPrice.toLocaleString('vi-VN')}V)
                                 </button>
                                 <button
                                   type="button"
@@ -5046,7 +5237,7 @@ export default function App() {
                     <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
                     <div>
                       <div className="font-semibold">
-                        2 Lô Đào Ao Nuôi Cá phía Nam mở khóa từ Trang trại Lv.{FISH_POND_REQUIRED_LEVEL}
+                        6 Lô Đào Ao Nuôi Cá phía Nam mở khóa từ Trang trại Lv.{FISH_POND_REQUIRED_LEVEL}
                       </div>
                       <div className="text-[11px] text-amber-100/80 mt-0.5">
                         Hiện tại: Lv.{resources.farmLevel}. Nuôi Cá Tra & Cá Chép bằng Cám, bán giá
@@ -5073,12 +5264,15 @@ export default function App() {
                           <div>
                             <div className="font-semibold text-white">{pond.label}</div>
                             <div className="text-[11px] text-cyan-200">{pond.statusText}</div>
+                            <div className="text-[10px] text-amber-200/80">
+                              Thuê {pond.currentRentDaily}V/ngày · Mua {pond.currentBuyPrice.toLocaleString('vi-VN')}V
+                            </div>
                           </div>
                           <span className="text-[11px] font-semibold text-slate-300">
                             {pond.status === 'owned'
                               ? 'Sở hữu'
                               : pond.status === 'rented'
-                                ? `Thuê ${fishLotRentFee}V/ng`
+                                ? `Thuê ${getLotRentFee(pond.currentRentDaily)}V/ng`
                                 : 'Chưa mở'}
                           </span>
                         </div>
@@ -5089,21 +5283,22 @@ export default function App() {
                               type="button"
                               onClick={() => engineRef.current?.rentFishPondLot(pond.id)}
                               disabled={
-                                pond.progressionLocked || resources.gold < fishLotRentFee
+                                pond.progressionLocked ||
+                                resources.gold < getLotRentFee(pond.currentRentDaily)
                               }
                               className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                             >
-                              Thuê ({fishLotRentFee}V/ng)
+                              Thuê ({getLotRentFee(pond.currentRentDaily)}V/ng)
                             </button>
                             <button
                               type="button"
                               onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
                               disabled={
-                                pond.progressionLocked || resources.gold < FISH_LOT_BUY_PRICE
+                                pond.progressionLocked || resources.gold < pond.currentBuyPrice
                               }
                               className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                             >
-                              Mua ({FISH_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                              Mua ({pond.currentBuyPrice.toLocaleString('vi-VN')}V)
                             </button>
                           </div>
                         )}
@@ -5216,14 +5411,14 @@ export default function App() {
                       {lot.status === 'owned'
                         ? 'Sở hữu vĩnh viễn'
                         : lot.status === 'rented'
-                          ? `Đang thuê (${livestockLotRentFee}V/ng)`
+                          ? `Đang thuê (${getLotRentFee(lot.currentRentDaily)}V/ng)`
                           : 'Chưa mở khóa'}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300">
                     {builtPen
                       ? `${builtPen.label} · Cấp ${builtPen.level}/${MAX_PEN_LEVEL} · ${builtPen.animalCount}/${builtPen.maxAnimals} con`
-                      : 'Thuê (80V/ngày) hoặc Mua (4.000V) để tự do xây Chuồng Gà hoặc Chuồng Bò.'}
+                      : `Thuê (${lot.currentRentDaily}V/ngày) hoặc Mua (${lot.currentBuyPrice.toLocaleString('vi-VN')}V) để tự do xây Chuồng Gà hoặc Chuồng Bò.`}
                   </p>
                 </div>
 
@@ -5232,18 +5427,18 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => engineRef.current?.rentLivestockLot(lot.id)}
-                      disabled={resources.gold < livestockLotRentFee}
+                      disabled={resources.gold < getLotRentFee(lot.currentRentDaily)}
                       className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                     >
-                      Thuê lô ({livestockLotRentFee}V/ngày)
+                      Thuê lô ({getLotRentFee(lot.currentRentDaily)}V/ngày)
                     </button>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
-                      disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                      disabled={resources.gold < lot.currentBuyPrice}
                       className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                     >
-                      Mua đứt ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                      Mua đứt ({lot.currentBuyPrice.toLocaleString('vi-VN')}V)
                     </button>
                   </div>
                 )}
@@ -5371,10 +5566,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
-                      disabled={resources.gold < LIVESTOCK_LOT_BUY_PRICE}
+                      disabled={resources.gold < lot.currentBuyPrice}
                       className="px-3 py-1.5 rounded-lg font-semibold bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 text-white cursor-pointer"
                     >
-                      Mua đứt ({LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                      Mua đứt ({lot.currentBuyPrice.toLocaleString('vi-VN')}V)
                     </button>
                     <button
                       type="button"
@@ -5456,11 +5651,17 @@ export default function App() {
                       {pond.status === 'owned'
                         ? 'Sở hữu vĩnh viễn'
                         : pond.status === 'rented'
-                          ? `Đang thuê (${fishLotRentFee}V/ng)`
+                          ? `Đang thuê (${getLotRentFee(pond.currentRentDaily)}V/ng)`
                           : 'Chưa mở đất'}
                     </span>
                   </div>
                   <div className="text-[11px] text-cyan-200">{pond.statusText}</div>
+                  {!pond.isDug && (
+                    <div className="text-[11px] text-slate-300">
+                      Thuê {pond.currentRentDaily}V/ngày · Mua đứt{' '}
+                      {pond.currentBuyPrice.toLocaleString('vi-VN')}V
+                    </div>
+                  )}
                   {pond.isDug && (
                     <div className="text-[11px] text-slate-300">
                       Cám trong kho: <strong className="text-amber-300">{resources.chickenFeedBags} bao</strong> · Cá Tra:{' '}
@@ -5475,18 +5676,23 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => engineRef.current?.rentFishPondLot(pond.id)}
-                      disabled={pond.progressionLocked || resources.gold < fishLotRentFee}
+                      disabled={
+                        pond.progressionLocked ||
+                        resources.gold < getLotRentFee(pond.currentRentDaily)
+                      }
                       className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                     >
-                      Thuê lô ({fishLotRentFee}V/ngày)
+                      Thuê lô ({getLotRentFee(pond.currentRentDaily)}V/ngày)
                     </button>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
-                      disabled={pond.progressionLocked || resources.gold < FISH_LOT_BUY_PRICE}
+                      disabled={
+                        pond.progressionLocked || resources.gold < pond.currentBuyPrice
+                      }
                       className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                     >
-                      Mua đứt ({FISH_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                      Mua đứt ({pond.currentBuyPrice.toLocaleString('vi-VN')}V)
                     </button>
                   </div>
                 )}
@@ -5582,10 +5788,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
-                      disabled={resources.gold < FISH_LOT_BUY_PRICE}
+                      disabled={resources.gold < pond.currentBuyPrice}
                       className="px-3 py-1.5 rounded-lg font-semibold bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 text-white cursor-pointer"
                     >
-                      Mua đứt ({FISH_LOT_BUY_PRICE.toLocaleString('vi-VN')}V)
+                      Mua đứt ({pond.currentBuyPrice.toLocaleString('vi-VN')}V)
                     </button>
                     <button
                       type="button"
@@ -6073,6 +6279,9 @@ export default function App() {
                             setTruckLoadDraft({
                               wheat: 0,
                               corn: 0,
+                              carrot: 0,
+                              tomato: 0,
+                              potato: 0,
                               eggs: 0,
                               milk: 0,
                               flour: 0,
@@ -6303,24 +6512,62 @@ export default function App() {
             <div className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h3 className="font-semibold text-amber-300 uppercase tracking-wide text-[11px]">
-                  Hợp Đồng Cung Ứng B2B (Mới mỗi 2 ngày)
+                  {contractsTab === 'vip' ? 'Hợp Đồng VIP' : 'Hợp Đồng Cung Ứng B2B'}
                 </h3>
-                <span className="text-[11px] text-slate-400">Giao tự động khi xe cập bến</span>
+                <span className="text-[11px] text-slate-400">
+                  {contractsTab === 'vip'
+                    ? 'Ông chủ chọn đơn ưu tiên'
+                    : 'Mới mỗi 2 ngày · Giao tự động'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#121914] border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setContractsTab('b2b')}
+                  className={`px-2 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                    contractsTab === 'b2b'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-300 hover:bg-white/5'
+                  }`}
+                >
+                  Hợp Đồng Siêu Thị
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setContractsTab('vip')}
+                  className={`px-2 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer ${
+                    contractsTab === 'vip'
+                      ? 'bg-violet-600 text-white'
+                      : 'text-slate-300 hover:bg-white/5'
+                  }`}
+                >
+                  Hợp Đồng VIP
+                </button>
               </div>
 
               <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
-                {contracts.length === 0 ? (
+                {contracts.filter((contract) =>
+                  contractsTab === 'vip' ? contract.isVip : !contract.isVip,
+                ).length === 0 ? (
                   <div className="p-4 rounded-lg bg-[#202c24] border border-white/10 text-center text-slate-400">
-                    Các hợp đồng đợt này đã kết thúc — Chờ đợt hợp đồng mới vào đầu chu kỳ 2 ngày tiếp theo!
+                    {contractsTab === 'vip'
+                      ? 'Chưa có đơn VIP. Giao Sales đi tiếp thị để tìm hợp đồng độc quyền.'
+                      : 'Các hợp đồng đợt này đã kết thúc — Chờ đợt hợp đồng mới vào đầu chu kỳ 2 ngày tiếp theo!'}
                   </div>
                 ) : (
-                  contracts.map((contract) => (
+                  contracts
+                    .filter((contract) =>
+                      contractsTab === 'vip' ? contract.isVip : !contract.isVip,
+                    )
+                    .map((contract) => (
                     <div
                       key={contract.id}
                       className={`p-3 rounded-lg border space-y-2 ${
                         contract.completed
                           ? 'bg-[#172b20] border-emerald-400/50'
-                          : 'bg-[#202c24] border-white/10'
+                          : contract.vipPriority
+                            ? 'bg-violet-950/45 border-violet-400/50'
+                            : 'bg-[#202c24] border-white/10'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -6332,9 +6579,21 @@ export default function App() {
                             <span>
                               {contract.code}: {contract.title}
                             </span>
-                            {!contract.completed && contract.acceptedBySales && (
+                            {!contract.completed &&
+                              contract.acceptedBySales &&
+                              (!contract.isVip || contract.vipPriority) && (
                               <span className="px-1.5 py-0.5 rounded bg-cyan-900/70 border border-cyan-400/50 text-[10px] font-semibold text-cyan-200">
                                 NV Bán hàng đã chốt
+                              </span>
+                            )}
+                            {contract.isVip && (
+                              <span className="px-1.5 py-0.5 rounded bg-violet-900/70 border border-violet-400/50 text-[10px] font-semibold text-violet-200">
+                                VIP
+                              </span>
+                            )}
+                            {contract.vipPriority && !contract.completed && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-900/70 border border-amber-400/50 text-[10px] font-semibold text-amber-200">
+                                Ưu tiên giao
                               </span>
                             )}
                           </div>
@@ -6352,9 +6611,14 @@ export default function App() {
                       <div className="space-y-1.5">
                         {contract.requirements.map((req) => {
                           const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
+                          const currentStock = getStoredContractItem(resources, req.item);
+                          const progress = contract.isVip ? currentStock : req.delivered;
+                          const progressComplete = contract.isVip
+                            ? currentStock >= req.required
+                            : req.delivered >= req.required;
                           const pct = Math.min(
                             100,
-                            Math.round((req.delivered / Math.max(1, req.required)) * 100),
+                            Math.round((progress / Math.max(1, req.required)) * 100),
                           );
                           return (
                             <div key={req.item} className="space-y-1">
@@ -6362,18 +6626,26 @@ export default function App() {
                                 <span className="text-slate-200">{def?.label ?? req.item}</span>
                                 <span
                                   className={`font-mono-num font-semibold ${
-                                    req.delivered >= req.required
+                                    progressComplete
                                       ? 'text-emerald-300'
-                                      : 'text-amber-200'
+                                      : contract.isVip
+                                        ? 'text-rose-300'
+                                        : 'text-amber-200'
                                   }`}
                                 >
-                                  {req.delivered} / {req.required} {def?.unit ?? ''}
+                                  {contract.isVip
+                                    ? `${currentStock} / ${req.required} ${def?.unit ?? ''} trong kho`
+                                    : `${req.delivered} / ${req.required} ${def?.unit ?? ''}`}
                                 </span>
                               </div>
                               <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
                                 <div
                                   className={`h-full transition-all duration-200 ${
-                                    req.delivered >= req.required ? 'bg-emerald-400' : 'bg-amber-400'
+                                    progressComplete
+                                      ? 'bg-emerald-400'
+                                      : contract.isVip
+                                        ? 'bg-rose-400'
+                                        : 'bg-amber-400'
                                   }`}
                                   style={{ width: `${pct}%` }}
                                 />
@@ -6382,8 +6654,49 @@ export default function App() {
                           );
                         })}
                       </div>
+                      {contract.isVip && !contract.completed && (
+                        <div className="space-y-1">
+                          {contract.vipPriority &&
+                            contract.requirements.some(
+                              (req) => getStoredContractItem(resources, req.item) < req.required,
+                            ) && (
+                              <div className="text-[11px] text-rose-300">
+                                Thiếu:{' '}
+                                {contract.requirements
+                                  .filter(
+                                    (req) =>
+                                      getStoredContractItem(resources, req.item) < req.required,
+                                  )
+                                  .map((req) => {
+                                    const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
+                                    const shortage =
+                                      req.required - getStoredContractItem(resources, req.item);
+                                    return `${def?.label ?? req.item} ${shortage}`;
+                                  })
+                                  .join(' · ')}
+                              </div>
+                            )}
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.prioritizeVipContract(contract.id)}
+                            disabled={
+                              contract.vipPriority || resources.staffCounts.sales === 0
+                            }
+                            className="w-full px-3 py-1.5 rounded-md text-[11px] font-semibold bg-violet-700 hover:bg-violet-600 disabled:opacity-50 text-white cursor-pointer"
+                          >
+                            {contract.vipPriority
+                              ? 'Đang ưu tiên thực hiện'
+                              : 'Ưu tiên thực hiện'}
+                          </button>
+                          {resources.staffCounts.sales === 0 && (
+                            <div className="text-[10px] text-amber-300">
+                              Cần tuyển Sales để điều phối giao hàng.
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  ))
+                    ))
                 )}
               </div>
             </div>

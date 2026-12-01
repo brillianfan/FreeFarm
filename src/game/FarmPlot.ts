@@ -110,8 +110,7 @@ export class FarmPlot {
     maxLife: number;
   }> = [];
   private highlightBorder: THREE.Mesh;
-  private wheatStages: [THREE.Group, THREE.Group, THREE.Group];
-  private cornStages: [THREE.Group, THREE.Group, THREE.Group];
+  private cropStages: Record<CropType, [THREE.Group, THREE.Group, THREE.Group]>;
   private careSprite: THREE.Sprite;
   private waterIconTex: THREE.CanvasTexture;
   private fertIconTex: THREE.CanvasTexture;
@@ -221,24 +220,36 @@ export class FarmPlot {
     this.highlightBorder.position.y = 0.05;
     this.group.add(this.highlightBorder);
 
-    this.wheatStages = [
-      this.createWheatStageGroup(1),
-      this.createWheatStageGroup(2),
-      this.createWheatStageGroup(3),
-    ];
-    this.cornStages = [
-      this.createCornStageGroup(1),
-      this.createCornStageGroup(2),
-      this.createCornStageGroup(3),
-    ];
-
-    this.wheatStages.forEach((g) => {
-      g.visible = false;
-      this.group.add(g);
-    });
-    this.cornStages.forEach((g) => {
-      g.visible = false;
-      this.group.add(g);
+    this.cropStages = {
+      wheat: [1, 2, 3].map((stage) => this.createWheatStageGroup(stage as 1 | 2 | 3)) as [
+        THREE.Group,
+        THREE.Group,
+        THREE.Group,
+      ],
+      corn: [1, 2, 3].map((stage) => this.createCornStageGroup(stage as 1 | 2 | 3)) as [
+        THREE.Group,
+        THREE.Group,
+        THREE.Group,
+      ],
+      carrot: [1, 2, 3].map((stage) => this.createVegetableStageGroup('carrot', stage)) as [
+        THREE.Group,
+        THREE.Group,
+        THREE.Group,
+      ],
+      tomato: [1, 2, 3].map((stage) => this.createVegetableStageGroup('tomato', stage)) as [
+        THREE.Group,
+        THREE.Group,
+        THREE.Group,
+      ],
+      potato: [1, 2, 3].map((stage) => this.createVegetableStageGroup('potato', stage)) as [
+        THREE.Group,
+        THREE.Group,
+        THREE.Group,
+      ],
+    };
+    Object.values(this.cropStages).flat().forEach((group) => {
+      group.visible = false;
+      this.group.add(group);
     });
 
     // Overhead 3D care/harvest indicator sprite
@@ -435,6 +446,80 @@ export class FarmPlot {
     return container;
   }
 
+  private createVegetableStageGroup(
+    type: 'carrot' | 'tomato' | 'potato',
+    stage: number,
+  ): THREE.Group {
+    const container = new THREE.Group();
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: type === 'tomato' ? 0x31813a : 0x4d9c30,
+      roughness: 0.78,
+    });
+    const fruitMat = new THREE.MeshStandardMaterial({
+      color:
+        type === 'carrot' ? 0xf97316 : type === 'tomato' ? 0xdc2626 : 0x9a6b3f,
+      roughness: 0.62,
+    });
+    const plantScale = stage === 1 ? 0.55 : stage === 2 ? 0.8 : 1;
+    for (const x of [-0.62, 0, 0.62]) {
+      for (const z of [-0.62, 0, 0.62]) {
+        const plant = new THREE.Group();
+        plant.position.set(x, 0.18, z);
+        plant.scale.setScalar(plantScale);
+        const leaves = new THREE.Mesh(
+          new THREE.SphereGeometry(type === 'tomato' ? 0.27 : 0.22, 6, 5),
+          leafMat,
+        );
+        leaves.scale.set(1, 0.68, 1);
+        leaves.position.y = type === 'tomato' ? 0.72 : 0.46;
+        leaves.castShadow = true;
+        plant.add(leaves);
+
+        if (type === 'carrot') {
+          const root = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.62, 6), fruitMat);
+          root.position.y = 0;
+          root.rotation.z = Math.PI;
+          root.castShadow = true;
+          plant.add(root);
+          for (let leaf = 0; leaf < 3; leaf++) {
+            const frond = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.38, 5), leafMat);
+            frond.position.set((leaf - 1) * 0.08, 0.73, 0);
+            frond.rotation.z = (leaf - 1) * 0.3;
+            plant.add(frond);
+          }
+        } else if (type === 'tomato') {
+          const stake = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.035, 0.04, 1.15, 5),
+            new THREE.MeshStandardMaterial({ color: 0x8b5a2b }),
+          );
+          stake.position.y = 0.58;
+          plant.add(stake);
+          if (stage === 3) {
+            for (const [fruitX, fruitZ] of [[-0.18, 0], [0.18, 0.1], [0, -0.18]]) {
+              const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.13, 7, 6), fruitMat);
+              fruit.position.set(fruitX, 0.55 + Math.abs(fruitZ), fruitZ);
+              fruit.castShadow = true;
+              plant.add(fruit);
+            }
+          }
+        } else if (stage === 3) {
+          for (const [tuberX, tuberZ] of [[-0.16, 0], [0.15, 0.08]]) {
+            const tuber = new THREE.Mesh(
+              new THREE.SphereGeometry(0.17, 6, 5),
+              fruitMat,
+            );
+            tuber.scale.set(1.25, 0.8, 0.9);
+            tuber.position.set(tuberX, 0.17, tuberZ);
+            tuber.castShadow = true;
+            plant.add(tuber);
+          }
+        }
+        container.add(plant);
+      }
+    }
+    return container;
+  }
+
   public plant(cropType: CropType = 'wheat'): boolean {
     if (this.locked || this.state !== 'PLOWED') return false;
     this.cropType = cropType;
@@ -514,15 +599,16 @@ export class FarmPlot {
       return `${CROP_CONFIG[this.cropType].label} chín 100% — Chờ thu hoạch`;
     }
     if (this.needsWater) {
-      return `Cần tưới nước (Đợt ${this.careCycle}/3)`;
+      return `Cần tưới nước (Đợt ${this.careCycle}/${CROP_CONFIG[this.cropType].careCycles})`;
     }
     if (this.needsFertilizer) {
-      return `Cần bón phân (Đợt ${this.careCycle}/3)`;
+      return `Cần bón phân (Đợt ${this.careCycle}/${CROP_CONFIG[this.cropType].careCycles})`;
     }
-    const growDur = CROP_CONFIG[this.cropType].growDuration;
+    const config = CROP_CONFIG[this.cropType];
+    const growDur = config.growDuration;
     const remaining = Math.max(0, Math.ceil(growDur - this.growthTimer));
-    const nextCareAt = this.careCycle * 60;
-    if (this.careCycle < 3) {
+    const nextCareAt = this.careCycle * config.careInterval;
+    if (this.careCycle < config.careCycles) {
       const toNextCare = Math.max(0, Math.ceil(nextCareAt - this.growthTimer));
       return `Chờ cây lớn: ${toNextCare}s (Còn ${remaining}s chín)`;
     }
@@ -551,8 +637,8 @@ export class FarmPlot {
     if (data.ownershipStatus) {
       this.setOwnershipStatus(data.ownershipStatus);
     }
-    this.cropType = data.cropType === 'corn' ? 'corn' : 'wheat';
-    this.assignedCropType = data.assignedCropType === 'corn' ? 'corn' : this.cropType;
+    this.cropType = data.cropType in CROP_CONFIG ? data.cropType : 'wheat';
+    this.assignedCropType = data.assignedCropType in CROP_CONFIG ? data.assignedCropType : this.cropType;
     this.assignedFarmerId = this.locked ? null : (data.assignedFarmerId ?? null);
     const rawState = data.state as string;
     const normalizedState: PlotState =
@@ -607,10 +693,11 @@ export class FarmPlot {
   }
 
   private syncStageMeshes(): void {
-    for (let i = 0; i < 3; i++) {
-      this.wheatStages[i].visible = this.cropType === 'wheat' && this.currentStage === i + 1;
-      this.cornStages[i].visible = this.cropType === 'corn' && this.currentStage === i + 1;
-    }
+    Object.entries(this.cropStages).forEach(([cropType, stages]) => {
+      stages.forEach((group, index) => {
+        group.visible = cropType === this.cropType && this.currentStage === index + 1;
+      });
+    });
   }
 
   private syncCareSprite(): void {
@@ -722,7 +809,7 @@ export class FarmPlot {
     }
 
     if (this.currentStage > 0) {
-      const activeList = this.cropType === 'wheat' ? this.wheatStages : this.cornStages;
+      const activeList = this.cropStages[this.cropType];
       const activeGroup = activeList[this.currentStage - 1];
       if (activeGroup) {
         activeGroup.rotation.z =

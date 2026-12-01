@@ -120,6 +120,7 @@ export class FishPond {
   public readonly hitMesh: THREE.Mesh;
 
   public status: LandExpansionStatus = 'locked';
+  public priceTier: number | null = null;
   public isDug = false;
   public progressionLocked = true;
   public species: FishSpecies = 'pangasius';
@@ -411,8 +412,9 @@ export class FishPond {
     this.syncVisuals();
   }
 
-  public setStatus(status: LandExpansionStatus): void {
+  public setStatus(status: LandExpansionStatus, priceTier?: number): void {
     this.status = status;
+    this.priceTier = status === 'locked' ? null : priceTier ?? this.priceTier;
     if (status === 'locked') {
       this.isDug = false;
       this.fishCount = 0;
@@ -595,6 +597,7 @@ export class FishPond {
     return {
       id: this.id,
       status: this.status,
+      priceTier: this.priceTier ?? undefined,
       isDug: this.isDug,
       species: this.species,
       fishCount: this.fishCount,
@@ -607,6 +610,7 @@ export class FishPond {
 
   public restore(data: SavedFishPondData): void {
     this.status = data.status ?? 'locked';
+    this.priceTier = this.status === 'locked' ? null : data.priceTier ?? null;
     this.isDug = this.status !== 'locked' && Boolean(data.isDug);
     this.species = data.species === 'carp' ? 'carp' : 'pangasius';
     this.fishCount = Math.max(0, Math.min(MAX_FISH_PER_POND, data.fishCount ?? 0));
@@ -620,6 +624,7 @@ export class FishPond {
 
   public reset(): void {
     this.status = 'locked';
+    this.priceTier = null;
     this.isDug = false;
     this.species = 'pangasius';
     this.fishCount = 0;

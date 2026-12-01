@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EAST_TOWN_BAYS, getEastTownDeliveryBay } from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 import {
   CropType,
@@ -65,10 +66,19 @@ export class Vehicle {
   public parkRotationY: number;
   public driverId: string | null = null;
   public paintColor: string;
-  public cargo: Record<CropType, number> = { wheat: 0, corn: 0 };
+  public cargo: Record<CropType, number> = {
+    wheat: 0,
+    corn: 0,
+    carrot: 0,
+    tomato: 0,
+    potato: 0,
+  };
   public truckCargo: Record<TruckCargoKey, number> = {
     wheat: 0,
     corn: 0,
+    carrot: 0,
+    tomato: 0,
+    potato: 0,
     eggs: 0,
     milk: 0,
     flour: 0,
@@ -80,6 +90,9 @@ export class Vehicle {
   public pendingLoadOrder: Record<TruckCargoKey, number> = {
     wheat: 0,
     corn: 0,
+    carrot: 0,
+    tomato: 0,
+    potato: 0,
     eggs: 0,
     milk: 0,
     flour: 0,
@@ -197,7 +210,7 @@ export class Vehicle {
       }
       return sum;
     }
-    return this.cargo.wheat + this.cargo.corn;
+    return Object.values(this.cargo).reduce((sum, amount) => sum + amount, 0);
   }
 
   public isFull(): boolean {
@@ -219,10 +232,9 @@ export class Vehicle {
     return loaded;
   }
 
-  public unloadAll(): { wheat: number; corn: number } {
-    const out = { wheat: this.cargo.wheat, corn: this.cargo.corn };
-    this.cargo.wheat = 0;
-    this.cargo.corn = 0;
+  public unloadAll(): Record<CropType, number> {
+    const out = { ...this.cargo };
+    for (const crop of Object.keys(this.cargo) as CropType[]) this.cargo[crop] = 0;
     this.rebuildCargoMeshes();
     return out;
   }
@@ -315,7 +327,7 @@ export class Vehicle {
         sheaf.position.set(offsetX, offsetY, offsetZ);
         sheaf.castShadow = true;
         this.cargoVisuals.add(sheaf);
-      } else {
+      } else if (type === 'corn') {
         const cobGroup = new THREE.Group();
         cobGroup.position.set(offsetX, offsetY, offsetZ);
         cobGroup.rotation.x = 0.25;
@@ -327,11 +339,26 @@ export class Vehicle {
         husk.position.x = -0.18;
         cobGroup.add(cob, husk);
         this.cargoVisuals.add(cobGroup);
+      } else {
+        const colors: Record<'carrot' | 'tomato' | 'potato', number> = {
+          carrot: 0xf97316,
+          tomato: 0xdc2626,
+          potato: 0xa16207,
+        };
+        const produce = new THREE.Mesh(
+          new THREE.SphereGeometry(0.13, 6, 5),
+          new THREE.MeshStandardMaterial({ color: colors[type], roughness: 0.7 }),
+        );
+        produce.scale.set(type === 'carrot' ? 0.7 : 1, type === 'carrot' ? 1.5 : 0.8, 0.8);
+        produce.position.set(offsetX, offsetY, offsetZ);
+        produce.castShadow = true;
+        this.cargoVisuals.add(produce);
       }
     };
 
-    for (let i = 0; i < this.cargo.wheat; i++) addSlotMesh('wheat', slot++);
-    for (let i = 0; i < this.cargo.corn; i++) addSlotMesh('corn', slot++);
+    for (const crop of Object.keys(this.cargo) as CropType[]) {
+      for (let i = 0; i < this.cargo[crop]; i++) addSlotMesh(crop, slot++);
+    }
   }
 
   public serialize(): SavedVehicleData {
@@ -349,15 +376,23 @@ export class Vehicle {
       parkRotationY: Number(this.parkRotationY.toFixed(3)),
       cargoWheat: this.cargo.wheat,
       cargoCorn: this.cargo.corn,
+      cropCargo: { ...this.cargo },
       truckCargo: this.type === 'truck' ? { ...this.truckCargo } : undefined,
       pendingLoadOrder: this.type === 'truck' ? { ...this.pendingLoadOrder } : undefined,
       impounded: this.impounded,
     };
   }
 
-  public restoreCargo(wheat: number, corn: number): void {
+  public restoreCargo(
+    wheat: number,
+    corn: number,
+    cargo?: Partial<Record<CropType, number>>,
+  ): void {
     this.cargo.wheat = Math.max(0, wheat);
     this.cargo.corn = Math.max(0, corn);
+    for (const crop of ['carrot', 'tomato', 'potato'] as const) {
+      this.cargo[crop] = Math.max(0, Math.floor(cargo?.[crop] ?? 0));
+    }
     this.rebuildCargoMeshes();
   }
 }
@@ -697,8 +732,15 @@ export class Truck extends Vehicle {
   }
 
   public isAtUnloadingZone(): boolean {
-    const dx = this.group.position.x - 68.0;
-    const dz = this.group.position.z - -0.5;
+    return this.isAtDeliveryZone('supermarket');
+  }
+
+  public isAtDeliveryZone(
+    targetArea: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area',
+  ): boolean {
+    const bay = getEastTownDeliveryBay(targetArea);
+    const dx = this.group.position.x - bay.x;
+    const dz = this.group.position.z - bay.z;
     return Math.hypot(dx, dz) <= 5.0;
   }
 
@@ -800,6 +842,9 @@ export class Truck extends Vehicle {
     const colorMap: Record<TruckCargoKey, number> = {
       wheat: 0xeab308,
       corn: 0xfacc15,
+      carrot: 0xf97316,
+      tomato: 0xdc2626,
+      potato: 0xa16207,
       eggs: 0xf8fafc,
       milk: 0x38bdf8,
       flour: 0xe2e8f0,

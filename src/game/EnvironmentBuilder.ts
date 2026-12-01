@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EAST_ROAD, EAST_TOWN_BAYS } from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 
 /**
@@ -25,10 +26,10 @@ export class EnvironmentBuilder {
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i);
       const vz = pos.getZ(i);
-      const inPlayZone = vx > -48 && vx < 86 && vz > -45 && vz < 28;
+      const inPlayZone = vx > -65 && vx < 130 && vz > -45 && vz < 60;
       if (!inPlayZone) {
-        const dx = Math.max(0, Math.max(-48 - vx, vx - 86));
-        const dz = Math.max(0, Math.max(-45 - vz, vz - 28));
+        const dx = Math.max(0, Math.max(-65 - vx, vx - 130));
+        const dz = Math.max(0, Math.max(-45 - vz, vz - 60));
         const edgeFactor = Math.min(1, Math.hypot(dx, dz) / 30);
         const hill =
           (Math.sin(vx * 0.09) * Math.cos(vz * 0.09) * 1.45 +
@@ -100,15 +101,15 @@ export class EnvironmentBuilder {
     addRoadStrip(26.5, -25.0, 5.2, 2.4, 0.026);
     addRoadStrip(36.5, -25.0, 4.8, 2.4, 0.026);
 
-    // South Fish Pond Lots approach aprons branching south from Main Dirt Road (z=5.5) down to pond docks (z=10)
+    // South Fish Pond access roads continue beyond the canal to the expanded pond lots.
     addRoadStrip(14.5, 8.2, 3.2, 3.6, 0.026);
     addRoadStrip(28.0, 8.2, 3.2, 3.6, 0.026);
-
+    addRoadStrip(14.5, 30.0, 3.2, 43.6, 0.026);
+    addRoadStrip(28.0, 30.0, 3.2, 43.6, 0.026);
     this.buildAsphaltHighwayAndBays(scene, maxAnisotropy, navGrid);
     this.buildSouthCanal(scene, navGrid);
     this.buildWoodenFences(scene, navGrid);
     this.buildRoadMarkers(scene, navGrid);
-    this.buildPerimeterTreesAndRocks(scene, navGrid);
 
     return groundMesh;
   }
@@ -200,11 +201,13 @@ export class EnvironmentBuilder {
     const bollardMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
     const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
 
-    // 1. Main 2-way Asphalt Highway (3 grid cells wide along z=-0.5 -> z=-2..+1, x=10..71)
-    const highwayGeo = new THREE.PlaneGeometry(61.0, 3.15);
+    // 1. Main 2-way Asphalt Highway ends before the Grand Hotel frontage.
+    const roadLength = EAST_ROAD.endX - EAST_ROAD.startX;
+    const roadCenterX = (EAST_ROAD.startX + EAST_ROAD.endX) / 2;
+    const highwayGeo = new THREE.PlaneGeometry(roadLength, 3.15);
     highwayGeo.rotateX(-Math.PI / 2);
     const highwayMesh = new THREE.Mesh(highwayGeo, highwayMat);
-    highwayMesh.position.set(40.5, 0.042, -0.5);
+    highwayMesh.position.set(roadCenterX, 0.042, EAST_ROAD.centerZ);
     highwayMesh.receiveShadow = true;
     scene.add(highwayMesh);
 
@@ -268,23 +271,39 @@ export class EnvironmentBuilder {
       scene.add(divider);
     });
 
-    // 4. Supermarket Unloading Zone (x=64.5..71.5, z=-3.2..+2.2)
-    const unloadBay = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.06, 5.4), padAsphaltMat);
-    unloadBay.position.set(68.0, 0.03, -0.5);
-    unloadBay.receiveShadow = true;
-    scene.add(unloadBay);
+    Object.values(EAST_TOWN_BAYS).forEach(({ x, z, width, depth }) => {
+      const bay = new THREE.Mesh(new THREE.BoxGeometry(width, 0.06, depth), padAsphaltMat);
+      bay.position.set(x, 0.03, z);
+      bay.receiveShadow = true;
+      scene.add(bay);
 
-    const unloadTop = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.02, 0.16), yellowPaintMat);
-    unloadTop.position.set(68.0, 0.065, -2.85);
-    const unloadBot = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.02, 0.16), yellowPaintMat);
-    unloadBot.position.set(68.0, 0.065, 1.85);
-    const unloadRight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 4.8), yellowPaintMat);
-    unloadRight.position.set(71.15, 0.065, -0.5);
-    scene.add(unloadTop, unloadBot, unloadRight);
+      const edgeZ = depth / 2;
+      const edgeX = width / 2;
+      const stripes = [
+        [width, 0.12, x, z - edgeZ],
+        [width, 0.12, x, z + edgeZ],
+        [0.12, depth, x - edgeX, z],
+        [0.12, depth, x + edgeX, z],
+      ];
+      stripes.forEach(([stripeWidth, stripeDepth, stripeX, stripeZ]) => {
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(stripeWidth, 0.02, stripeDepth),
+          yellowPaintMat,
+        );
+        stripe.position.set(stripeX, 0.065, stripeZ);
+        scene.add(stripe);
+      });
+    });
 
     [
-      [64.8, -2.85],
-      [64.8, 1.85],
+      [
+        EAST_TOWN_BAYS.supermarket.x - EAST_TOWN_BAYS.supermarket.width / 2,
+        EAST_TOWN_BAYS.supermarket.z - EAST_TOWN_BAYS.supermarket.depth / 2,
+      ],
+      [
+        EAST_TOWN_BAYS.supermarket.x - EAST_TOWN_BAYS.supermarket.width / 2,
+        EAST_TOWN_BAYS.supermarket.z + EAST_TOWN_BAYS.supermarket.depth / 2,
+      ],
     ].forEach(([bx, bz]) => {
       const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.65, 8), bollardMat);
       bollard.position.set(bx, 0.34, bz);
@@ -293,7 +312,7 @@ export class EnvironmentBuilder {
     });
 
     const unloadPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.0, 8), postMat);
-    unloadPost.position.set(64.8, 1.0, -3.55);
+    unloadPost.position.set(72.5, 1.0, -6.8);
     unloadPost.castShadow = true;
     const unloadBoard = new THREE.Mesh(
       new THREE.BoxGeometry(2.2, 0.58, 0.1),
@@ -302,7 +321,7 @@ export class EnvironmentBuilder {
         roughness: 0.45,
       }),
     );
-    unloadBoard.position.set(64.8, 2.02, -3.55);
+    unloadBoard.position.set(72.5, 2.02, -6.8);
     scene.add(unloadPost, unloadBoard);
 
     // 5. Agri-Center Green Service Delivery Truck Apron (x=47.4..51.6, z=-6.2..-1.0)
@@ -335,10 +354,17 @@ export class EnvironmentBuilder {
 
     // Register Truck-allowed asphalt cells in A* NavigationGrid
     if (navGrid) {
-      navGrid.markTruckRoadRect(40.5, -0.5, 61.0, 3.0);
+      navGrid.markTruckRoadRect(
+        roadCenterX,
+        EAST_ROAD.centerZ,
+        roadLength,
+        EAST_ROAD.width,
+      );
       navGrid.markTruckRoadRect(12.5, -0.5, 5.0, 3.0);
       navGrid.markTruckRoadRect(52.0, 2.2, 10.0, 4.4);
-      navGrid.markTruckRoadRect(68.0, -0.5, 7.0, 5.0);
+      Object.values(EAST_TOWN_BAYS).forEach(({ x, z, width, depth }) => {
+        navGrid.markTruckRoadRect(x, z, width, depth);
+      });
       navGrid.markTruckRoadRect(49.5, -3.2, 4.2, 5.8);
     }
   }
@@ -476,6 +502,17 @@ export class EnvironmentBuilder {
 
     scene.add(canalGroup);
     navGrid?.markRectObstacle(24.0, 22.8, 36.4, 4.4);
+    for (const x of [14.5, 28.0]) {
+      const bridge = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 0.16, 5.2),
+        new THREE.MeshStandardMaterial({ color: 0x8b6842, roughness: 0.86 }),
+      );
+      bridge.position.set(x, 0.16, 22.8);
+      bridge.receiveShadow = true;
+      bridge.castShadow = true;
+      scene.add(bridge);
+      navGrid?.markWalkableRect(x, 22.8, 3.4, 5.4);
+    }
   }
 
   private static buildRoadMarkers(scene: THREE.Scene, navGrid?: NavigationGrid): void {
@@ -526,9 +563,10 @@ export class EnvironmentBuilder {
     });
   }
 
-  private static buildPerimeterTreesAndRocks(
+  public static buildPerimeterTreesAndRocks(
     scene: THREE.Scene,
-    navGrid?: NavigationGrid,
+    navGrid: NavigationGrid,
+    protectedAreas: Array<[number, number, number, number]> = [],
   ): void {
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6c4628, roughness: 0.92 });
     const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x2f6e33, roughness: 0.82 });
@@ -571,7 +609,33 @@ export class EnvironmentBuilder {
     const cone1Geo = new THREE.ConeGeometry(1.45, 2.2, 7);
     const cone2Geo = new THREE.ConeGeometry(1.08, 1.8, 7);
 
-    treeSpots.forEach(([tx, tz, scale], idx) => {
+    const plotKeepOuts: Array<[number, number, number, number]> = [
+      [-6.2, 1.5, 3.2, 3.2],
+      [-2.5, 1.5, 3.2, 3.2],
+      [-6.2, 5.2, 3.2, 3.2],
+      [-2.5, 5.2, 3.2, 3.2],
+      [-6.2, -2.2, 3.2, 3.2],
+      [-2.5, -2.2, 3.2, 3.2],
+      [1.2, -2.2, 3.2, 3.2],
+      [1.2, 1.5, 3.2, 3.2],
+      [1.2, 5.2, 3.2, 3.2],
+      [-9.9, 1.5, 3.2, 3.2],
+      [-9.9, 5.2, 3.2, 3.2],
+      [-6.2, 8.9, 3.2, 3.2],
+      [-2.5, 8.9, 3.2, 3.2],
+    ];
+    plotKeepOuts.push(...protectedAreas);
+
+    treeSpots.forEach(([originalX, originalZ, scale], idx) => {
+      const position = this.findClearPosition(
+        originalX,
+        originalZ,
+        1.45 * scale,
+        navGrid,
+        plotKeepOuts,
+      );
+      if (!position) return;
+      const [tx, tz] = position;
       const tree = new THREE.Group();
       tree.position.set(tx, 0, tz);
       tree.scale.setScalar(scale);
@@ -594,7 +658,7 @@ export class EnvironmentBuilder {
       tree.add(upper);
 
       scene.add(tree);
-      navGrid?.markCircleObstacle(tx, tz, 1.05 * scale);
+      navGrid.markCircleObstacle(tx, tz, 1.05 * scale);
     });
 
     const rockGeo = new THREE.DodecahedronGeometry(0.65, 0);
@@ -610,7 +674,16 @@ export class EnvironmentBuilder {
       [27.0, -12.0, 1.0],
     ];
 
-    rockSpots.forEach(([rx, rz, rs], i) => {
+    rockSpots.forEach(([originalX, originalZ, rs], i) => {
+      const position = this.findClearPosition(
+        originalX,
+        originalZ,
+        0.9 * rs,
+        navGrid,
+        plotKeepOuts,
+      );
+      if (!position) return;
+      const [rx, rz] = position;
       const rock = new THREE.Mesh(rockGeo, rockMat);
       rock.position.set(rx, 0.3 * rs, rz);
       rock.scale.set(rs * 1.2, rs * 0.85, rs);
@@ -618,7 +691,68 @@ export class EnvironmentBuilder {
       rock.castShadow = true;
       rock.receiveShadow = true;
       scene.add(rock);
-      navGrid?.markCircleObstacle(rx, rz, 0.9 * rs);
+      navGrid.markCircleObstacle(rx, rz, 0.9 * rs);
+    });
+  }
+
+  private static findClearPosition(
+    x: number,
+    z: number,
+    radius: number,
+    navGrid: NavigationGrid,
+    plotKeepOuts: Array<[number, number, number, number]>,
+  ): [number, number] | null {
+    if (!this.checkOverlap(x, z, radius, navGrid, plotKeepOuts)) return [x, z];
+
+    for (let distance = 0.75; distance <= 18; distance += 0.75) {
+      for (let direction = 0; direction < 16; direction++) {
+        const angle = (direction / 16) * Math.PI * 2;
+        const candidateX = x + Math.cos(angle) * distance;
+        const candidateZ = z + Math.sin(angle) * distance;
+        if (
+          candidateX - radius < navGrid.minX ||
+          candidateX + radius > navGrid.maxX ||
+          candidateZ - radius < navGrid.minZ ||
+          candidateZ + radius > navGrid.maxZ
+        ) {
+          continue;
+        }
+        if (
+          !this.checkOverlap(candidateX, candidateZ, radius, navGrid, plotKeepOuts)
+        ) {
+          return [candidateX, candidateZ];
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private static checkOverlap(
+    x: number,
+    z: number,
+    radius: number,
+    navGrid: NavigationGrid,
+    plotKeepOuts: Array<[number, number, number, number]>,
+  ): boolean {
+    const keepOutRadius = radius + 2;
+    const min = navGrid.worldToGrid(x - keepOutRadius, z - keepOutRadius);
+    const max = navGrid.worldToGrid(x + keepOutRadius, z + keepOutRadius);
+
+    for (let gz = min.gz; gz <= max.gz; gz++) {
+      for (let gx = min.gx; gx <= max.gx; gx++) {
+        if (!navGrid.isCellBlocked(gx, gz) && !navGrid.isTruckCellAllowed(gx, gz)) continue;
+        const cell = navGrid.gridToWorld(gx, gz);
+        const dx = Math.max(0, Math.abs(cell.x - x) - navGrid.cellSize / 2);
+        const dz = Math.max(0, Math.abs(cell.z - z) - navGrid.cellSize / 2);
+        if (dx * dx + dz * dz < keepOutRadius * keepOutRadius) return true;
+      }
+    }
+
+    return plotKeepOuts.some(([plotX, plotZ, width, depth]) => {
+      const dx = Math.max(0, Math.abs(plotX - x) - width / 2);
+      const dz = Math.max(0, Math.abs(plotZ - z) - depth / 2);
+      return dx * dx + dz * dz < keepOutRadius * keepOutRadius;
     });
   }
 }

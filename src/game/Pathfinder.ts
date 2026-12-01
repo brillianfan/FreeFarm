@@ -12,10 +12,10 @@ interface HeapNode {
  */
 export class NavigationGrid {
   public readonly cellSize = 1;
-  public readonly minX = -52;
-  public readonly maxX = 92;
+  public readonly minX = -70;
+  public readonly maxX = 132;
   public readonly minZ = -48;
-  public readonly maxZ = 32;
+  public readonly maxZ = 62;
   public readonly cols: number;
   public readonly rows: number;
 
@@ -97,10 +97,23 @@ export class NavigationGrid {
   }
 
   public markTruckRoadRect(centerX: number, centerZ: number, width: number, depth: number): void {
-    const minG = this.worldToGrid(centerX - width / 2, centerZ - depth / 2);
-    const maxG = this.worldToGrid(centerX + width / 2, centerZ + depth / 2);
-    for (let gz = minG.gz; gz <= maxG.gz; gz++) {
-      for (let gx = minG.gx; gx <= maxG.gx; gx++) {
+    const minX = centerX - width / 2;
+    const maxX = centerX + width / 2;
+    const minZ = centerZ - depth / 2;
+    const maxZ = centerZ + depth / 2;
+    const minG = this.worldToGrid(minX, minZ);
+    const maxGx = THREE.MathUtils.clamp(
+      Math.ceil((maxX - this.minX) / this.cellSize) - 1,
+      0,
+      this.cols - 1,
+    );
+    const maxGz = THREE.MathUtils.clamp(
+      Math.ceil((maxZ - this.minZ) / this.cellSize) - 1,
+      0,
+      this.rows - 1,
+    );
+    for (let gz = minG.gz; gz <= maxGz; gz++) {
+      for (let gx = minG.gx; gx <= maxGx; gx++) {
         const idx = gz * this.cols + gx;
         this.truckAllowed[idx] = 1;
         this.blocked[idx] = 0;
