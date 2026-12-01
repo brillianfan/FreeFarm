@@ -442,7 +442,7 @@ export class GameEngine implements WorldBridge {
       );
       this.plots.push(plot);
       this.scene.add(plot.group);
-      this.navGrid.markRectObstacle(spec.x, spec.z, 3.2, 3.2);
+      this.navGrid.markWalkableRect(spec.x, spec.z, 3.2, 3.2);
     });
 
     // 1b. Six South Aquaculture Fish Pond Planning Lots (Unlocked at Farm Level 6+)

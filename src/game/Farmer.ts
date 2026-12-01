@@ -38,6 +38,8 @@ import {
 import { OverheadIconKind, OverheadLabelTone, Unit, WorldBridge } from './Unit';
 import { Truck, Vehicle } from './Vehicle';
 
+const PLOT_ARRIVAL_THRESHOLD = 0.6;
+
 export type FarmerTaskState =
   | 'idle'
   | 'movingToGround'
@@ -2167,7 +2169,7 @@ export class Farmer extends Unit {
       );
       this.moveToAStar(
         plot.position,
-        1.65,
+        PLOT_ARRIVAL_THRESHOLD,
         () => {
           const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
           this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
@@ -2261,7 +2263,7 @@ export class Farmer extends Unit {
     this.activity = 'moving';
     this.syncPropsVisibility();
 
-    this.moveToAStar(plot.position, 1.45, () => {
+    this.moveToAStar(plot.position, PLOT_ARRIVAL_THRESHOLD, () => {
       const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
       if (plot.state !== 'UNPLOWED') {
@@ -2352,7 +2354,7 @@ export class Farmer extends Unit {
 
       this.carryingSeedCrop = this.assignedCropType;
       this.taskState = 'movingToPlant';
-      this.moveToAStar(plot.position, 1.5, () => {
+      this.moveToAStar(plot.position, PLOT_ARRIVAL_THRESHOLD, () => {
         const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
         this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
         if (plot.state !== 'PLOWED') {
@@ -2389,7 +2391,7 @@ export class Farmer extends Unit {
 
     const goWaterPlot = () => {
       this.taskState = 'movingToWater';
-      this.moveToAStar(plot.position, 1.5, () => {
+      this.moveToAStar(plot.position, PLOT_ARRIVAL_THRESHOLD, () => {
         const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
         this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
         this.taskState = 'watering';
@@ -2429,7 +2431,7 @@ export class Farmer extends Unit {
   private startFertilizingStep(plot: FarmPlot, world: WorldBridge): void {
     const goFertilizePlot = () => {
       this.taskState = 'movingToFertilizer';
-      this.moveToAStar(plot.position, 1.5, () => {
+      this.moveToAStar(plot.position, PLOT_ARRIVAL_THRESHOLD, () => {
         const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
         this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
         this.taskState = 'fertilizing';
@@ -2476,7 +2478,7 @@ export class Farmer extends Unit {
       this.taskState = 'movingToHarvest';
       this.activity = 'pushing';
       const path = vehicle.computeAStarPath(world.getNavigationGrid(), this.group.position, plot.position);
-      this.moveToAStar(plot.position, 1.65, () => {
+      this.moveToAStar(plot.position, PLOT_ARRIVAL_THRESHOLD, () => {
         const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
         this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
         this.taskState = 'harvesting';
@@ -3380,7 +3382,7 @@ export class Farmer extends Unit {
     );
     this.moveToAStar(
       anchorPlot.position,
-      1.75,
+      PLOT_ARRIVAL_THRESHOLD,
       () => {
         const lookDir = new THREE.Vector3().subVectors(anchorPlot.position, this.group.position);
         this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
