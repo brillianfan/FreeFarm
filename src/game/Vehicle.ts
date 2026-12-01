@@ -1,11 +1,18 @@
 import * as THREE from 'three';
-import { EAST_TOWN_BAYS, getEastTownDeliveryBay } from './EastTownLayout';
+import {
+  BARN_LOADING_BAY,
+  EAST_TOWN_BAYS,
+  EastTownDeliveryArea,
+  getEastTownDeliveryBay,
+} from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 import {
   CropType,
   SavedVehicleData,
   TRUCK_CARGO_ITEMS,
+  TRUCK_TIER_CONFIG,
   TruckCargoKey,
+  TruckTier,
   VehicleType,
 } from './types';
 
@@ -690,10 +697,16 @@ export class HandTiller extends Vehicle {
 }
 
 /**
- * Truck (Xe tải chở hàng) - Capacity 20 unified goods, asphalt-only A* navigation,
- * customizable cab paint (when owned), and 3D stacked crate bed visuals.
+ * Truck (Xe tải chở hàng) - Supports 3 payload tiers:
+ * - light (20 hàng): standard cargo flatbed
+ * - medium (30 hàng): stretched blue flatbed
+ * - heavy (40 hàng): crimson 6-wheel heavy container truck
+ * Asphalt-only A* navigation, customizable cab paint (when owned), and 3D stacked crate visuals.
  */
 export class Truck extends Vehicle {
+  public readonly truckTier: TruckTier;
+  public assignedLane: 0 | 1 = 0;
+  public assignedContractId: string | null = null;
   private cabPaintMat!: THREE.MeshStandardMaterial;
 
   constructor(
@@ -701,21 +714,40 @@ export class Truck extends Vehicle {
     position: THREE.Vector3,
     rotationY = 0,
     isRented = false,
-    dailyRent = 0,
-    paintColor = '#2563eb',
+    dailyRent?: number,
+    paintColor?: string,
+    truckTier: TruckTier = 'light',
   ) {
+    const tierCfg = TRUCK_TIER_CONFIG[truckTier] ?? TRUCK_TIER_CONFIG.light;
     super({
       id,
       type: 'truck',
-      name: isRented ? 'Xe Tải Chở Hàng (Thuê)' : 'Xe Tải Chở Hàng',
-      capacity: 20,
+      name: isRented ? `${tierCfg.label} (Thuê)` : tierCfg.label,
+      capacity: tierCfg.capacity,
       position,
       rotationY,
       isRented,
-      dailyRent,
-      paintColor,
+      dailyRent: dailyRent ?? (isRented ? tierCfg.rentDaily : 0),
+      paintColor: paintColor ?? tierCfg.defaultPaint,
     });
+    this.truckTier = truckTier;
+    if (truckTier === 'medium') {
+      this.hitMesh.geometry.dispose();
+      this.hitMesh.geometry = new THREE.BoxGeometry(2.4, 2.4, 5.5);
+    } else if (truckTier === 'heavy') {
+      this.hitMesh.geometry.dispose();
+      this.hitMesh.geometry = new THREE.BoxGeometry(2.55, 2.75, 6.2);
+    }
     this.buildTruckMesh();
+  }
+
+  public override serialize(): SavedVehicleData {
+    return {
+      ...super.serialize(),
+      truckTier: this.truckTier,
+      assignedLane: this.assignedLane,
+      assignedContractId: this.assignedContractId,
+    };
   }
 
   public setPaintColor(hex: string): void {
@@ -726,22 +758,20 @@ export class Truck extends Vehicle {
   }
 
   public isAtLoadingBay(): boolean {
-    const dx = this.group.position.x - 12.5;
-    const dz = this.group.position.z - -0.5;
-    return Math.hypot(dx, dz) <= 4.8;
+    const dx = Math.abs(this.group.position.x - BARN_LOADING_BAY.x);
+    const dz = Math.abs(this.group.position.z - BARN_LOADING_BAY.z);
+    return dx <= BARN_LOADING_BAY.width * 0.5 + 1.4 && dz <= BARN_LOADING_BAY.depth * 0.5 + 1.4;
   }
 
   public isAtUnloadingZone(): boolean {
     return this.isAtDeliveryZone('supermarket');
   }
 
-  public isAtDeliveryZone(
-    targetArea: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area' | 'seafood_plant',
-  ): boolean {
+  public isAtDeliveryZone(targetArea: EastTownDeliveryArea): boolean {
     const bay = getEastTownDeliveryBay(targetArea);
-    const dx = this.group.position.x - bay.x;
-    const dz = this.group.position.z - bay.z;
-    return Math.hypot(dx, dz) <= 5.0;
+    const dx = Math.abs(this.group.position.x - bay.x);
+    const dz = Math.abs(this.group.position.z - bay.z);
+    return dx <= bay.width * 0.5 + 1.4 && dz <= bay.depth * 0.5 + 1.4;
   }
 
   public getPendingLoadTotal(): number {
@@ -822,10 +852,14 @@ export class Truck extends Vehicle {
     truckCargo?: Partial<Record<TruckCargoKey, number>>,
     pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>,
     paintColor?: string,
+    assignedLane?: 0 | 1,
+    assignedContractId?: string | null,
   ): void {
     if (paintColor) {
       this.setPaintColor(paintColor);
     }
+    this.assignedLane = assignedLane === 1 ? 1 : 0;
+    this.assignedContractId = assignedContractId ?? null;
     for (const def of TRUCK_CARGO_ITEMS) {
       this.truckCargo[def.key] = Math.max(0, Math.floor(truckCargo?.[def.key] ?? 0));
       this.pendingLoadOrder[def.key] = Math.max(0, Math.floor(pendingLoadOrder?.[def.key] ?? 0));
@@ -855,7 +889,12 @@ export class Truck extends Vehicle {
     };
     const woodStrapMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 });
 
-    // 20 slots cleanly stacked on truck flatbed: 2 columns x 5 rows x 2 layers
+    const rowsPerLayer =
+      this.truckTier === 'heavy' ? 7 : this.truckTier === 'medium' ? 6 : 5;
+    const perLayer = rowsPerLayer * 2;
+    const rowSpacing = this.truckTier === 'heavy' ? 0.52 : this.truckTier === 'medium' ? 0.53 : 0.52;
+    const startZ = this.truckTier === 'heavy' ? 0.16 : this.truckTier === 'medium' ? 0.1 : 0.05;
+
     let idx = 0;
     for (const def of TRUCK_CARGO_ITEMS) {
       const count = this.truckCargo[def.key] ?? 0;
@@ -864,23 +903,23 @@ export class Truck extends Vehicle {
         roughness: 0.62,
         metalness: def.key === 'milk' ? 0.35 : 0.06,
       });
-      for (let i = 0; i < count && idx < 20; i++) {
-        const layer = Math.floor(idx / 10); // 0 or 1
-        const inLayer = idx % 10;
-        const row = Math.floor(inLayer / 2); // 0..4
-        const col = inLayer % 2; // 0..1
+      for (let i = 0; i < count && idx < this.capacity; i++) {
+        const layer = Math.floor(idx / perLayer);
+        const inLayer = idx % perLayer;
+        const row = Math.floor(inLayer / 2);
+        const col = inLayer % 2;
 
         const px = (col - 0.5) * 0.72;
-        const py = 1.06 + layer * 0.44;
-        const pz = 0.05 - row * 0.52;
+        const py = 1.06 + layer * 0.42;
+        const pz = startZ - row * rowSpacing;
 
-        const crate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.38, 0.44), crateMat);
+        const crate = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.36, 0.43), crateMat);
         crate.position.set(px, py, pz);
         crate.castShadow = true;
         crate.receiveShadow = true;
         this.cargoVisuals.add(crate);
 
-        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.06, 0.46), woodStrapMat);
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.055, 0.45), woodStrapMat);
         strap.position.set(px, py + 0.04, pz);
         this.cargoVisuals.add(strap);
 
@@ -905,7 +944,11 @@ export class Truck extends Vehicle {
       opacity: 0.48,
     });
     const bedWoodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.82 });
-    const bedRailMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.55 });
+    const bedRailMat = new THREE.MeshStandardMaterial({
+      color: this.truckTier === 'heavy' ? 0x7f1d1d : this.truckTier === 'medium' ? 0x1d4ed8 : 0x475569,
+      roughness: 0.48,
+      metalness: 0.48,
+    });
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
     const headLightMat = new THREE.MeshStandardMaterial({
       color: 0xfef08a,
@@ -915,17 +958,24 @@ export class Truck extends Vehicle {
     });
     const tailLightMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35 });
 
+    const bedLen = this.truckTier === 'heavy' ? 4.05 : this.truckTier === 'medium' ? 3.5 : 2.75;
+    const bedCenterZ = 0.5 - bedLen / 2;
+    const rearEdgeZ = 0.5 - bedLen;
+    const chassisLen = bedLen + 1.58;
+    const chassisCenterZ = 2.02 - chassisLen / 2;
+    const bedWidth = this.truckTier === 'heavy' ? 1.98 : 1.88;
+
     // 1. Heavy steel chassis frame
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.24, 4.3), chassisMat);
-    chassis.position.set(0, 0.46, -0.1);
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.24, chassisLen), chassisMat);
+    chassis.position.set(0, 0.46, chassisCenterZ);
     chassis.castShadow = true;
     this.group.add(chassis);
 
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.26, 0.22), chromeMat);
     frontBumper.position.set(0, 0.44, 2.08);
     frontBumper.castShadow = true;
-    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.22, 0.2), chassisMat);
-    rearBumper.position.set(0, 0.44, -2.26);
+    const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(bedWidth - 0.02, 0.22, 0.2), chassisMat);
+    rearBumper.position.set(0, 0.44, rearEdgeZ - 0.04);
     this.group.add(frontBumper, rearBumper);
 
     // 2. Sculpted Cab (+Z front)
@@ -939,6 +989,13 @@ export class Truck extends Vehicle {
     cabRoof.position.set(0, 2.18, 1.18);
     cabRoof.castShadow = true;
     this.group.add(cabRoof);
+
+    if (this.truckTier === 'heavy') {
+      const aeroFairing = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.34, 0.85), this.cabPaintMat);
+      aeroFairing.position.set(0, 2.4, 1.02);
+      aeroFairing.castShadow = true;
+      this.group.add(aeroFairing);
+    }
 
     // Cab pillars & semi-transparent windshield so Driver is visible
     [
@@ -960,7 +1017,7 @@ export class Truck extends Vehicle {
     windshield.position.set(0, 1.82, 1.84);
     this.group.add(windshield);
 
-    // Front radiator grille, headlights & amber cab lights
+    // Front radiator grille, headlights & cab mirrors
     const grille = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.56, 0.08), chromeMat);
     grille.position.set(0, 0.96, 1.96);
     this.group.add(grille);
@@ -971,39 +1028,74 @@ export class Truck extends Vehicle {
       const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 0.16), chassisMat);
       mirror.position.set(lx > 0 ? 0.98 : -0.98, 1.66, 1.62);
       const tail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), tailLightMat);
-      tail.position.set(lx, 0.64, -2.22);
+      tail.position.set(lx, 0.64, rearEdgeZ);
       this.group.add(head, mirror, tail);
     });
 
-    // Vertical chrome exhaust pipe
-    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 1.65, 8), chromeMat);
-    exhaust.position.set(0.86, 1.58, 0.54);
-    exhaust.castShadow = true;
-    this.group.add(exhaust);
+    // Vertical chrome exhaust pipes (twin stacks on heavy truck)
+    const exhaustRight = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 1.65, 8), chromeMat);
+    exhaustRight.position.set(0.86, 1.58, 0.54);
+    exhaustRight.castShadow = true;
+    this.group.add(exhaustRight);
+    if (this.truckTier === 'heavy') {
+      const exhaustLeft = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 1.65, 8), chromeMat);
+      exhaustLeft.position.set(-0.86, 1.58, 0.54);
+      exhaustLeft.castShadow = true;
+      this.group.add(exhaustLeft);
+    }
 
-    // 3. Open-Slatted Cargo Bed (-Z rear) so 3D stacked crates shine
-    const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.16, 2.75), bedWoodMat);
-    bedFloor.position.set(0, 0.78, -0.88);
+    // 3. Cargo Bed / Heavy Container (-Z rear)
+    const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(bedWidth, 0.16, bedLen), bedWoodMat);
+    bedFloor.position.set(0, 0.78, bedCenterZ);
     bedFloor.castShadow = true;
     bedFloor.receiveShadow = true;
     this.group.add(bedFloor);
 
-    const bedFrontWall = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.74, 0.12), bedRailMat);
-    bedFrontWall.position.set(0, 1.22, 0.44);
+    const wallHeight = this.truckTier === 'heavy' ? 1.18 : 0.48;
+    const frontHeight = this.truckTier === 'heavy' ? 1.28 : 0.74;
+    const bedFrontWall = new THREE.Mesh(
+      new THREE.BoxGeometry(bedWidth - 0.02, frontHeight, 0.12),
+      bedRailMat,
+    );
+    bedFrontWall.position.set(0, 0.86 + frontHeight / 2, 0.44);
     bedFrontWall.castShadow = true;
-    const bedTailgate = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.52, 0.1), bedRailMat);
-    bedTailgate.position.set(0, 1.1, -2.21);
+    const bedTailgate = new THREE.Mesh(new THREE.BoxGeometry(bedWidth - 0.02, 0.52, 0.1), bedRailMat);
+    bedTailgate.position.set(0, 1.1, rearEdgeZ + 0.04);
     bedTailgate.castShadow = true;
     this.group.add(bedFrontWall, bedTailgate);
 
-    [-0.9, 0.9].forEach((sx) => {
-      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 2.72), bedRailMat);
-      sideRail.position.set(sx, 1.06, -0.88);
+    const sideX = bedWidth / 2 - 0.04;
+    [-sideX, sideX].forEach((sx) => {
+      const sideRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, wallHeight, bedLen - 0.04),
+        bedRailMat,
+      );
+      sideRail.position.set(sx, 0.86 + wallHeight / 2, bedCenterZ);
       sideRail.castShadow = true;
       this.group.add(sideRail);
+
+      if (this.truckTier === 'heavy') {
+        for (let r = 0; r < 5; r++) {
+          const rib = new THREE.Mesh(
+            new THREE.BoxGeometry(0.11, wallHeight + 0.06, 0.09),
+            chromeMat,
+          );
+          rib.position.set(sx, 0.86 + wallHeight / 2, bedCenterZ - 1.55 + r * 0.78);
+          this.group.add(rib);
+        }
+      }
     });
 
-    // 4. Six Heavy Truck Wheels (Front 2 + Dual Rear 4)
+    if (this.truckTier === 'heavy') {
+      // Top container crossbars leaving cargo crates clearly visible from above
+      [-0.4, -1.6, -2.8].forEach((rz) => {
+        const crossbar = new THREE.Mesh(new THREE.BoxGeometry(bedWidth, 0.08, 0.12), chromeMat);
+        crossbar.position.set(0, 2.08, rz);
+        this.group.add(crossbar);
+      });
+    }
+
+    // 4. Heavy Truck Wheels (Front 2 + Rear Axles)
     const addTruckWheel = (wx: number, wy: number, wz: number) => {
       const wg = new THREE.Group();
       wg.position.set(wx, wy, wz);
@@ -1019,9 +1111,11 @@ export class Truck extends Vehicle {
 
     addTruckWheel(-0.84, 0.38, 1.25);
     addTruckWheel(0.84, 0.38, 1.25);
-    addTruckWheel(-0.84, 0.38, -0.65);
-    addTruckWheel(0.84, 0.38, -0.65);
-    addTruckWheel(-0.84, 0.38, -1.65);
-    addTruckWheel(0.84, 0.38, -1.65);
+    const rearAxle1Z = this.truckTier === 'heavy' ? -1.4 : this.truckTier === 'medium' ? -1.05 : -0.65;
+    const rearAxle2Z = rearEdgeZ + 0.62;
+    addTruckWheel(-0.84, 0.38, rearAxle1Z);
+    addTruckWheel(0.84, 0.38, rearAxle1Z);
+    addTruckWheel(-0.84, 0.38, rearAxle2Z);
+    addTruckWheel(0.84, 0.38, rearAxle2Z);
   }
 }

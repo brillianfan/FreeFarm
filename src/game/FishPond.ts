@@ -2,13 +2,16 @@ import * as THREE from 'three';
 import { NavigationGrid } from './Pathfinder';
 import {
   FISH_CONFIG,
+  FISH_FEED_INTERVAL,
   FISH_LOT_BUY_PRICE,
   FISH_LOT_RENT_DAILY,
   FISH_POND_DIG_COST,
   FISH_POND_REQUIRED_LEVEL,
   FishSpecies,
   LandExpansionStatus,
+  MAX_FISH_FEEDINGS,
   MAX_FISH_PER_POND,
+  PondStage,
   SavedFishPondData,
 } from './types';
 
@@ -39,7 +42,7 @@ function createPondSignTexture(
   return tex;
 }
 
-function createPondIconTexture(kind: 'feed' | 'harvest' | 'lock'): THREE.CanvasTexture {
+function createPondIconTexture(kind: 'clean' | 'stock' | 'feed' | 'harvest' | 'lock'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 160;
   canvas.height = 160;
@@ -48,17 +51,48 @@ function createPondIconTexture(kind: 'feed' | 'harvest' | 'lock'): THREE.CanvasT
   ctx.beginPath();
   ctx.arc(80, 80, 64, 0, Math.PI * 2);
   ctx.fillStyle =
-    kind === 'feed'
-      ? 'rgba(120, 53, 15, 0.94)'
-      : kind === 'harvest'
-        ? 'rgba(8, 47, 73, 0.95)'
-        : 'rgba(15, 23, 42, 0.94)';
+    kind === 'clean'
+      ? 'rgba(113, 63, 18, 0.95)'
+      : kind === 'stock'
+        ? 'rgba(13, 148, 136, 0.95)'
+        : kind === 'feed'
+          ? 'rgba(120, 53, 15, 0.94)'
+          : kind === 'harvest'
+            ? 'rgba(8, 47, 73, 0.95)'
+            : 'rgba(15, 23, 42, 0.94)';
   ctx.fill();
   ctx.lineWidth = 7;
-  ctx.strokeStyle = kind === 'feed' ? '#facc15' : kind === 'harvest' ? '#38bdf8' : '#f59e0b';
+  ctx.strokeStyle =
+    kind === 'clean'
+      ? '#d97706'
+      : kind === 'stock'
+        ? '#5eead4'
+        : kind === 'feed'
+          ? '#facc15'
+          : kind === 'harvest'
+            ? '#38bdf8'
+            : '#f59e0b';
   ctx.stroke();
 
-  if (kind === 'feed') {
+  if (kind === 'clean') {
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('VỆ SINH', 80, 68);
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('AO ĐỤC', 80, 98);
+  } else if (kind === 'stock') {
+    ctx.fillStyle = '#ccfbf1';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('THẢ CÁ', 80, 68);
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillStyle = '#5eead4';
+    ctx.fillText('GIỐNG', 80, 98);
+  } else if (kind === 'feed') {
     ctx.fillStyle = '#d97706';
     ctx.beginPath();
     ctx.roundRect(46, 56, 68, 56, 12);
@@ -104,10 +138,15 @@ interface SwimmingFish {
   radiusZ: number;
 }
 
+const FEED_STAGE_SCALES = [0.48, 0.66, 0.82, 0.96, 1.12] as const;
+
 /**
  * FishPond - South-zone aquaculture planning lot (9.6 x 7.4) near the canal.
- * Unlocks at Farm Level 6+. Boss Rents/Buys lot, Digs Pond, selects Cá Tra / Cá Chép,
- * feeds with Cám (chickenFeedBags), and harvests fresh fish (+12 EXP/fish).
+ * Unlocks at Farm Level 6+. Implements realistic 4-stage pipeline:
+ * 1. Clean Pond (6s) -> murky brownish water turns azure clear
+ * 2. Stock Fish Fry -> small fry released into pond
+ * 3. Feed 4 times (every 60s across 240s) -> fish cluster at North pier & grow in 3D scale
+ * 4. Harvest Fish -> pond resets to dirty state for next cycle
  */
 export class FishPond {
   public readonly id: string;
@@ -122,6 +161,9 @@ export class FishPond {
   public status: LandExpansionStatus = 'locked';
   public priceTier: number | null = null;
   public isDug = false;
+  public pondStage: PondStage = 'needs_clean';
+  public waterDirty = true;
+  public feedCount = 0;
   public progressionLocked = true;
   public species: FishSpecies = 'pangasius';
   public fishCount = 0;
@@ -130,10 +172,12 @@ export class FishPond {
   public growthTimer = 0;
   public assignedFarmerId: string | null = null;
   public selected = false;
+  private feedingClusterTimer = 0;
 
   private plannedGroup: THREE.Group;
   private pondGroup: THREE.Group;
   private waterMesh!: THREE.Mesh;
+  private waterMat!: THREE.MeshStandardMaterial;
   private aeratorPaddle!: THREE.Group;
   private rippleRings: THREE.Mesh[] = [];
   private fishes: SwimmingFish[] = [];
@@ -142,6 +186,8 @@ export class FishPond {
   private signMesh!: THREE.Mesh;
   private emptySignMesh!: THREE.Mesh;
   private emptyPadGroup: THREE.Group;
+  private cleanTex: THREE.CanvasTexture;
+  private stockTex: THREE.CanvasTexture;
   private feedTex: THREE.CanvasTexture;
   private harvestTex: THREE.CanvasTexture;
   private lockTex: THREE.CanvasTexture;
@@ -162,6 +208,8 @@ export class FishPond {
     this.pondGroup = new THREE.Group();
     this.group.add(this.plannedGroup, this.emptyPadGroup, this.pondGroup);
 
+    this.cleanTex = createPondIconTexture('clean');
+    this.stockTex = createPondIconTexture('stock');
     this.feedTex = createPondIconTexture('feed');
     this.harvestTex = createPondIconTexture('harvest');
     this.lockTex = createPondIconTexture('lock');
@@ -288,10 +336,10 @@ export class FishPond {
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0x788291, roughness: 0.88 });
     const earthMat = new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.94 });
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x855a36, roughness: 0.85 });
-    const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x0284c7,
-      roughness: 0.14,
-      metalness: 0.16,
+    this.waterMat = new THREE.MeshStandardMaterial({
+      color: 0x6e6242,
+      roughness: 0.18,
+      metalness: 0.14,
       transparent: true,
       opacity: 0.88,
     });
@@ -318,7 +366,7 @@ export class FishPond {
     basinFloor.position.y = 0.02;
     this.pondGroup.add(basinFloor);
 
-    this.waterMesh = new THREE.Mesh(new THREE.BoxGeometry(waterW, 0.12, waterD), waterMat);
+    this.waterMesh = new THREE.Mesh(new THREE.BoxGeometry(waterW, 0.12, waterD), this.waterMat);
     this.waterMesh.position.y = 0.14;
     this.waterMesh.receiveShadow = true;
     this.pondGroup.add(this.waterMesh);
@@ -386,6 +434,16 @@ export class FishPond {
     return g;
   }
 
+  private syncFishScale(): void {
+    const stageIdx = Math.max(0, Math.min(FEED_STAGE_SCALES.length - 1, this.feedCount));
+    const scale = this.readyToHarvest
+      ? FEED_STAGE_SCALES[FEED_STAGE_SCALES.length - 1]
+      : FEED_STAGE_SCALES[stageIdx];
+    for (const f of this.fishes) {
+      f.group.scale.setScalar(scale);
+    }
+  }
+
   private syncFishMeshes(): void {
     const targetCount = this.isDug ? this.fishCount : 0;
     while (this.fishes.length > targetCount) {
@@ -404,6 +462,7 @@ export class FishPond {
         radiusZ: 0.8 + Math.random() * 1.3,
       });
     }
+    this.syncFishScale();
   }
 
   public setProgressionLocked(locked: boolean): void {
@@ -417,10 +476,14 @@ export class FishPond {
     this.priceTier = status === 'locked' ? null : priceTier ?? this.priceTier;
     if (status === 'locked') {
       this.isDug = false;
+      this.pondStage = 'needs_clean';
+      this.waterDirty = true;
+      this.feedCount = 0;
       this.fishCount = 0;
       this.needsFeed = false;
       this.readyToHarvest = false;
       this.growthTimer = 0;
+      this.feedingClusterTimer = 0;
       this.assignedFarmerId = null;
     }
     this.syncFishMeshes();
@@ -430,13 +493,34 @@ export class FishPond {
   public digPond(): boolean {
     if (this.progressionLocked || this.status === 'locked' || this.isDug) return false;
     this.isDug = true;
+    this.pondStage = 'needs_clean';
+    this.waterDirty = true;
+    this.feedCount = 0;
+    this.needsFeed = false;
+    this.readyToHarvest = false;
+    this.growthTimer = 0;
+    this.syncVisuals();
+    return true;
+  }
+
+  public cleanPond(): boolean {
+    if (this.progressionLocked || this.status === 'locked' || !this.isDug || !this.waterDirty) {
+      return false;
+    }
+    this.waterDirty = false;
+    this.pondStage =
+      this.fishCount > 0
+        ? this.readyToHarvest
+          ? 'ready_to_harvest'
+          : 'growing'
+        : 'ready_to_stock';
     this.syncVisuals();
     return true;
   }
 
   public setSpecies(species: FishSpecies): boolean {
     if (this.species === species) return true;
-    if (this.fishCount > 0) return false; // Must harvest/empty pond before switching fish species
+    if (this.fishCount > 0) return false;
     this.species = species;
     this.syncVisuals();
     return true;
@@ -444,13 +528,16 @@ export class FishPond {
 
   public addFish(qty = 1): number {
     if (this.progressionLocked || this.status === 'locked' || !this.isDug) return 0;
+    if (this.waterDirty || this.pondStage === 'needs_clean') return 0;
     const room = MAX_FISH_PER_POND - this.fishCount;
     const added = Math.max(0, Math.min(room, qty));
     if (added <= 0) return 0;
     const wasEmpty = this.fishCount === 0;
     this.fishCount += added;
     if (wasEmpty) {
-      this.needsFeed = true;
+      this.pondStage = 'growing';
+      this.feedCount = 0;
+      this.needsFeed = false;
       this.readyToHarvest = false;
       this.growthTimer = 0;
     }
@@ -459,9 +546,26 @@ export class FishPond {
     return added;
   }
 
+  public stockFish(species: FishSpecies, qty: number): number {
+    if (this.fishCount === 0) {
+      this.species = species;
+    }
+    return this.addFish(qty);
+  }
+
   public feedFish(): void {
     if (!this.isDug || this.fishCount <= 0) return;
     this.needsFeed = false;
+    this.feedCount = Math.min(MAX_FISH_FEEDINGS, this.feedCount + 1);
+    this.feedingClusterTimer = 5.0;
+    const dur = FISH_CONFIG[this.species].growDuration;
+    if (this.feedCount >= MAX_FISH_FEEDINGS && this.growthTimer >= dur - 0.05) {
+      this.readyToHarvest = true;
+      this.pondStage = 'ready_to_harvest';
+    } else {
+      this.pondStage = 'growing';
+    }
+    this.syncFishScale();
     this.syncVisuals();
   }
 
@@ -475,6 +579,10 @@ export class FishPond {
     this.readyToHarvest = false;
     this.needsFeed = false;
     this.growthTimer = 0;
+    this.feedCount = 0;
+    this.feedingClusterTimer = 0;
+    this.waterDirty = true;
+    this.pondStage = 'needs_clean';
     this.syncFishMeshes();
     this.syncVisuals();
     return { species, count };
@@ -485,9 +593,28 @@ export class FishPond {
     this.emptyPadGroup.visible = this.status !== 'locked' && !this.isDug;
     this.pondGroup.visible = this.status !== 'locked' && this.isDug;
 
+    if (this.waterMat) {
+      if (this.waterDirty || this.pondStage === 'needs_clean') {
+        this.waterMat.color.setHex(0x6e6242);
+        this.waterMat.opacity = 0.92;
+      } else {
+        this.waterMat.color.setHex(0x0284c7);
+        this.waterMat.opacity = 0.88;
+      }
+      this.waterMat.needsUpdate = true;
+    }
+
     const mat = this.statusSprite.material as THREE.SpriteMaterial;
     if (this.progressionLocked) {
       mat.map = this.lockTex;
+      mat.needsUpdate = true;
+      this.statusSprite.visible = true;
+    } else if (this.isDug && (this.waterDirty || this.pondStage === 'needs_clean')) {
+      mat.map = this.cleanTex;
+      mat.needsUpdate = true;
+      this.statusSprite.visible = true;
+    } else if (this.isDug && this.fishCount <= 0 && this.pondStage === 'ready_to_stock') {
+      mat.map = this.stockTex;
       mat.needsUpdate = true;
       this.statusSprite.visible = true;
     } else if (this.isDug && this.fishCount > 0 && this.needsFeed) {
@@ -514,17 +641,20 @@ export class FishPond {
       return `Đã có mặt bằng — Cần Đào Ao Cá (${FISH_POND_DIG_COST}V)`;
     }
     const cfg = FISH_CONFIG[this.species];
+    if (this.waterDirty || this.pondStage === 'needs_clean') {
+      return `Cần vệ sinh ao (${cfg.label}) trước khi thả cá giống`;
+    }
     if (this.fishCount <= 0) {
-      return `Ao trống (${cfg.label}) — Thả cá giống tại bảng điều khiển`;
+      return `Sẵn sàng thả giống (${cfg.label}) — Chờ thả cá vào ao`;
+    }
+    if (this.readyToHarvest || this.pondStage === 'ready_to_harvest') {
+      return `Sẵn sàng thu hoạch (${this.fishCount} ${cfg.label} · +${this.fishCount * cfg.expPerFish} EXP)`;
     }
     if (this.needsFeed) {
-      return `Đang nuôi ${this.fishCount} ${cfg.label} — Cần cho ăn Cám`;
-    }
-    if (this.readyToHarvest) {
-      return `${this.fishCount} ${cfg.label} trưởng thành — Chờ thu hoạch (+${this.fishCount * cfg.expPerFish} EXP)`;
+      return `Đang nuôi ${this.fishCount} ${cfg.label} — Cần cho ăn Cám (Đợt ${this.feedCount + 1}/${MAX_FISH_FEEDINGS})`;
     }
     const rem = Math.max(0, Math.ceil(cfg.growDuration - this.growthTimer));
-    return `Đang lớn (${this.fishCount} ${cfg.label}): ${rem}s`;
+    return `Đang nuôi (${this.fishCount} ${cfg.label}) · Đã cho ăn ${this.feedCount}/${MAX_FISH_FEEDINGS} lần (còn ${rem}s)`;
   }
 
   public setSelected(selected: boolean): void {
@@ -537,14 +667,14 @@ export class FishPond {
   public setHovered(hovered: boolean): void {
     if (this.selected) return;
     const mat = this.highlightMesh.material as THREE.MeshBasicMaterial;
-    mat.color.setHex(this.readyToHarvest ? 0xfacc15 : 0x38bdf8);
+    mat.color.setHex(this.readyToHarvest ? 0xfacc15 : this.waterDirty ? 0xd97706 : 0x38bdf8);
     mat.opacity = hovered ? 0.65 : 0;
   }
 
   public syncNavGrid(navGrid: NavigationGrid): void {
     if (this.isDug || this.status === 'locked') {
       navGrid.markRectObstacle(this.center.x, this.center.z, this.width - 0.3, this.depth - 0.3);
-      navGrid.markWalkableRect(this.interactPoint.x, this.interactPoint.z, 2.8, 2.2);
+      navGrid.markWalkableRect(this.center.x, this.center.z - 4.0, 3.6, 2.8);
     } else {
       navGrid.markWalkableRect(this.center.x, this.center.z, this.width, this.depth);
     }
@@ -558,7 +688,7 @@ export class FishPond {
 
     if (!this.isDug) return;
 
-    this.aeratorPaddle.rotation.z -= delta * 3.8;
+    this.aeratorPaddle.rotation.z -= delta * (this.waterDirty ? 1.2 : 3.8);
     for (let i = 0; i < this.rippleRings.length; i++) {
       const r = this.rippleRings[i];
       const phase = (this.animTime * 0.75 + i * 0.5) % 1;
@@ -567,12 +697,21 @@ export class FishPond {
       (r.material as THREE.MeshBasicMaterial).opacity = (1 - phase) * 0.45;
     }
 
-    for (const f of this.fishes) {
-      f.angle += delta * f.speed;
-      const nx = Math.cos(f.angle) * f.radiusX;
-      const nz = Math.sin(f.angle) * f.radiusZ;
-      const dx = -Math.sin(f.angle) * f.radiusX;
-      const dz = Math.cos(f.angle) * f.radiusZ;
+    if (this.feedingClusterTimer > 0) {
+      this.feedingClusterTimer = Math.max(0, this.feedingClusterTimer - delta);
+    }
+    const clustering = this.feedingClusterTimer > 0;
+
+    for (let i = 0; i < this.fishes.length; i++) {
+      const f = this.fishes[i];
+      f.angle += delta * f.speed * (clustering ? 2.1 : 1.0);
+      const rx = clustering ? 0.45 + (i % 3) * 0.35 : f.radiusX;
+      const rz = clustering ? 0.35 + (i % 2) * 0.25 : f.radiusZ;
+      const offsetZ = clustering ? -2.15 : 0;
+      const nx = Math.cos(f.angle) * rx;
+      const nz = offsetZ + Math.sin(f.angle) * rz;
+      const dx = -Math.sin(f.angle) * rx;
+      const dz = Math.cos(f.angle) * rz;
       f.group.position.set(nx, 0.15, nz);
       f.group.rotation.y = Math.atan2(dx, dz);
     }
@@ -580,15 +719,24 @@ export class FishPond {
     if (
       !this.progressionLocked &&
       this.status !== 'locked' &&
+      !this.waterDirty &&
       this.fishCount > 0 &&
       !this.needsFeed &&
       !this.readyToHarvest
     ) {
       const dur = FISH_CONFIG[this.species].growDuration;
-      this.growthTimer = Math.min(dur, this.growthTimer + delta);
-      if (this.growthTimer >= dur - 0.01) {
-        this.readyToHarvest = true;
-        this.syncVisuals();
+      const nextTrigger = Math.min(dur, (this.feedCount + 1) * FISH_FEED_INTERVAL);
+      this.growthTimer = Math.min(nextTrigger, this.growthTimer + delta);
+      if (this.growthTimer >= nextTrigger - 0.01) {
+        if (this.feedCount < MAX_FISH_FEEDINGS) {
+          this.needsFeed = true;
+          this.syncVisuals();
+        } else {
+          this.readyToHarvest = true;
+          this.pondStage = 'ready_to_harvest';
+          this.syncFishScale();
+          this.syncVisuals();
+        }
       }
     }
   }
@@ -599,6 +747,9 @@ export class FishPond {
       status: this.status,
       priceTier: this.priceTier ?? undefined,
       isDug: this.isDug,
+      pondStage: this.pondStage,
+      waterDirty: this.waterDirty,
+      feedCount: this.feedCount,
       species: this.species,
       fishCount: this.fishCount,
       needsFeed: this.needsFeed,
@@ -618,6 +769,27 @@ export class FishPond {
     this.readyToHarvest = Boolean(data.readyToHarvest);
     this.growthTimer = data.growthTimer ?? 0;
     this.assignedFarmerId = data.assignedFarmerId ?? null;
+
+    if (data.pondStage) {
+      this.pondStage = data.pondStage;
+    } else if (!this.isDug) {
+      this.pondStage = 'needs_clean';
+    } else if (this.readyToHarvest) {
+      this.pondStage = 'ready_to_harvest';
+    } else if (this.fishCount > 0) {
+      this.pondStage = 'growing';
+    } else {
+      this.pondStage = 'ready_to_stock';
+    }
+    this.waterDirty =
+      typeof data.waterDirty === 'boolean' ? data.waterDirty : this.pondStage === 'needs_clean';
+    this.feedCount =
+      typeof data.feedCount === 'number'
+        ? Math.max(0, Math.min(MAX_FISH_FEEDINGS, data.feedCount))
+        : this.readyToHarvest
+          ? MAX_FISH_FEEDINGS
+          : Math.min(MAX_FISH_FEEDINGS - 1, Math.floor(this.growthTimer / FISH_FEED_INTERVAL));
+
     this.syncFishMeshes();
     this.syncVisuals();
   }
@@ -626,6 +798,10 @@ export class FishPond {
     this.status = 'locked';
     this.priceTier = null;
     this.isDug = false;
+    this.pondStage = 'needs_clean';
+    this.waterDirty = true;
+    this.feedCount = 0;
+    this.feedingClusterTimer = 0;
     this.species = 'pangasius';
     this.fishCount = 0;
     this.needsFeed = false;
@@ -638,3 +814,4 @@ export class FishPond {
     this.setHovered(false);
   }
 }
+

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EAST_TOWN_BAYS } from './EastTownLayout';
+import { BARN_LOADING_BAY, EAST_TOWN_BAYS } from './EastTownLayout';
 import { Building } from './Building';
 import { FarmPlot } from './FarmPlot';
 import { FishPond } from './FishPond';
@@ -22,6 +22,7 @@ import {
   MANAGER_ZONE_LABELS,
   ManagerZone,
   MarketSellItemKey,
+  MAX_FISH_PER_POND,
   MAX_UNIT_LEVEL,
   PenType,
   PROCESSING_RECIPES,
@@ -100,13 +101,22 @@ export type FarmerTaskState =
   | 'collectingPen'
   | 'deliveringProductToBarn'
   | 'waitingFishPond'
+  | 'fetchingPondCleanTool'
+  | 'movingToCleanPond'
+  | 'cleaningPond'
+  | 'fetchingFishFry'
+  | 'waitingFishFry'
+  | 'movingToStockPond'
+  | 'stockingPond'
   | 'fetchingFishFeed'
   | 'waitingFishFeed'
   | 'movingToFeedPond'
   | 'feedingPond'
+  | 'fetchingFishWheelbarrow'
   | 'movingToHarvestPond'
   | 'harvestingPond'
   | 'deliveringFishToBarn'
+  | 'returningFishWheelbarrow'
   | 'fetchingProcInputs'
   | 'waitingProcInputs'
   | 'movingToProcessor'
@@ -270,6 +280,9 @@ export class Farmer extends Unit {
   public carryingFishFeed = false;
   public carryingFishSpecies: FishSpecies | null = null;
   public carryingFishCount = 0;
+  public holdingPondCleanTool = false;
+  public carryingFrySpecies: FishSpecies | null = null;
+  public carryingFryCount = 0;
   public carryingSeedCrop: CropType | null = null;
   public holdingShovel = false;
   public holdingHoe = false;
@@ -771,7 +784,8 @@ export class Farmer extends Unit {
     this.flourBagMesh.visible = showProcFlour;
     this.breadTrayMesh.visible = showProcBread;
     this.cheeseWheelMesh.visible = showProcCheese;
-    this.fishBucketMesh.visible = freeHands && this.carryingFishCount > 0;
+    this.fishBucketMesh.visible =
+      freeHands && (this.carryingFishCount > 0 || this.carryingFryCount > 0);
     this.carryingCrateMesh.visible =
       freeHands &&
       (this.carryingTruckLoad !== null ||
@@ -805,6 +819,7 @@ export class Farmer extends Unit {
       this.taskState === 'waitingFertilizer' ||
       this.taskState === 'waitingPenFeed' ||
       this.taskState === 'waitingFishFeed' ||
+      this.taskState === 'waitingFishFry' ||
       this.taskState === 'waitingProcInputs' ||
       this.taskState === 'waitingCan' ||
       this.taskState === 'waitingPenCan' ||
@@ -822,7 +837,10 @@ export class Farmer extends Unit {
       this.taskState === 'movingToWaterPen' ||
       this.taskState === 'wateringPen' ||
       this.taskState === 'fetchingCan' ||
-      this.taskState === 'fetchingPenCan'
+      this.taskState === 'fetchingPenCan' ||
+      this.taskState === 'fetchingFishFry' ||
+      this.taskState === 'movingToStockPond' ||
+      this.taskState === 'stockingPond'
     ) {
       return { iconKind: 'water', tone: 'water' };
     }
@@ -838,6 +856,9 @@ export class Farmer extends Unit {
       this.taskState === 'movingToCleanPen' ||
       this.taskState === 'cleaningPen' ||
       this.taskState === 'deliveringWasteToBarn' ||
+      this.taskState === 'fetchingPondCleanTool' ||
+      this.taskState === 'movingToCleanPond' ||
+      this.taskState === 'cleaningPond' ||
       this.taskState === 'tractorPlowing' ||
       this.taskState === 'movingToTractorPlow'
     ) {
@@ -953,6 +974,11 @@ export class Farmer extends Unit {
         world.refundFishFeed(1);
         this.carryingFishFeed = false;
       }
+      if (this.carryingFryCount > 0 && this.carryingFrySpecies) {
+        world.refundFishFry(this.carryingFrySpecies, this.carryingFryCount);
+        this.carryingFryCount = 0;
+        this.carryingFrySpecies = null;
+      }
       if (this.hasSalesCarryBundle() && this.salesCarryBundle) {
         world.refundSalesBundleToBarn(this.salesCarryBundle);
       }
@@ -982,6 +1008,9 @@ export class Farmer extends Unit {
     this.carryingFishFeed = false;
     this.carryingFishSpecies = null;
     this.carryingFishCount = 0;
+    this.holdingPondCleanTool = false;
+    this.carryingFrySpecies = null;
+    this.carryingFryCount = 0;
     this.carryingSeedCrop = null;
     this.holdingShovel = false;
     this.holdingHoe = false;
@@ -1005,6 +1034,8 @@ export class Farmer extends Unit {
       this.carryingPenFeed ||
       this.carryingFishFeed ||
       this.carryingFishCount > 0 ||
+      this.carryingFryCount > 0 ||
+      this.holdingPondCleanTool ||
       this.holdingShovel ||
       this.holdingHoe ||
       this.carryingWaste ||
@@ -1063,6 +1094,16 @@ export class Farmer extends Unit {
       world.depositFish(this.carryingFishSpecies, this.carryingFishCount);
       this.carryingFishCount = 0;
       this.carryingFishSpecies = null;
+      storedAnything = true;
+    }
+    if (this.carryingFryCount > 0 && this.carryingFrySpecies) {
+      world.refundFishFry(this.carryingFrySpecies, this.carryingFryCount);
+      this.carryingFryCount = 0;
+      this.carryingFrySpecies = null;
+      storedAnything = true;
+    }
+    if (this.holdingPondCleanTool) {
+      this.holdingPondCleanTool = false;
       storedAnything = true;
     }
     if (this.holdingShovel) {
@@ -1477,6 +1518,10 @@ export class Farmer extends Unit {
     this.carryingPenFeed = false;
     this.carryingProcInput = null;
     this.carryingProcOutput = null;
+    this.holdingShovel = false;
+    this.holdingPondCleanTool = false;
+    this.carryingFrySpecies = null;
+    this.carryingFryCount = 0;
 
     this.assignedPlot = pond.id;
     this.assignedFishPondId = pond.id;
@@ -1486,8 +1531,10 @@ export class Farmer extends Unit {
   }
 
   private advanceFishPondPipeline(pond: FishPond, world: WorldBridge): void {
-    if (pond.progressionLocked || pond.status === 'locked' || !pond.isDug || pond.fishCount <= 0) {
+    if (pond.progressionLocked || pond.status === 'locked' || !pond.isDug) {
       this.carryingFishFeed = false;
+      this.holdingPondCleanTool = false;
+      this.holdingShovel = false;
       this.taskState = 'waitingFishPond';
       this.activity = 'idle';
       this.syncPropsVisibility();
@@ -1495,6 +1542,14 @@ export class Farmer extends Unit {
     }
     if (this.carryingFishCount > 0) {
       this.deliverFishToBarn(pond, world);
+      return;
+    }
+    if (pond.waterDirty || pond.pondStage === 'needs_clean') {
+      this.startPondCleanStep(pond, world);
+      return;
+    }
+    if (pond.fishCount <= 0) {
+      this.startPondStockStep(pond, world);
       return;
     }
     if (pond.needsFeed) {
@@ -1507,6 +1562,106 @@ export class Farmer extends Unit {
       this.activity = 'idle';
     }
     this.syncPropsVisibility();
+  }
+
+  private startPondCleanStep(pond: FishPond, world: WorldBridge): void {
+    const goCleanPond = () => {
+      this.taskState = 'movingToCleanPond';
+      this.activity = 'moving';
+      this.syncPropsVisibility();
+      this.moveToAStar(pond.interactPoint, 1.0, () => {
+        const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (!pond.waterDirty && pond.pondStage !== 'needs_clean') {
+          this.holdingShovel = false;
+          this.holdingPondCleanTool = false;
+          this.advanceFishPondPipeline(pond, world);
+          return;
+        }
+        this.taskState = 'cleaningPond';
+        this.activity = 'working';
+        this.workTimer = 6.0;
+        this.syncPropsVisibility();
+      });
+    };
+
+    if (this.holdingPondCleanTool) {
+      goCleanPond();
+      return;
+    }
+
+    const barn = world.getBarn();
+    this.taskState = 'fetchingPondCleanTool';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(barn.interactPoint, 1.0, () => {
+      this.holdingShovel = true;
+      this.holdingPondCleanTool = true;
+      barn.triggerPulse();
+      this.syncPropsVisibility();
+      goCleanPond();
+    });
+  }
+
+  private startPondStockStep(pond: FishPond, world: WorldBridge): void {
+    const goStockPond = () => {
+      this.taskState = 'movingToStockPond';
+      this.activity = 'carrying';
+      this.syncPropsVisibility();
+      this.moveToAStar(pond.interactPoint, 1.0, () => {
+        const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
+        this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+        if (pond.waterDirty || pond.fishCount > 0) {
+          if (this.carryingFryCount > 0 && this.carryingFrySpecies) {
+            world.refundFishFry(this.carryingFrySpecies, this.carryingFryCount);
+            this.carryingFryCount = 0;
+            this.carryingFrySpecies = null;
+          }
+          this.advanceFishPondPipeline(pond, world);
+          return;
+        }
+        this.taskState = 'stockingPond';
+        this.activity = 'working';
+        this.workTimer = 0.85;
+      });
+    };
+
+    if (this.carryingFryCount > 0 && this.carryingFrySpecies) {
+      goStockPond();
+      return;
+    }
+
+    const barn = world.getBarn();
+    this.taskState = 'fetchingFishFry';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(barn.interactPoint, 1.0, () => {
+      if (pond.waterDirty || pond.fishCount > 0) {
+        this.advanceFishPondPipeline(pond, world);
+        return;
+      }
+      const stockRes = world.stockFishPondFromBarn(pond, MAX_FISH_PER_POND);
+      if (stockRes.count <= 0) {
+        this.taskState = 'waitingFishFry';
+        this.activity = 'idle';
+        this.retryTimer = 1.8;
+        if (this.warnCooldown <= 0) {
+          this.warnCooldown = 6.0;
+          world.playSound('warn');
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            `Thiếu Cá giống ${FISH_CONFIG[pond.species].label} hoặc Vàng!`,
+            'warn',
+          );
+        }
+        return;
+      }
+      this.carryingFrySpecies = stockRes.species;
+      this.carryingFryCount = stockRes.count;
+      barn.triggerPulse();
+      this.syncPropsVisibility();
+      goStockPond();
+    });
   }
 
   private startFishFeedStep(pond: FishPond, world: WorldBridge): void {
@@ -1565,52 +1720,126 @@ export class Farmer extends Unit {
 
   private startFishHarvestStep(pond: FishPond, world: WorldBridge): void {
     this.carryingFishFeed = false;
-    this.taskState = 'movingToHarvestPond';
-    this.activity = 'moving';
-    this.syncPropsVisibility();
-    this.moveToAStar(pond.interactPoint, 1.0, () => {
-      const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
-      this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
-      if (!pond.readyToHarvest || pond.fishCount <= 0) {
-        this.advanceFishPondPipeline(pond, world);
+    const goHarvest = () => {
+      this.taskState = 'movingToHarvestPond';
+      this.activity = this.attachedVehicle ? 'pushing' : 'moving';
+      this.syncPropsVisibility();
+      const path = this.attachedVehicle
+        ? this.attachedVehicle.computeAStarPath(
+            world.getNavigationGrid(),
+            this.group.position,
+            pond.interactPoint,
+          )
+        : undefined;
+      this.moveToAStar(
+        pond.interactPoint,
+        1.05,
+        () => {
+          const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
+          this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
+          if (!pond.readyToHarvest || pond.fishCount <= 0) {
+            this.advanceFishPondPipeline(pond, world);
+            return;
+          }
+          this.taskState = 'harvestingPond';
+          this.activity = 'working';
+          this.workTimer = 1.0;
+        },
+        path,
+      );
+    };
+
+    if (!this.attachedVehicle) {
+      const freeWheelbarrow = world.findNearestFreeWheelbarrow(this.group.position);
+      if (freeWheelbarrow && !freeWheelbarrow.driverId && !freeWheelbarrow.impounded) {
+        this.taskState = 'fetchingFishWheelbarrow';
+        this.activity = 'moving';
+        this.syncPropsVisibility();
+        this.moveToAStar(freeWheelbarrow.group.position, 1.15, () => {
+          if (!freeWheelbarrow.impounded && !freeWheelbarrow.driverId) {
+            this.attachVehicle(freeWheelbarrow);
+            world.playSound('plant');
+          }
+          goHarvest();
+        });
         return;
       }
-      this.taskState = 'harvestingPond';
-      this.activity = 'working';
-      this.workTimer = 0.9;
-    });
+    }
+
+    goHarvest();
   }
 
   private deliverFishToBarn(pond: FishPond | null, world: WorldBridge): void {
     const barn = world.getBarn();
     this.taskState = 'deliveringFishToBarn';
-    this.activity = 'carrying';
+    this.activity = this.attachedVehicle ? 'pushing' : 'carrying';
     this.syncPropsVisibility();
-    this.moveToAStar(barn.interactPoint, 1.05, () => {
-      const count = this.carryingFishCount;
-      const species = this.carryingFishSpecies ?? 'pangasius';
-      this.carryingFishCount = 0;
-      this.carryingFishSpecies = null;
-      if (count > 0) {
-        world.depositFish(species, count);
-        this.gainWorkXp(1, world);
-        barn.triggerPulse();
-        world.playSound('harvest');
-        const cfg = FISH_CONFIG[species];
-        world.spawnFloatingText(
-          barn.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
-          `+${count} ${cfg.label} (+${count * cfg.expPerFish} EXP)`,
-          'water',
-        );
-      }
-      this.syncPropsVisibility();
-      if (pond && this.assignedFishPondId === pond.id) {
-        this.advanceFishPondPipeline(pond, world);
-      } else {
-        this.taskState = 'idle';
-        this.activity = 'idle';
-      }
-    });
+    const path = this.attachedVehicle
+      ? this.attachedVehicle.computeAStarPath(
+          world.getNavigationGrid(),
+          this.group.position,
+          barn.interactPoint,
+        )
+      : undefined;
+    this.moveToAStar(
+      barn.interactPoint,
+      1.1,
+      () => {
+        const count = this.carryingFishCount;
+        const species = this.carryingFishSpecies ?? 'pangasius';
+        this.carryingFishCount = 0;
+        this.carryingFishSpecies = null;
+        if (count > 0) {
+          world.depositFish(species, count);
+          this.gainWorkXp(1, world);
+          barn.triggerPulse();
+          world.playSound('harvest');
+          const cfg = FISH_CONFIG[species];
+          world.spawnFloatingText(
+            barn.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+            `+${count} ${cfg.label} (+${count * cfg.expPerFish} EXP)`,
+            'water',
+          );
+        }
+        this.syncPropsVisibility();
+
+        if (this.attachedVehicle) {
+          const vehicle = this.attachedVehicle;
+          this.taskState = 'returningFishWheelbarrow';
+          this.activity = 'pushing';
+          const parkPath = vehicle.computeAStarPath(
+            world.getNavigationGrid(),
+            this.group.position,
+            vehicle.parkPosition,
+          );
+          this.moveToAStar(
+            vehicle.parkPosition,
+            0.85,
+            () => {
+              vehicle.parkAtDesignatedSpot();
+              this.detachVehicle();
+              if (pond && this.assignedFishPondId === pond.id) {
+                this.startResting(world, REST_DURATION);
+              } else {
+                this.taskState = 'idle';
+                this.activity = 'idle';
+                this.syncPropsVisibility();
+              }
+            },
+            parkPath,
+          );
+          return;
+        }
+
+        if (pond && this.assignedFishPondId === pond.id) {
+          this.startResting(world, REST_DURATION);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      },
+      path,
+    );
   }
 
   /**
@@ -2909,7 +3138,7 @@ export class Farmer extends Unit {
           const def = TRUCK_CARGO_ITEMS.find((d) => d.key === load.item);
           world.spawnFloatingText(
             truckAtEnd.group.position.clone().add(new THREE.Vector3(0, 2.4, 0)),
-            `+${loaded} ${def?.label ?? load.item} (${truckAtEnd.getTotalCargo()}/20)`,
+            `+${loaded} ${def?.label ?? load.item} (${truckAtEnd.getTotalCargo()}/${truckAtEnd.capacity})`,
             'seed',
           );
         }
@@ -3427,7 +3656,11 @@ export class Farmer extends Unit {
   public commandInteractBuilding(building: Building, world: WorldBridge): void {
     if (this.attachedVehicle?.type === 'truck') {
       if (building.type === 'barn') {
-        this.commandDriveTruckTo(new THREE.Vector3(12.5, 0, -0.5), 'loading_bay', world);
+        this.commandDriveTruckTo(
+          new THREE.Vector3(BARN_LOADING_BAY.x, 0, BARN_LOADING_BAY.z),
+          'loading_bay',
+          world,
+        );
       } else if (
         building.type === 'supermarket' ||
         building.type === 'residential_area' ||
@@ -3588,7 +3821,7 @@ export class Farmer extends Unit {
       case 'idle':
         if (this.attachedVehicle) {
           return this.attachedVehicle.type === 'truck'
-            ? `Đang ngồi cabin Xe Tải (${this.attachedVehicle.getTotalCargo()}/20)`
+            ? `Đang ngồi cabin ${this.attachedVehicle.name} (${this.attachedVehicle.getTotalCargo()}/${this.attachedVehicle.capacity})`
             : this.attachedVehicle.type === 'tractor'
               ? 'Rảnh — Đang lái Máy Cày Mini'
               : this.attachedVehicle.type === 'tiller'
@@ -3733,6 +3966,20 @@ export class Farmer extends Unit {
         return 'Đang mang Trứng/Sữa cất vào Nhà Kho';
       case 'waitingFishPond':
         return pond ? pond.getStatusText() : 'Đang trông Ao Nuôi Cá';
+      case 'fetchingPondCleanTool':
+        return 'Đang về Nhà Kho lấy dụng cụ vệ sinh ao';
+      case 'movingToCleanPond':
+        return `Đang ra ${pond?.label ?? 'Ao cá'} dọn bùn & vệ sinh nước`;
+      case 'cleaningPond':
+        return `Đang vệ sinh ao cá (${Math.max(1, Math.ceil(this.workTimer))}s)`;
+      case 'fetchingFishFry':
+        return `Đang về Kho lấy cá giống ${pond ? FISH_CONFIG[pond.species].label : ''}`;
+      case 'waitingFishFry':
+        return `Thiếu Cá giống ${pond ? FISH_CONFIG[pond.species].label : ''} / Vàng để thả ao`;
+      case 'movingToStockPond':
+        return `Đang mang ${this.carryingFryCount} cá giống ra ${pond?.label ?? 'Ao cá'}`;
+      case 'stockingPond':
+        return `Đang thả ${this.carryingFryCount} cá giống xuống ao`;
       case 'fetchingFishFeed':
         return 'Đang về Kho lấy Thức ăn nuôi cá';
       case 'waitingFishFeed':
@@ -3741,6 +3988,8 @@ export class Farmer extends Unit {
         return `Đang mang Thức ăn cá ra ${pond?.label ?? 'Ao cá'}`;
       case 'feedingPond':
         return `Đang rải Thức ăn cho ${pond ? FISH_CONFIG[pond.species].label : 'cá'}`;
+      case 'fetchingFishWheelbarrow':
+        return 'Đang lấy Xe cút kít để ra Ao thu hoạch cá';
       case 'movingToHarvestPond':
         return `Đang ra ${pond?.label ?? 'Ao cá'} vớt cá`;
       case 'harvestingPond':
@@ -3749,6 +3998,8 @@ export class Farmer extends Unit {
         return `Đang mang ${this.carryingFishCount} ${
           this.carryingFishSpecies ? FISH_CONFIG[this.carryingFishSpecies].label : 'Cá'
         } về Nhà Kho`;
+      case 'returningFishWheelbarrow':
+        return 'Đang đẩy Xe cút kít trả về chỗ cũ';
       case 'fetchingProcInputs':
         return `Đang về Kho lấy nguyên liệu cho ${proc?.label ?? 'Xưởng'}`;
       case 'waitingProcInputs': {
@@ -3834,6 +4085,9 @@ export class Farmer extends Unit {
     savedSalesVipMarketingRemaining = 0,
     savedTotalSalesRevenue = 0,
     savedSalesCommissionAccrued = 0,
+    savedHoldingPondCleanTool = false,
+    savedCarryingFrySpecies: FishSpecies | null = null,
+    savedCarryingFryCount = 0,
   ): void {
     if (isLeveledProfession(this.profession)) {
       if (typeof savedLevel === 'number') {
@@ -3857,6 +4111,9 @@ export class Farmer extends Unit {
     this.canFilled = canFilled;
     this.carryingFertilizer = carryingFertilizer;
     this.holdingShovel = holdingShovel;
+    this.holdingPondCleanTool = Boolean(savedHoldingPondCleanTool);
+    this.carryingFrySpecies = savedCarryingFrySpecies ?? null;
+    this.carryingFryCount = Math.max(0, Math.floor(savedCarryingFryCount));
     this.carryingWaste = carryingWaste;
     this.carryingEggs = carryingEggs;
     this.carryingMilk = carryingMilk;
@@ -4541,6 +4798,59 @@ export class Farmer extends Unit {
       if (this.restTimer <= 0) {
         this.finishRestingAndResumeWork(world);
       }
+    } else if (this.taskState === 'cleaningPond') {
+      this.activity = 'working';
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        this.holdingShovel = false;
+        this.holdingPondCleanTool = false;
+        this.syncPropsVisibility();
+        const pond = world.findFishPondById(this.assignedFishPondId);
+        if (pond) {
+          pond.cleanPond();
+          world.playSound('plant');
+          world.spawnFloatingText(
+            pond.interactPoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
+            'Ao sạch sẽ — Sẵn sàng thả giống!',
+            'water',
+          );
+          this.advanceFishPondPipeline(pond, world);
+        } else {
+          this.taskState = 'idle';
+          this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'stockingPond') {
+      this.activity = 'working';
+      this.workTimer -= workDelta;
+      if (this.workTimer <= 0) {
+        const count = this.carryingFryCount;
+        const species = this.carryingFrySpecies ?? 'pangasius';
+        this.carryingFryCount = 0;
+        this.carryingFrySpecies = null;
+        this.syncPropsVisibility();
+        const pond = world.findFishPondById(this.assignedFishPondId);
+        if (pond && count > 0) {
+          const added = pond.stockFish(species, count);
+          if (added < count) {
+            world.refundFishFry(species, count - added);
+          }
+          world.playSound('plant');
+          world.spawnFloatingText(
+            pond.interactPoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
+            `Đã thả ${added} giống ${FISH_CONFIG[species].label}!`,
+            'water',
+          );
+          this.advanceFishPondPipeline(pond, world);
+        } else {
+          if (count > 0) world.refundFishFry(species, count);
+          if (pond) this.advanceFishPondPipeline(pond, world);
+          else {
+            this.taskState = 'idle';
+            this.activity = 'idle';
+          }
+        }
+      }
     } else if (this.taskState === 'feedingPond') {
       this.workTimer -= workDelta;
       if (this.workTimer <= 0) {
@@ -4552,7 +4862,7 @@ export class Farmer extends Unit {
           world.playSound('plant');
           world.spawnFloatingText(
             pond.interactPoint.clone().add(new THREE.Vector3(0, 2.0, 0)),
-            `Đã cho ${FISH_CONFIG[pond.species].label} ăn Thức ăn cá`,
+            `Đã cho ${FISH_CONFIG[pond.species].label} ăn (${pond.feedCount}/4)`,
             'water',
           );
           this.advanceFishPondPipeline(pond, world);
@@ -4593,13 +4903,20 @@ export class Farmer extends Unit {
         this.clearAssignment(world);
         this.taskState = 'idle';
         this.activity = 'idle';
-      } else if (!pond.progressionLocked && pond.fishCount > 0 && (pond.needsFeed || pond.readyToHarvest)) {
+      } else if (
+        !pond.progressionLocked &&
+        (pond.waterDirty ||
+          pond.pondStage === 'needs_clean' ||
+          pond.fishCount <= 0 ||
+          pond.needsFeed ||
+          pond.readyToHarvest)
+      ) {
         this.advanceFishPondPipeline(pond, world);
       }
-    } else if (this.taskState === 'waitingFishFeed') {
+    } else if (this.taskState === 'waitingFishFeed' || this.taskState === 'waitingFishFry') {
       this.retryTimer -= delta;
       if (this.retryTimer <= 0) {
-        this.retryTimer = 1.2;
+        this.retryTimer = 1.4;
         const pond = world.findFishPondById(this.assignedFishPondId);
         if (pond) this.advanceFishPondPipeline(pond, world);
         else {
@@ -4669,6 +4986,7 @@ export class Farmer extends Unit {
         this.carryingPenFeed ||
         this.carryingFishFeed ||
         this.carryingFishCount > 0 ||
+        this.carryingFryCount > 0 ||
         this.carryingWaste ||
         this.carryingEggs > 0 ||
         this.carryingMilk > 0 ||
@@ -4690,6 +5008,7 @@ export class Farmer extends Unit {
         this.carryingPenFeed ||
         this.carryingFishFeed ||
         this.carryingFishCount > 0 ||
+        this.carryingFryCount > 0 ||
         this.carryingWaste ||
         this.carryingEggs > 0 ||
         this.carryingMilk > 0 ||

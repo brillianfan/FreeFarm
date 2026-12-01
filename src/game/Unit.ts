@@ -908,10 +908,16 @@ export interface WorldBridge {
   consumeFishFeed(): boolean;
   hasFishFeed(): boolean;
   refundFishFeed(amount?: number): void;
+  stockFishPondFromBarn(
+    pond: FishPond,
+    maxQty: number,
+  ): { species: FishSpecies; count: number; fromBarn: number; bought: number };
+  refundFishFry(species: FishSpecies, qty: number): void;
   depositFish(species: FishSpecies, amount: number): void;
   depositOrganicFertilizer(amount: number): void;
   depositLivestockProduct(penType: PenType, amount: number): void;
   findNearestFreeVehicle(fromPos: THREE.Vector3): import('./Vehicle').Vehicle | null;
+  findNearestFreeWheelbarrow(fromPos: THREE.Vector3): import('./Vehicle').Vehicle | null;
   findNearestFreeTillerOrTractor(fromPos: THREE.Vector3): import('./Vehicle').Vehicle | null;
   findNearestEmptyPlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null;
   findNearestRipePlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null;

@@ -85,6 +85,7 @@ import {
   ManagerZone,
   MarketSellItemKey,
   MAX_FARM_LEVEL,
+  MAX_FISH_FEEDINGS,
   MAX_FISH_PER_POND,
   MAX_PEN_LEVEL,
   PEN_BUILD_COST,
@@ -116,9 +117,11 @@ import {
   TaxSummary,
   TRUCK_CARGO_ITEMS,
   TRUCK_PAINT_PALETTE,
+  TRUCK_TIER_CONFIG,
+  TRUCK_TIER_ORDER,
   TruckCargoKey,
+  TruckTier,
   UnitCandidateOffer,
-  VEHICLE_CONFIG,
   VehicleSummary,
   VehicleType,
   VET_BASE_FEE,
@@ -341,6 +344,10 @@ export default function App() {
     tractorsInUse: 0,
     tractorsIdle: 0,
     truckCount: 0,
+    truckLightCount: 0,
+    truckMediumCount: 0,
+    truckHeavyCount: 0,
+    salesLogisticsAlert: null,
     serviceTruckBusy: false,
     serviceTruckStatus: 'Đang đậu tại bãi Trung tâm Dịch vụ',
     activeSeedType: 'wheat',
@@ -973,9 +980,6 @@ export default function App() {
   const tractorRentFee = resources.hasAccountant
     ? Math.round(SUPPLY_PRICES.tractorRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
     : SUPPLY_PRICES.tractorRentDaily;
-  const truckRentFee = resources.hasAccountant
-    ? Math.round(SUPPLY_PRICES.truckRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : SUPPLY_PRICES.truckRentDaily;
   const plotRentPrice = Math.round(
     PLOT_RENT_DAILY * (1 + 0.2 * (resources.farmLevel - 1)),
   );
@@ -1290,6 +1294,7 @@ export default function App() {
             resources.vetNeededCount > 0 ||
             resources.bankDefaulted ||
             resources.taxOwed > 0 ||
+            resources.salesLogisticsAlert ||
             (resources.bankDebt > 0 && resources.bankMaxDaysElapsed >= 2)) && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
               {resources.isOnStrike && (
@@ -1388,6 +1393,35 @@ export default function App() {
                   <Stethoscope className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                   <span>{resources.vetNeededCount} chuồng cần Thú y</span>
                 </button>
+              )}
+
+              {resources.salesLogisticsAlert && (
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#33220c]/92 backdrop-blur-md border border-amber-400/55 shadow-lg text-xs whitespace-nowrap">
+                  <Truck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="text-amber-100 font-semibold">
+                    {resources.salesLogisticsAlert}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openShopModal('transport_company');
+                      engineRef.current?.focusTransport();
+                    }}
+                    className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
+                  >
+                    Đội xe
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openShopModal('labor_center');
+                      engineRef.current?.focusServices();
+                    }}
+                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                  >
+                    Thuê Tài xế
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -2336,12 +2370,30 @@ export default function App() {
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="px-2 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-300 truncate">
-                {inspector.selectedFishPond.isDug
-                  ? `Phụ trách: ${inspector.selectedFishPond.assignedFarmerName ?? 'Chưa phân công'}`
-                  : inspector.selectedFishPond.progressionLocked
-                    ? `Mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL}`
-                    : 'Bấm Mở Ao Cá để thuê/mua & đào ao'}
+              <div className="px-2 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] text-slate-300 space-y-1">
+                <div className="truncate">
+                  {inspector.selectedFishPond.isDug
+                    ? `Phụ trách: ${inspector.selectedFishPond.assignedFarmerName ?? 'Chưa phân công'}`
+                    : inspector.selectedFishPond.progressionLocked
+                      ? `Mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL}`
+                      : 'Bấm Mở Ao Cá để thuê/mua & đào ao'}
+                </div>
+                {inspector.selectedFishPond.isDug && (
+                  <div className="flex items-center justify-between text-[10px] font-mono-num text-cyan-200">
+                    <span>
+                      {inspector.selectedFishPond.pondStage === 'needs_clean'
+                        ? 'GĐ 1/4: Cần vệ sinh ao'
+                        : inspector.selectedFishPond.pondStage === 'ready_to_stock'
+                          ? 'GĐ 2/4: Sẵn sàng thả giống'
+                          : inspector.selectedFishPond.pondStage === 'growing'
+                            ? `GĐ 3/4: Đã cho ăn ${inspector.selectedFishPond.feedCount}/${inspector.selectedFishPond.maxFeedings}`
+                            : 'GĐ 4/4: Sẵn sàng thu hoạch'}
+                    </span>
+                    {inspector.selectedFishPond.waterDirty && (
+                      <span className="text-amber-300 font-semibold">Nước đục</span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex items-center gap-1.5">
                 <button
@@ -2355,6 +2407,17 @@ export default function App() {
                   <Fish className="w-3 h-3 shrink-0" />
                   <span>Quản lý Ao</span>
                 </button>
+                {inspector.selectedFishPond.isDug && inspector.selectedFishPond.waterDirty && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.cleanFishPondManual(inspector.selectedFishPond!.id)
+                    }
+                    className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-teal-600 hover:bg-teal-500 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Vệ sinh ao ngay</span>
+                  </button>
+                )}
                 {inspector.selectedFishPond.isDug && (
                   <button
                     type="button"
@@ -3438,14 +3501,16 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-blue-400/20">
+                    <div className="flex items-center justify-between gap-2 p-2 rounded-md bg-[#161f19] border border-blue-400/20">
                       <div>
                         <div className="font-medium text-slate-100">Xe tải chở hàng</div>
-                        <div className="text-[11px] text-slate-400">
-                          Thuê & Sở hữu trong đội xe
+                        <div className="text-[11px] text-slate-400 font-mono-num">
+                          Nhẹ (20): <strong className="text-orange-300">{resources.truckLightCount}</strong> · Trung (30):{' '}
+                          <strong className="text-sky-300">{resources.truckMediumCount}</strong> · Nặng (40):{' '}
+                          <strong className="text-rose-300">{resources.truckHeavyCount}</strong>
                         </div>
                       </div>
-                      <div className="font-mono-num text-xs font-bold text-blue-300">
+                      <div className="font-mono-num text-xs font-bold text-blue-300 shrink-0">
                         {resources.truckCount} xe
                       </div>
                     </div>
@@ -5986,7 +6051,7 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="p-3 rounded-lg bg-[#1a2b30] border border-white/10 space-y-1.5">
+                <div className="p-3 rounded-lg bg-[#1a2b30] border border-white/10 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-white">{pond.label}</span>
                     <span className="font-semibold text-cyan-300">
@@ -6005,19 +6070,55 @@ export default function App() {
                     </div>
                   )}
                   {pond.isDug && (
-                    <div className="text-[11px] text-slate-300 space-y-0.5">
-                      <div>
-                        Thức ăn nuôi cá:{' '}
-                        <strong className="text-cyan-300">{resources.fishFeedBags} bao</strong> · Cá
-                        giống Kho:{' '}
-                        <strong className="text-sky-300">{resources.pangasiusFryStored} Tra</strong> /{' '}
-                        <strong className="text-orange-300">{resources.carpFryStored} Chép</strong>
+                    <>
+                      <div className="grid grid-cols-4 gap-1 text-[10px] pt-0.5">
+                        {[
+                          { key: 'needs_clean', label: '1. Vệ sinh ao' },
+                          { key: 'ready_to_stock', label: '2. Thả giống' },
+                          {
+                            key: 'growing',
+                            label: `3. Cho ăn ${pond.feedCount}/${pond.maxFeedings ?? MAX_FISH_FEEDINGS}`,
+                          },
+                          { key: 'ready_to_harvest', label: '4. Thu hoạch' },
+                        ].map((step) => {
+                          const isActive = pond.pondStage === step.key;
+                          return (
+                            <div
+                              key={step.key}
+                              className={`px-1.5 py-1 rounded text-center font-semibold border ${
+                                isActive
+                                  ? 'bg-cyan-700/80 border-cyan-300 text-white'
+                                  : 'bg-[#132024] border-white/10 text-slate-400'
+                              }`}
+                            >
+                              {step.label}
+                            </div>
+                          );
+                        })}
                       </div>
-                      <div>
-                        Cá thành phẩm: <strong className="text-sky-300">{resources.pangasiusStored} Tra</strong>{' '}
-                        · <strong className="text-orange-300">{resources.carpStored} Chép</strong>
+                      {pond.waterDirty && (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.cleanFishPondManual(pond.id)}
+                          className="w-full px-3 py-1.5 rounded-lg font-semibold bg-teal-600 hover:bg-teal-500 text-white cursor-pointer"
+                        >
+                          Vệ sinh ao ngay (Làm sạch & khử bùn)
+                        </button>
+                      )}
+                      <div className="text-[11px] text-slate-300 space-y-0.5">
+                        <div>
+                          Thức ăn nuôi cá:{' '}
+                          <strong className="text-cyan-300">{resources.fishFeedBags} bao</strong> · Cá
+                          giống Kho:{' '}
+                          <strong className="text-sky-300">{resources.pangasiusFryStored} Tra</strong> /{' '}
+                          <strong className="text-orange-300">{resources.carpFryStored} Chép</strong>
+                        </div>
+                        <div>
+                          Cá thành phẩm: <strong className="text-sky-300">{resources.pangasiusStored} Tra</strong>{' '}
+                          · <strong className="text-orange-300">{resources.carpStored} Chép</strong>
+                        </div>
                       </div>
-                    </div>
+                    </>
                   )}
                 </div>
 
@@ -6195,40 +6296,104 @@ export default function App() {
               </div>
             )}
 
-            <div className="p-3 rounded-lg bg-[#1d2834]/80 border border-blue-400/30 space-y-2">
+            {resources.salesLogisticsAlert && (
+              <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/50 text-amber-100">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+                <div className="text-[11px] leading-snug">
+                  <div className="font-semibold text-amber-200">Cảnh báo điều phối đội xe</div>
+                  <div>{resources.salesLogisticsAlert}</div>
+                </div>
+              </div>
+            )}
+
+            <div className="p-3 rounded-lg bg-[#1d2834]/80 border border-blue-400/30 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="font-semibold text-blue-200">
-                    Xe Tải Chở Hàng (Sức chứa {VEHICLE_CONFIG.truck.capacity} đơn vị)
+                    Đội Xe Tải Vận Chuyển 3 Phân Khúc (Mua đứt = 20x Thuê ngày)
                   </div>
                   <div className="text-[11px] text-slate-300">
-                    Chỉ chạy trên tuyến đường nhựa · Cần Tài xế xe tải điều khiển
+                    Chỉ chạy trên tuyến đường nhựa 2 làn · Mỗi xe cần 1 Tài xế điều khiển
                   </div>
                 </div>
                 <span className="font-mono-num text-amber-300 font-semibold shrink-0">
-                  Đội xe: {resources.truckCount}
+                  Tổng: {resources.truckCount} xe
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.acquireVehicle('truck', 'rent', 'transport_company')}
-                  disabled={resources.farmLevel < 4 || resources.gold < truckRentFee}
-                  className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                >
-                  {resources.farmLevel < 4 ? '🔒 Khóa (Lv.4)' : `Thuê Xe (${truckRentFee}V/ngày)`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.acquireVehicle('truck', 'buy', 'transport_company')}
-                  disabled={resources.farmLevel < 4 || resources.gold < SUPPLY_PRICES.truck}
-                  className="px-3 py-2 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                >
-                  {resources.farmLevel < 4
-                    ? '🔒 Khóa (Lv.4)'
-                    : `Mua đứt (${SUPPLY_PRICES.truck.toLocaleString('vi-VN')}V)`}
-                </button>
+              <div className="space-y-2">
+                {TRUCK_TIER_ORDER.map((tier: TruckTier) => {
+                  const cfg = TRUCK_TIER_CONFIG[tier];
+                  const tierRent = getLotRentFee(cfg.rentDaily);
+                  const tierBuy = cfg.buyPrice;
+                  const ownedCount =
+                    tier === 'light'
+                      ? resources.truckLightCount
+                      : tier === 'medium'
+                        ? resources.truckMediumCount
+                        : resources.truckHeavyCount;
+                  return (
+                    <div
+                      key={tier}
+                      className="p-2.5 rounded-lg bg-[#141d26] border border-white/10 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-sm border border-white/40 shrink-0"
+                            style={{ backgroundColor: cfg.defaultPaint }}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-white truncate">
+                              {cfg.label} ·{' '}
+                              <span className="text-amber-300 font-mono-num">
+                                Sức chứa {cfg.capacity} hàng
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">{cfg.desc}</div>
+                          </div>
+                        </div>
+                        <span className="font-mono-num text-[11px] text-cyan-300 font-semibold shrink-0">
+                          Đang có: {ownedCount}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.acquireVehicle(
+                              'truck',
+                              'rent',
+                              'transport_company',
+                              tier,
+                            )
+                          }
+                          disabled={resources.farmLevel < 4 || resources.gold < tierRent}
+                          className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer font-mono-num"
+                        >
+                          {resources.farmLevel < 4 ? '🔒 Lv.4' : `Thuê (${tierRent}V/ngày)`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.acquireVehicle(
+                              'truck',
+                              'buy',
+                              'transport_company',
+                              tier,
+                            )
+                          }
+                          disabled={resources.farmLevel < 4 || resources.gold < tierBuy}
+                          className="px-2.5 py-1.5 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer font-mono-num"
+                        >
+                          {resources.farmLevel < 4
+                            ? '🔒 Lv.4'
+                            : `Mua đứt (${tierBuy.toLocaleString('vi-VN')}V)`}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
               <div className="text-[11px] text-slate-400">
                 Mẹo AOE: Chọn <strong>Tài xế xe tải</strong> rồi chuột phải vào Xe Tải để lên cabin, hoặc bấm nút gọi tài xế bên dưới.
@@ -6237,7 +6402,7 @@ export default function App() {
 
             {trucksList.length === 0 ? (
               <div className="p-4 rounded-lg bg-[#202c24] border border-white/10 text-center text-slate-300">
-                Chưa có Xe Tải nào. Hãy thuê (60V/ngày) hoặc mua đứt (1.200V) để bắt đầu giao hàng sỉ tới Siêu Thị (+30% giá bán)!
+                Chưa có Xe Tải nào. Hãy thuê (từ 60V/ngày) hoặc mua đứt (từ 1.200V) để bắt đầu giao hàng sỉ tới Siêu Thị (+30%) & Thủy Sản (+25%)!
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -6253,17 +6418,18 @@ export default function App() {
                           style={{ backgroundColor: truck.paintColor ?? '#2563eb' }}
                         />
                         <span className="font-semibold text-white truncate">
-                          Xe Tải #{idx + 1} {truck.isRented ? '(Thuê)' : '(Sở hữu)'}
+                          {truck.name} #{idx + 1} {truck.isRented ? '(Thuê)' : '(Sở hữu)'}
                         </span>
                       </div>
                       <span className="font-mono-num text-amber-300 font-semibold shrink-0">
-                        {truck.totalCargo ?? 0}/{truck.capacity} hàng
+                        {truck.totalCargo ?? 0}/{truck.capacity} hàng · Làn {(truck.assignedLane ?? 0) + 1}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <span className={truck.driverName ? 'text-emerald-300' : 'text-amber-300'}>
                         {truck.driverName ? `Tài xế: ${truck.driverName}` : 'Chưa có Tài xế trong cabin'}
+                        {truck.assignedContractId ? ' · Đang chạy hợp đồng' : ''}
                       </span>
                       {!truck.driverId && (
                         <button
@@ -6421,7 +6587,7 @@ export default function App() {
                           : 'bg-[#202c24] border-white/10 text-slate-300'
                       }`}
                     >
-                      Xe #{i + 1} ({t.totalCargo ?? 0}/20)
+                      Xe #{i + 1} ({t.totalCargo ?? 0}/{t.capacity})
                     </button>
                   ))}
                 </div>
@@ -6763,7 +6929,7 @@ export default function App() {
                           disabled={!t.driverId || t.impounded}
                           className="w-full px-3 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
                         >
-                          Điều Xe Tải #{i + 1} ({t.totalCargo ?? 0}/20 hàng) tới Bến Dỡ Hàng
+                          Điều Xe Tải #{i + 1} ({t.totalCargo ?? 0}/{t.capacity} hàng) tới Bến Dỡ Hàng
                         </button>
                       ))}
                     </div>
@@ -6787,7 +6953,7 @@ export default function App() {
                       {activeUnloadingTruck.name} tại Bến Dỡ Hàng
                     </span>
                     <span className="font-mono-num text-amber-300 font-bold">
-                      {activeUnloadingTruck.totalCargo ?? 0}/20 kiện
+                      {activeUnloadingTruck.totalCargo ?? 0}/{activeUnloadingTruck.capacity} kiện
                     </span>
                   </div>
 
@@ -7180,7 +7346,7 @@ export default function App() {
                           }
                           className="w-full px-3 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
                         >
-                          Điều Xe Tải #{i + 1} ({t.totalCargo ?? 0}/20 hàng) tới Nhà Máy Thủy Sản
+                          Điều Xe Tải #{i + 1} ({t.totalCargo ?? 0}/{t.capacity} hàng) tới Nhà Máy Thủy Sản
                         </button>
                       ))}
                     </div>
@@ -7204,7 +7370,7 @@ export default function App() {
                       {activeSeafoodTruck.name} tại Bến Thủy Sản
                     </span>
                     <span className="font-mono-num text-amber-300 font-bold">
-                      {activeSeafoodTruck.totalCargo ?? 0}/20 kiện
+                      {activeSeafoodTruck.totalCargo ?? 0}/{activeSeafoodTruck.capacity} kiện
                     </span>
                   </div>
 

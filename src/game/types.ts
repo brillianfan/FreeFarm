@@ -99,9 +99,57 @@ export const TRUCK_CARGO_ITEMS: Array<{
   { key: 'carp', label: 'Cá Chép', unit: 'con', marketPrice: 140, supermarketPrice: Math.round(140 * 1.3) },
 ];
 
+export type TruckTier = 'light' | 'medium' | 'heavy';
+export const TRUCK_TIER_ORDER: TruckTier[] = ['light', 'medium', 'heavy'];
+export const TRUCK_TIER_CONFIG: Record<
+  TruckTier,
+  {
+    tier: TruckTier;
+    label: string;
+    shortLabel: string;
+    desc: string;
+    capacity: number;
+    rentDaily: number;
+    buyPrice: number;
+    defaultPaint: string;
+  }
+> = {
+  light: {
+    tier: 'light',
+    label: 'Xe Tải Nhẹ',
+    shortLabel: 'Tải Nhẹ (20)',
+    desc: 'Thùng tiêu chuẩn · Vận chuyển linh hoạt',
+    capacity: 20,
+    rentDaily: 60,
+    buyPrice: 1200,
+    defaultPaint: '#ea580c',
+  },
+  medium: {
+    tier: 'medium',
+    label: 'Xe Tải Trung',
+    shortLabel: 'Tải Trung (30)',
+    desc: 'Thùng xe kéo dài · Sơn xanh dương',
+    capacity: 30,
+    rentDaily: 90,
+    buyPrice: 1800,
+    defaultPaint: '#2563eb',
+  },
+  heavy: {
+    tier: 'heavy',
+    label: 'Xe Tải Nặng',
+    shortLabel: 'Tải Nặng (40)',
+    desc: 'Xe container 6 bánh · Sơn đỏ đô',
+    capacity: 40,
+    rentDaily: 120,
+    buyPrice: 2400,
+    defaultPaint: '#991b1b',
+  },
+};
+
 export const TRUCK_PAINT_PALETTE: Array<{ name: string; hex: string }> = [
   { name: 'Xanh Dương', hex: '#2563eb' },
-  { name: 'Đỏ Đô', hex: '#dc2626' },
+  { name: 'Đỏ Đô', hex: '#991b1b' },
+  { name: 'Đỏ Tươi', hex: '#dc2626' },
   { name: 'Cam Năng Động', hex: '#ea580c' },
   { name: 'Xanh Ngọc', hex: '#0d9488' },
   { name: 'Trắng Sứ', hex: '#e2e8f0' },
@@ -220,6 +268,7 @@ export const PEN_UPGRADE_CONFIG: Record<
   4: { maxAnimals: 20, upgradeCost: 900, label: 'Cấp 4 (Tối đa)' },
 };
 
+export type PondStage = 'needs_clean' | 'ready_to_stock' | 'growing' | 'ready_to_harvest';
 export const FISH_POND_REQUIRED_LEVEL = 6;
 export const TOTAL_FISH_POND_LOTS = 6;
 export const FISH_LOT_RENT_DAILY = 150;
@@ -227,6 +276,8 @@ export const FISH_LOT_BUY_PRICE = 7500;
 export const FISH_POND_DIG_COST = 400;
 export const MAX_FISH_PER_POND = 10;
 export const FISH_EXP_PER_FISH = 12;
+export const FISH_FEED_INTERVAL = 60;
+export const MAX_FISH_FEEDINGS = 4;
 
 export const FISH_CONFIG: Record<
   FishSpecies,
@@ -242,7 +293,7 @@ export const FISH_CONFIG: Record<
   pangasius: {
     label: 'Cá Tra',
     fryCost: 45,
-    growDuration: 120,
+    growDuration: 240,
     marketPrice: 95,
     supermarketPrice: Math.round(95 * 1.3),
     expPerFish: 12,
@@ -250,7 +301,7 @@ export const FISH_CONFIG: Record<
   carp: {
     label: 'Cá Chép',
     fryCost: 65,
-    growDuration: 120,
+    growDuration: 240,
     marketPrice: 140,
     supermarketPrice: Math.round(140 * 1.3),
     expPerFish: 12,
@@ -779,6 +830,7 @@ export interface FinanceSummary {
 export interface VehicleSummary {
   id: string;
   type: VehicleType;
+  truckTier?: TruckTier;
   name: string;
   capacity: number;
   isRented: boolean;
@@ -792,6 +844,8 @@ export interface VehicleSummary {
   atLoadingBay?: boolean;
   atUnloadingZone?: boolean;
   atSeafoodPlant?: boolean;
+  assignedLane?: 0 | 1;
+  assignedContractId?: string | null;
   truckCargo?: Partial<Record<TruckCargoKey, number>>;
   pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
 }
@@ -887,6 +941,10 @@ export interface GameResources {
   tractorsInUse: number;
   tractorsIdle: number;
   truckCount: number;
+  truckLightCount: number;
+  truckMediumCount: number;
+  truckHeavyCount: number;
+  salesLogisticsAlert: string | null;
   serviceTruckBusy: boolean;
   serviceTruckStatus: string;
   activeSeedType: CropType;
@@ -1040,6 +1098,10 @@ export interface FishPondSummary {
   label: string;
   status: LandExpansionStatus;
   isDug: boolean;
+  pondStage: PondStage;
+  waterDirty: boolean;
+  feedCount: number;
+  maxFeedings: number;
   progressionLocked: boolean;
   requiredFarmLevel: number;
   rentDaily: number;
@@ -1111,6 +1173,9 @@ export interface SavedFarmerData {
   carryingMilk?: number;
   carryingFishSpecies?: FishSpecies | null;
   carryingFishCount?: number;
+  holdingPondCleanTool?: boolean;
+  carryingFrySpecies?: FishSpecies | null;
+  carryingFryCount?: number;
   carryingProcInput?: ProcessingRecipeId | null;
   carryingProcOutput?: ProcessingRecipeId | null;
   managerPatrolIdx?: number;
@@ -1169,6 +1234,9 @@ export interface SavedVehicleData {
   cropCargo?: Partial<Record<CropType, number>>;
   truckCargo?: Partial<Record<TruckCargoKey, number>>;
   pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
+  truckTier?: TruckTier;
+  assignedLane?: 0 | 1;
+  assignedContractId?: string | null;
   impounded?: boolean;
 }
 
@@ -1217,6 +1285,9 @@ export interface SavedFishPondData {
   status: LandExpansionStatus;
   priceTier?: number;
   isDug: boolean;
+  pondStage?: PondStage;
+  waterDirty?: boolean;
+  feedCount?: number;
   species: FishSpecies;
   fishCount: number;
   needsFeed: boolean;
@@ -1242,7 +1313,7 @@ export interface SavedExpansionLotData {
 }
 
 export interface SavedGameState {
-  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21;
+  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22;
   savedAt: number;
   farmXp?: number;
   reserveLimits?: Partial<ReserveLimits>;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { EAST_ROAD, EAST_TOWN_BAYS, SEAFOOD_ROAD_SPUR } from './EastTownLayout';
+import { BARN_LOADING_BAY, EAST_ROAD, EAST_TOWN_BAYS, SEAFOOD_ROAD_SPUR } from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 
 /**
@@ -243,56 +243,79 @@ export class EnvironmentBuilder {
     });
 
     [
-      [30.5, 31.0],
-      [60.8, 7.2],
+      [31.25, 29.5],
+      [63.0, 4.4],
     ].forEach(([cx, len]) => {
       const southCurb = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.22), curbMat);
       southCurb.position.set(cx, 0.04, 1.14);
       scene.add(southCurb);
     });
 
-    // 2. Loading Bay beside Red Barn (x=10..15, z=-2.2..+1.2)
-    const loadBay = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.06, 3.5), padAsphaltMat);
-    loadBay.position.set(12.5, 0.03, -0.5);
+    // 2. Two-Lane Loading Bay beside Red Barn (x=10.1..15.9, z=-1.95..+2.75)
+    const loadBay = new THREE.Mesh(
+      new THREE.BoxGeometry(BARN_LOADING_BAY.width, 0.06, BARN_LOADING_BAY.depth),
+      padAsphaltMat,
+    );
+    loadBay.position.set(BARN_LOADING_BAY.x, 0.03, BARN_LOADING_BAY.z);
     loadBay.receiveShadow = true;
     scene.add(loadBay);
 
-    // Yellow loading bay outline markings
-    const bayStripeTop = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.02, 0.14), yellowPaintMat);
-    bayStripeTop.position.set(12.5, 0.065, -2.0);
-    const bayStripeBot = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.02, 0.14), yellowPaintMat);
-    bayStripeBot.position.set(12.5, 0.065, 1.0);
-    const bayStripeLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 3.1), yellowPaintMat);
-    bayStripeLeft.position.set(10.2, 0.065, -0.5);
+    // Yellow loading bay outline markings + dashed white 2-lane divider
+    const lbEdgeZ = BARN_LOADING_BAY.depth / 2 - 0.14;
+    const bayStripeTop = new THREE.Mesh(
+      new THREE.BoxGeometry(BARN_LOADING_BAY.width - 0.4, 0.02, 0.14),
+      yellowPaintMat,
+    );
+    bayStripeTop.position.set(BARN_LOADING_BAY.x, 0.065, BARN_LOADING_BAY.z - lbEdgeZ);
+    const bayStripeBot = new THREE.Mesh(
+      new THREE.BoxGeometry(BARN_LOADING_BAY.width - 0.4, 0.02, 0.14),
+      yellowPaintMat,
+    );
+    bayStripeBot.position.set(BARN_LOADING_BAY.x, 0.065, BARN_LOADING_BAY.z + lbEdgeZ);
+    const bayStripeLeft = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.02, BARN_LOADING_BAY.depth - 0.28),
+      yellowPaintMat,
+    );
+    bayStripeLeft.position.set(
+      BARN_LOADING_BAY.x - BARN_LOADING_BAY.width / 2 + 0.14,
+      0.065,
+      BARN_LOADING_BAY.z,
+    );
     scene.add(bayStripeTop, bayStripeBot, bayStripeLeft);
+
+    for (let d = 0; d < 4; d++) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.02, 0.11), whitePaintMat);
+      dash.position.set(BARN_LOADING_BAY.x - 1.85 + d * 1.25, 0.066, 0.35);
+      scene.add(dash);
+    }
 
     // Loading Bay Signpost (clear of road)
     const loadPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.9, 8), postMat);
-    loadPost.position.set(10.3, 0.95, -2.45);
+    loadPost.position.set(10.2, 0.95, -2.45);
     loadPost.castShadow = true;
     const loadBoard = new THREE.Mesh(
       new THREE.BoxGeometry(2.1, 0.56, 0.1),
       new THREE.MeshStandardMaterial({
-        map: this.createBaySignTexture('BÃI BỐC HÀNG', '#1e293b', '#facc15'),
+        map: this.createBaySignTexture('BÃI BỐC 2 LÀN', '#1e293b', '#facc15'),
         roughness: 0.45,
       }),
     );
-    loadBoard.position.set(10.3, 1.95, -2.45);
+    loadBoard.position.set(10.2, 1.95, -2.45);
     scene.add(loadPost, loadBoard);
 
-    // 3. Transport Company Driveway & 3-stall Truck Parking Apron (x=47..57, z=0.8..4.8)
-    const transportYard = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.06, 4.2), padAsphaltMat);
-    transportYard.position.set(52.0, 0.03, 2.75);
+    // 3. Transport Company Driveway & 4-stall Truck Parking Apron (x=46.8..60.2, z=0.6..5.4)
+    const transportYard = new THREE.Mesh(new THREE.BoxGeometry(13.4, 0.06, 4.8), padAsphaltMat);
+    transportYard.position.set(53.5, 0.03, 3.0);
     transportYard.receiveShadow = true;
     scene.add(transportYard);
 
-    [47.5, 50.5, 53.5, 56.5].forEach((sx) => {
-      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 3.2), whitePaintMat);
-      divider.position.set(sx, 0.065, 2.9);
+    [47.2, 50.4, 53.6, 56.8, 60.0].forEach((sx) => {
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 3.6), whitePaintMat);
+      divider.position.set(sx, 0.065, 3.15);
       scene.add(divider);
     });
 
-    Object.values(EAST_TOWN_BAYS).forEach(({ x, z, width, depth }) => {
+    Object.entries(EAST_TOWN_BAYS).forEach(([bayKey, { x, z, width, depth }]) => {
       const bay = new THREE.Mesh(new THREE.BoxGeometry(width, 0.06, depth), padAsphaltMat);
       bay.position.set(x, 0.03, z);
       bay.receiveShadow = true;
@@ -314,6 +337,24 @@ export class EnvironmentBuilder {
         stripe.position.set(stripeX, 0.065, stripeZ);
         scene.add(stripe);
       });
+
+      // Dashed 2-lane divider inside every East Town bay
+      if (bayKey === 'seafoodPlant') {
+        for (let d = 0; d < 4; d++) {
+          const dash = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.8), whitePaintMat);
+          dash.position.set(x, 0.066, z - 1.55 + d * 1.05);
+          scene.add(dash);
+        }
+      } else {
+        const dashCount = 5;
+        const startX = x - (width - 1.8) / 2;
+        const stepX = (width - 1.8) / (dashCount - 1);
+        for (let d = 0; d < dashCount; d++) {
+          const dash = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.02, 0.12), whitePaintMat);
+          dash.position.set(startX + d * stepX, 0.066, z + 0.04);
+          scene.add(dash);
+        }
+      }
     });
 
     [
@@ -333,16 +374,16 @@ export class EnvironmentBuilder {
     });
 
     const unloadPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.0, 8), postMat);
-    unloadPost.position.set(72.5, 1.0, -6.8);
+    unloadPost.position.set(71.3, 1.0, -7.1);
     unloadPost.castShadow = true;
     const unloadBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.58, 0.1),
+      new THREE.BoxGeometry(2.3, 0.58, 0.1),
       new THREE.MeshStandardMaterial({
-        map: this.createBaySignTexture('BẾN DỠ HÀNG', '#064e3b', '#34d399'),
+        map: this.createBaySignTexture('BẾN DỠ 2 LÀN', '#064e3b', '#34d399'),
         roughness: 0.45,
       }),
     );
-    unloadBoard.position.set(72.5, 2.02, -6.8);
+    unloadBoard.position.set(71.3, 2.02, -7.1);
     scene.add(unloadPost, unloadBoard);
 
     // 5. Agri-Center Green Service Delivery Truck Apron (x=47.4..51.6, z=-6.2..-1.0)
@@ -375,7 +416,7 @@ export class EnvironmentBuilder {
 
     // Seafood Plant Dock Apron Signpost
     const seafoodBayPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.0, 8), postMat);
-    seafoodBayPost.position.set(95.8, 1.0, 10.6);
+    seafoodBayPost.position.set(94.1, 1.0, 10.6);
     seafoodBayPost.castShadow = true;
     const seafoodBayBoard = new THREE.Mesh(
       new THREE.BoxGeometry(2.5, 0.58, 0.1),
@@ -384,7 +425,7 @@ export class EnvironmentBuilder {
         roughness: 0.45,
       }),
     );
-    seafoodBayBoard.position.set(95.8, 2.02, 10.6);
+    seafoodBayBoard.position.set(94.1, 2.02, 10.6);
     scene.add(seafoodBayPost, seafoodBayBoard);
 
     // Register Truck-allowed asphalt cells in A* NavigationGrid
@@ -401,10 +442,15 @@ export class EnvironmentBuilder {
         SEAFOOD_ROAD_SPUR.width,
         spurLength + 1.6,
       );
-      navGrid.markTruckRoadRect(12.5, -0.5, 5.0, 3.0);
-      navGrid.markTruckRoadRect(52.0, 2.2, 10.0, 4.4);
+      navGrid.markTruckRoadRect(
+        BARN_LOADING_BAY.x,
+        BARN_LOADING_BAY.z,
+        BARN_LOADING_BAY.width + 0.4,
+        BARN_LOADING_BAY.depth + 0.3,
+      );
+      navGrid.markTruckRoadRect(53.5, 2.7, 13.6, 5.4);
       Object.values(EAST_TOWN_BAYS).forEach(({ x, z, width, depth }) => {
-        navGrid.markTruckRoadRect(x, z, width, depth);
+        navGrid.markTruckRoadRect(x, z, width + 0.3, depth + 0.3);
       });
       navGrid.markTruckRoadRect(49.5, -3.2, 4.2, 5.8);
     }

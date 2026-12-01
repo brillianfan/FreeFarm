@@ -4,9 +4,13 @@ import { AudioManager } from './AudioManager';
 import { Boss } from './Boss';
 import { Building } from './Building';
 import {
+  BARN_LOADING_BAY,
   EAST_TOWN_BAYS,
   EAST_TOWN_BUILDINGS,
+  EastTownDeliveryArea,
   getEastTownDeliveryBay,
+  getEastTownDeliveryLane,
+  getLoadingBayLanePosition,
 } from './EastTownLayout';
 import { EnvironmentBuilder } from './EnvironmentBuilder';
 import { Farmer } from './Farmer';
@@ -71,6 +75,7 @@ import {
   MANAGER_ZONE_ORDER,
   ManagerZone,
   MarketSellItemKey,
+  MAX_FISH_FEEDINGS,
   MAX_FISH_PER_POND,
   MAX_PEN_LEVEL,
   PEN_BUILD_COST,
@@ -106,7 +111,9 @@ import {
   TAX_RATE,
   TaxSummary,
   TRUCK_CARGO_ITEMS,
+  TRUCK_TIER_CONFIG,
   TruckCargoKey,
+  TruckTier,
   UNIT_HIRE_BROKERAGE_STEP,
   UNIT_HIRE_WAGE_STEP,
   UnitCandidateOffer,
@@ -274,6 +281,7 @@ export class GameEngine implements WorldBridge {
   private reserveLimits: ReserveLimits = { ...DEFAULT_RESERVE_LIMITS };
   private silentTruckIds = new Set<string>();
   private pendingNegotiateSeafoodContractId: string | null = null;
+  private salesLogisticsAlert: string | null = null;
 
   // Farm Level & Unit Candidate Offers
   private farmXp = 0;
@@ -610,8 +618,8 @@ export class GameEngine implements WorldBridge {
     this.buildings.push(this.transportCompany);
     this.scene.add(this.transportCompany.group);
     this.navGrid.markRectObstacle(52.0, 7.6, 9.8, 5.4);
-    this.navGrid.markWalkableRect(52.0, 3.2, 10.0, 4.4);
-    this.navGrid.markTruckRoadRect(52.0, 2.2, 10.0, 4.4);
+    this.navGrid.markWalkableRect(53.5, 3.2, 13.4, 4.8);
+    this.navGrid.markTruckRoadRect(53.5, 2.7, 13.6, 5.4);
 
     this.supermarket = new Building({
       id: 'supermarket-main',
@@ -877,8 +885,34 @@ export class GameEngine implements WorldBridge {
       [63.5, 22.8, 45.0, 7.0],
       [89.2, 24.5, 14.0, 8.0],
       [109.75, 26.2, 34.0, 7.5],
+      [BARN_LOADING_BAY.x, BARN_LOADING_BAY.z, BARN_LOADING_BAY.width + 2.0, BARN_LOADING_BAY.depth + 2.0],
+      [53.5, 2.7, 14.2, 6.2],
+      [
+        EAST_TOWN_BAYS.supermarket.x,
+        EAST_TOWN_BAYS.supermarket.z,
+        EAST_TOWN_BAYS.supermarket.width + 1.4,
+        EAST_TOWN_BAYS.supermarket.depth + 1.4,
+      ],
+      [
+        EAST_TOWN_BAYS.residentialArea.x,
+        EAST_TOWN_BAYS.residentialArea.z,
+        EAST_TOWN_BAYS.residentialArea.width + 1.4,
+        EAST_TOWN_BAYS.residentialArea.depth + 1.4,
+      ],
+      [
+        EAST_TOWN_BAYS.fineDining.x,
+        EAST_TOWN_BAYS.fineDining.z,
+        EAST_TOWN_BAYS.fineDining.width + 1.4,
+        EAST_TOWN_BAYS.fineDining.depth + 1.4,
+      ],
+      [
+        EAST_TOWN_BAYS.grandHotel.x,
+        EAST_TOWN_BAYS.grandHotel.z,
+        EAST_TOWN_BAYS.grandHotel.width + 1.4,
+        EAST_TOWN_BAYS.grandHotel.depth + 1.4,
+      ],
       [EAST_TOWN_BUILDINGS.seafoodPlant.x, EAST_TOWN_BUILDINGS.seafoodPlant.z, 16.0, 12.0],
-      [EAST_TOWN_BAYS.seafoodPlant.x, 5.5, 9.0, 15.0],
+      [EAST_TOWN_BAYS.seafoodPlant.x, 5.5, 11.0, 15.6],
     ];
     EnvironmentBuilder.buildPerimeterTreesAndRocks(this.scene, this.navGrid, protectedAreas);
 
@@ -2665,6 +2699,72 @@ export class GameEngine implements WorldBridge {
     this.emitResources();
   }
 
+  public stockFishPondFromBarn(
+    pond: FishPond,
+    maxQty: number,
+  ): { species: FishSpecies; count: number; fromBarn: number; bought: number } {
+    const species = pond.species;
+    const room = Math.max(0, Math.min(maxQty, MAX_FISH_PER_POND - pond.fishCount));
+    if (room <= 0 || pond.waterDirty || !pond.isDug || pond.progressionLocked) {
+      return { species, count: 0, fromBarn: 0, bought: 0 };
+    }
+    const storedFry = species === 'pangasius' ? this.pangasiusFryStored : this.carpFryStored;
+    const fromBarn = Math.min(room, storedFry);
+    const needBuy = room - fromBarn;
+    const cfg = FISH_CONFIG[species];
+    const affordable = needBuy > 0 ? Math.min(needBuy, Math.floor(this.gold / cfg.fryCost)) : 0;
+    const totalCount = fromBarn + affordable;
+    if (totalCount <= 0) {
+      return { species, count: 0, fromBarn: 0, bought: 0 };
+    }
+    if (fromBarn > 0) {
+      if (species === 'pangasius') this.pangasiusFryStored -= fromBarn;
+      else this.carpFryStored -= fromBarn;
+    }
+    const cost = affordable * cfg.fryCost;
+    if (cost > 0) {
+      this.gold -= cost;
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Mua cá giống',
+        cost,
+        `+${affordable} ${cfg.label} giống (${pond.label})`,
+      );
+      this.emitFinance();
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    return { species, count: totalCount, fromBarn, bought: affordable };
+  }
+
+  public refundFishFry(species: FishSpecies, qty: number): void {
+    const safeQty = Math.max(0, Math.floor(qty));
+    if (safeQty <= 0) return;
+    if (species === 'pangasius') {
+      this.pangasiusFryStored += safeQty;
+    } else {
+      this.carpFryStored += safeQty;
+    }
+    this.emitResources();
+  }
+
+  public cleanFishPondManual(pondId: string): boolean {
+    const pond = this.findFishPondById(pondId);
+    if (!pond || !pond.cleanPond()) return false;
+    this.skipSaveOnUnload = false;
+    this.audio.playPlant();
+    this.spawnFloatingText(
+      pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+      `Đã vệ sinh ${pond.label} — Nước trong sạch!`,
+      'water',
+    );
+    this.emitResources();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
+  }
+
   public depositFish(species: FishSpecies, amount: number): void {
     const qty = Math.max(0, Math.floor(amount));
     if (qty <= 0) return;
@@ -2725,6 +2825,21 @@ export class GameEngine implements WorldBridge {
       }
     }
     return bestWheelbarrow ?? bestFallback;
+  }
+
+  public findNearestFreeWheelbarrow(fromPos: THREE.Vector3): Vehicle | null {
+    let best: Vehicle | null = null;
+    let bestDist = Infinity;
+    for (const v of this.vehicles) {
+      if (v.type === 'wheelbarrow' && v.driverId === null && !v.impounded) {
+        const d = v.group.position.distanceToSquared(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = v;
+        }
+      }
+    }
+    return best;
   }
 
   public findNearestFreeTillerOrTractor(fromPos: THREE.Vector3): Vehicle | null {
@@ -4020,10 +4135,92 @@ export class GameEngine implements WorldBridge {
     return { status: 'signed', contractCode: contract.code };
   }
 
+  private computeSalesLogisticsAlert(): string | null {
+    if (this.getFarmLevel() < 4) return null;
+    const activeSales = this.farmers.filter(
+      (f) => f.profession === 'sales' && !f.isOnStrike && !f.isDismissing(),
+    );
+    if (activeSales.length === 0) return null;
+
+    const maxSalesLevel = activeSales.reduce((m, s) => Math.max(m, s.salesLevel), 1);
+    const activeTrucks = this.vehicles.filter(
+      (v): v is Truck => v instanceof Truck && !v.impounded,
+    );
+    const activeDrivers = this.farmers.filter(
+      (f) => f.profession === 'driver' && !f.isOnStrike && !f.isDismissing(),
+    );
+
+    const eligibleContracts = this.supermarketContracts.filter((c) => {
+      if (c.completed) return false;
+      if (c.targetArea === 'seafood_plant' && this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) {
+        return false;
+      }
+      if (!c.acceptedBySales) {
+        if (c.isVip) return false;
+        if (c.targetArea === 'fine_dining' && maxSalesLevel < 2) return false;
+        if (c.targetArea === 'grand_hotel' && maxSalesLevel < 3) return false;
+      }
+      const remTotal = c.requirements.reduce(
+        (sum, r) => sum + Math.max(0, r.required - r.delivered),
+        0,
+      );
+      if (remTotal <= 0) return false;
+      if (c.acceptedBySales) return true;
+      if (c.targetArea === 'seafood_plant') {
+        return c.requirements.some(
+          (r) =>
+            r.required - r.delivered > 0 &&
+            this.getBarnStockForTruckItem(r.item) - (this.reserveLimits[r.item] ?? 0) >= 5,
+        );
+      }
+      return c.requirements.every((r) => {
+        const rem = Math.max(0, r.required - r.delivered);
+        const surplus = Math.max(
+          0,
+          this.getBarnStockForTruckItem(r.item) - (this.reserveLimits[r.item] ?? 0),
+        );
+        return surplus >= rem;
+      });
+    });
+
+    if (eligibleContracts.length === 0) return null;
+
+    if (activeTrucks.length === 0) {
+      return 'Sales cần ít nhất 1 Xe Tải tại Công ty Vận Tải để giao Hợp đồng!';
+    }
+    if (activeDrivers.length === 0) {
+      return 'Sales cần tuyển Tài xế xe tải (55V) để điều xe giao Hợp đồng!';
+    }
+
+    const maxSingleCap = activeTrucks.reduce((m, t) => Math.max(m, t.capacity), 0);
+    const sortedCaps = [...activeTrucks].map((t) => t.capacity).sort((a, b) => b - a);
+    const twoTruckCap = (sortedCaps[0] ?? 0) + (sortedCaps[1] ?? 0);
+
+    for (const c of eligibleContracts) {
+      const remTotal = c.requirements.reduce(
+        (sum, r) => sum + Math.max(0, r.required - r.delivered),
+        0,
+      );
+      if (remTotal > maxSingleCap) {
+        if (activeTrucks.length < 2) {
+          return `${c.code} (${remTotal} kiện) vượt tải xe ${maxSingleCap} hàng — Cần thêm 1 Xe tải hoặc Xe tải trọng lớn (30–40 hàng)!`;
+        }
+        if (activeDrivers.length < 2) {
+          return `${c.code} (${remTotal} kiện) cần chia 2 xe chạy 2 làn song song — Tuyển thêm 1 Tài xế xe tải!`;
+        }
+        if (remTotal > twoTruckCap && c.targetArea !== 'seafood_plant') {
+          return `${c.code} (${remTotal} kiện) vượt tổng tải 2 xe hiện có (${twoTruckCap} hàng) — Cần nâng cấp Xe Tải Trung/Nặng!`;
+        }
+      }
+    }
+    return null;
+  }
+
   public tryCoordinateSalesContract(salesUnit: Farmer): {
     status: 'none' | 'waiting' | 'coordinating' | 'dispatched';
     contractCode?: string;
   } {
+    this.salesLogisticsAlert = this.computeSalesLogisticsAlert();
     if (this.getFarmLevel() < 4) return { status: 'none' };
 
     const activeTrucks = this.vehicles.filter(
@@ -4036,9 +4233,21 @@ export class GameEngine implements WorldBridge {
       return { status: 'none' };
     }
 
-    const pickTruck = (): Truck =>
-      activeTrucks.find((t) => t.driverId !== null) ?? activeTrucks[0];
-    const truck = pickTruck();
+    // Release orphaned contract bindings if a contract completed or vanished
+    for (const t of activeTrucks) {
+      if (t.assignedContractId) {
+        const bound = this.supermarketContracts.find((c) => c.id === t.assignedContractId);
+        if (!bound || bound.completed) {
+          t.assignedContractId = null;
+        }
+      }
+    }
+
+    const sortedCaps = [...activeTrucks].map((t) => t.capacity).sort((a, b) => b - a);
+    const maxDispatchableCap =
+      activeDrivers.length >= 2 && activeTrucks.length >= 2
+        ? (sortedCaps[0] ?? 0) + (sortedCaps[1] ?? 0)
+        : sortedCaps[0] ?? 0;
 
     let contract: SupermarketContract | undefined =
       this.supermarketContracts.find((c) => c.isVip && c.vipPriority && !c.completed) ??
@@ -4055,7 +4264,6 @@ export class GameEngine implements WorldBridge {
       );
 
     if (!contract) {
-      // Find a fresh contract whose remaining needs can be satisfied strictly from surplus above reserveLimits
       contract = this.supermarketContracts.find((c) => {
         if (c.completed || c.acceptedBySales || c.isVip) return false;
         if (c.targetArea === 'seafood_plant' && this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) {
@@ -4069,23 +4277,20 @@ export class GameEngine implements WorldBridge {
           const rem = Math.max(0, req.required - req.delivered);
           if (rem <= 0) continue;
           totalRem += rem;
-          const onTruck = truck.truckCargo[req.item] ?? 0;
-          const pendingOnTruck = truck.pendingLoadOrder[req.item] ?? 0;
-          const needFromBarn = Math.max(0, rem - onTruck - pendingOnTruck);
           const surplus = Math.max(
             0,
             this.getBarnStockForTruckItem(req.item) - (this.reserveLimits[req.item] ?? 0),
           );
           if (c.targetArea === 'seafood_plant') {
-            barnReadyFish += Math.min(needFromBarn, surplus);
-          } else if (surplus < needFromBarn) {
+            barnReadyFish += Math.min(rem, surplus);
+          } else if (surplus < rem) {
             return false;
           }
         }
         if (c.targetArea === 'seafood_plant') {
           return totalRem > 0 && barnReadyFish >= Math.min(totalRem, 5);
         }
-        return totalRem > 0 && totalRem <= truck.capacity;
+        return totalRem > 0 && totalRem <= maxDispatchableCap;
       });
 
       if (!contract) {
@@ -4109,33 +4314,43 @@ export class GameEngine implements WorldBridge {
       salesUnit.salesActiveContractId = contract.id;
     }
 
-    const driver = truck.driverId
-      ? this.farmers.find((f) => f.id === truck.driverId && !f.isOnStrike) ?? null
-      : null;
-
-    if (!driver) {
-      this.boardIdleDriverOnTruck(truck.id);
-      return { status: 'waiting', contractCode: contract.code };
-    }
-
-    if (driver.taskState === 'drivingTruck') {
-      return { status: 'dispatched', contractCode: contract.code };
-    }
-
     const isSeafood = contract.targetArea === 'seafood_plant';
-    const missingOrder: Partial<Record<TruckCargoKey, number>> = {};
-    let totalMissing = 0;
-    let totalPending = 0;
+    const destArea: EastTownDeliveryArea = contract.targetArea ?? 'supermarket';
+
+    const getTruckDriver = (t: Truck): Farmer | null =>
+      t.driverId
+        ? this.farmers.find((f) => f.id === t.driverId && !f.isOnStrike && !f.isDismissing()) ?? null
+        : null;
+
+    const ensureTruckDriver = (t: Truck): Farmer | null => {
+      const existing = getTruckDriver(t);
+      if (existing) return existing;
+      const freeDriver = this.farmers.find(
+        (f) => f.profession === 'driver' && !f.isOnStrike && !f.isDismissing() && !f.attachedVehicle,
+      );
+      if (!freeDriver) return null;
+      freeDriver.commandBoardVehicle(t, this);
+      this.emitExpansion();
+      this.emitInspector();
+      return freeDriver;
+    };
+
+    const assignedTrucks = activeTrucks.filter((t) => t.assignedContractId === contract!.id);
+
+    // Compute contract requirements not yet on/pending across all trucks assigned to this contract
+    const stillNeeded: Partial<Record<TruckCargoKey, number>> = {};
+    let totalStillNeeded = 0;
     let loadableInBarn = 0;
     for (const req of contract.requirements) {
       const rem = Math.max(0, req.required - req.delivered);
-      const onTruck = truck.truckCargo[req.item] ?? 0;
-      const pending = truck.pendingLoadOrder[req.item] ?? 0;
-      totalPending += pending;
-      const need = Math.max(0, rem - onTruck - pending);
+      let coveredByAssigned = 0;
+      for (const t of assignedTrucks) {
+        coveredByAssigned += (t.truckCargo[req.item] ?? 0) + (t.pendingLoadOrder[req.item] ?? 0);
+      }
+      const need = Math.max(0, rem - coveredByAssigned);
       if (need > 0) {
-        missingOrder[req.item] = need;
-        totalMissing += need;
+        stillNeeded[req.item] = need;
+        totalStillNeeded += need;
         const keepMin = isSeafood ? 0 : (this.reserveLimits[req.item] ?? 0);
         const avail = Math.max(0, this.getBarnStockForTruckItem(req.item) - keepMin);
         loadableInBarn += Math.min(need, avail);
@@ -4146,12 +4361,13 @@ export class GameEngine implements WorldBridge {
       contract.isVip &&
       contract.requirements.some((req) => {
         const remaining = Math.max(0, req.required - req.delivered);
-        const onTruck = truck.truckCargo[req.item] ?? 0;
-        const pending = truck.pendingLoadOrder[req.item] ?? 0;
-        const needFromBarn = Math.max(0, remaining - onTruck - pending);
+        let covered = 0;
+        for (const t of assignedTrucks) {
+          covered += (t.truckCargo[req.item] ?? 0) + (t.pendingLoadOrder[req.item] ?? 0);
+        }
+        const needFromBarn = Math.max(0, remaining - covered);
         return (
-          this.getBarnStockForTruckItem(req.item) -
-            (this.reserveLimits[req.item] ?? 0) <
+          this.getBarnStockForTruckItem(req.item) - (this.reserveLimits[req.item] ?? 0) <
           needFromBarn
         );
       })
@@ -4159,64 +4375,201 @@ export class GameEngine implements WorldBridge {
       return { status: 'coordinating', contractCode: contract.code };
     }
 
-    const destArea = contract.targetArea ?? 'supermarket';
-    const readyToDispatchTrip =
-      totalPending === 0 &&
-      ((totalMissing === 0 && truck.getTotalCargo() > 0) ||
-        (isSeafood &&
-          truck.getTotalCargo() > 0 &&
-          (truck.getRemainingCapacity() === 0 || loadableInBarn === 0)));
+    // Assign idle truck(s) if more payload capacity is needed for this contract
+    const remainingCapacityOnAssigned = assignedTrucks.reduce(
+      (sum, t) => sum + t.getRemainingCapacity(),
+      0,
+    );
+    if (totalStillNeeded > remainingCapacityOnAssigned && assignedTrucks.length < 2) {
+      const idleCandidates = activeTrucks.filter((t) => {
+        if (t.assignedContractId !== null) return false;
+        if (t.getTotalCargo() > 0 || t.hasPendingLoadOrder()) return false;
+        const drv = getTruckDriver(t);
+        if (drv && drv.taskState === 'drivingTruck') return false;
+        return drv !== null || activeDrivers.some((d) => !d.attachedVehicle);
+      });
 
-    if (readyToDispatchTrip) {
-      if (truck.isAtDeliveryZone(destArea)) {
-        this.fulfillContractsFromTruck(truck);
-        if (contract.completed) {
-          salesUnit.salesActiveContractId = null;
-          return { status: 'none' };
+      const unattachedDriverCount = activeDrivers.filter((d) => !d.attachedVehicle).length;
+      let boardableBudget = unattachedDriverCount;
+      const usableIdle = idleCandidates.filter((t) => {
+        if (getTruckDriver(t)) return true;
+        if (boardableBudget > 0) {
+          boardableBudget--;
+          return true;
+        }
+        return false;
+      });
+
+      const uncoveredNeed = totalStillNeeded - remainingCapacityOnAssigned;
+      if (usableIdle.length > 0 && uncoveredNeed > 0) {
+        if (assignedTrucks.length === 0) {
+          const singleBest = [...usableIdle]
+            .filter((t) => t.capacity >= uncoveredNeed)
+            .sort((a, b) => {
+              if (a.capacity !== b.capacity) return a.capacity - b.capacity;
+              return (getTruckDriver(b) ? 1 : 0) - (getTruckDriver(a) ? 1 : 0);
+            })[0];
+
+          if (singleBest) {
+            singleBest.assignedContractId = contract.id;
+            singleBest.assignedLane = 0;
+            assignedTrucks.push(singleBest);
+          } else {
+            const byCapDesc = [...usableIdle].sort((a, b) => {
+              if (a.capacity !== b.capacity) return b.capacity - a.capacity;
+              return (getTruckDriver(b) ? 1 : 0) - (getTruckDriver(a) ? 1 : 0);
+            });
+            const primary = byCapDesc[0];
+            if (primary) {
+              primary.assignedContractId = contract.id;
+              primary.assignedLane = 0;
+              assignedTrucks.push(primary);
+              const leftover = uncoveredNeed - primary.capacity;
+              if (leftover > 0 && byCapDesc[1]) {
+                const secondary =
+                  [...byCapDesc.slice(1)]
+                    .filter((t) => t.capacity >= leftover)
+                    .sort((a, b) => a.capacity - b.capacity)[0] ?? byCapDesc[1];
+                secondary.assignedContractId = contract.id;
+                secondary.assignedLane = 1;
+                assignedTrucks.push(secondary);
+              }
+            }
+          }
+        } else {
+          // One truck is already assigned (Lane 0); add a second truck on Lane 1 if needed
+          const occupiedLane = assignedTrucks[0].assignedLane;
+          const freeLane: 0 | 1 = occupiedLane === 0 ? 1 : 0;
+          const second =
+            [...usableIdle]
+              .filter((t) => t.capacity >= uncoveredNeed)
+              .sort((a, b) => a.capacity - b.capacity)[0] ??
+            [...usableIdle].sort((a, b) => b.capacity - a.capacity)[0];
+          if (second) {
+            second.assignedContractId = contract.id;
+            second.assignedLane = freeLane;
+            assignedTrucks.push(second);
+          }
         }
       }
-      this.driveTruckToTarget(
-        truck.id,
-        contract.isVip || isSeafood ? 'vip_delivery' : 'supermarket',
-        true,
-        destArea,
-      );
-      return { status: 'dispatched', contractCode: contract.code };
     }
 
-    if (truck.getTotalCargo() === 0 && totalPending === 0 && loadableInBarn === 0) {
-      return { status: 'coordinating', contractCode: contract.code };
+    if (assignedTrucks.length === 0) {
+      return { status: 'waiting', contractCode: contract.code };
     }
 
-    // Otherwise ensure truck is at loading bay and cargo gets loaded
-    if (!truck.isAtLoadingBay()) {
-      this.driveTruckToTarget(truck.id, 'loading_bay', true);
-      return { status: 'coordinating', contractCode: contract.code };
-    }
+    let anyDispatched = false;
+    let anyWaitingDriver = false;
 
-    if (totalMissing > 0 && truck.getRemainingCapacity() > 0 && loadableInBarn > 0) {
-      this.confirmTruckLoadOrder(truck.id, missingOrder, {
-        respectReserve: !isSeafood,
-        forSeafoodContract: isSeafood,
-        silent: true,
-      });
-    }
+    for (const truck of assignedTrucks) {
+      const driver = ensureTruckDriver(truck);
+      if (!driver) {
+        anyWaitingDriver = true;
+        continue;
+      }
+      if (driver.taskState === 'drivingTruck') {
+        anyDispatched = true;
+        continue;
+      }
 
-    if (truck.hasPendingLoadOrder() && truck.canLoad()) {
-      this.dispatchIdleLoadersForTruck(truck);
-      const someoneAlreadyLoading = this.farmers.some(
-        (f) => f.targetLoadingTruckId === truck.id,
-      );
-      if (
-        !someoneAlreadyLoading &&
-        truck.hasPendingLoadOrder() &&
-        !salesUnit.attachedVehicle &&
-        !salesUnit.isOnStrike
-      ) {
-        salesUnit.commandLoadTruckCrate(truck, this);
+      const truckPending = truck.getPendingLoadTotal();
+      const truckCargoTotal = truck.getTotalCargo();
+      const readyToDeliver =
+        truckPending === 0 &&
+        truckCargoTotal > 0 &&
+        (truck.getRemainingCapacity() === 0 ||
+          totalStillNeeded === 0 ||
+          (isSeafood && loadableInBarn === 0));
+
+      if (readyToDeliver) {
+        if (truck.isAtDeliveryZone(destArea)) {
+          this.fulfillContractsFromTruck(truck);
+          if (contract.completed) {
+            salesUnit.salesActiveContractId = null;
+            return { status: 'none' };
+          }
+        }
+        this.driveTruckToTarget(
+          truck.id,
+          contract.isVip || isSeafood ? 'vip_delivery' : 'supermarket',
+          true,
+          destArea,
+          truck.assignedLane,
+        );
+        anyDispatched = true;
+        continue;
+      }
+
+      if (truckCargoTotal === 0 && truckPending === 0 && totalStillNeeded === 0) {
+        truck.assignedContractId = null;
+        if (truck.group.position.distanceTo(truck.parkPosition) > 1.0) {
+          this.driveTruckToTarget(truck.id, 'park', true);
+        }
+        continue;
+      }
+
+      if (truckCargoTotal === 0 && truckPending === 0 && loadableInBarn === 0) {
+        continue;
+      }
+
+      if (!truck.isAtLoadingBay()) {
+        this.driveTruckToTarget(truck.id, 'loading_bay', true, 'supermarket', truck.assignedLane);
+        continue;
+      }
+
+      // Queue slice of stillNeeded onto this truck up to its remaining capacity
+      if (totalStillNeeded > 0 && truck.getRemainingCapacity() > 0 && loadableInBarn > 0) {
+        let capLeft = truck.getRemainingCapacity();
+        const sliceOrder: Partial<Record<TruckCargoKey, number>> = {};
+        let sliceCount = 0;
+        for (const def of TRUCK_CARGO_ITEMS) {
+          if (capLeft <= 0) break;
+          const want = stillNeeded[def.key] ?? 0;
+          if (want <= 0) continue;
+          const keepMin = isSeafood ? 0 : (this.reserveLimits[def.key] ?? 0);
+          const avail = Math.max(0, this.getBarnStockForTruckItem(def.key) - keepMin);
+          const take = Math.min(want, capLeft, avail);
+          if (take > 0) {
+            sliceOrder[def.key] = take;
+            sliceCount += take;
+            capLeft -= take;
+            stillNeeded[def.key] = want - take;
+            totalStillNeeded -= take;
+          }
+        }
+        if (sliceCount > 0) {
+          this.confirmTruckLoadOrder(truck.id, sliceOrder, {
+            respectReserve: !isSeafood,
+            forSeafoodContract: isSeafood,
+            silent: true,
+          });
+        }
+      }
+
+      if (truck.hasPendingLoadOrder() && truck.canLoad()) {
+        this.dispatchIdleLoadersForTruck(truck);
+        const someoneAlreadyLoading = this.farmers.some(
+          (f) => f.targetLoadingTruckId === truck.id,
+        );
+        if (
+          !someoneAlreadyLoading &&
+          truck.hasPendingLoadOrder() &&
+          !salesUnit.attachedVehicle &&
+          !salesUnit.isOnStrike &&
+          salesUnit.taskState !== 'carryingTruckCargo' &&
+          salesUnit.taskState !== 'fetchingTruckCargo'
+        ) {
+          salesUnit.commandLoadTruckCrate(truck, this);
+        }
       }
     }
 
+    if (anyWaitingDriver && !anyDispatched) {
+      return { status: 'waiting', contractCode: contract.code };
+    }
+    if (anyDispatched) {
+      return { status: 'dispatched', contractCode: contract.code };
+    }
     return { status: 'coordinating', contractCode: contract.code };
   }
 
@@ -4458,6 +4811,7 @@ export class GameEngine implements WorldBridge {
       this.selectTruckById(truck.id);
       this.openShop('supermarket');
     } else if (truck.getTotalCargo() === 0 && !truck.hasPendingLoadOrder()) {
+      truck.assignedContractId = null;
       this.driveTruckToTarget(truck.id, 'park', true);
     }
   }
@@ -4507,8 +4861,9 @@ export class GameEngine implements WorldBridge {
             ),
         );
       if (hasMoreSeafoodTrip) {
-        this.driveTruckToTarget(truck.id, 'loading_bay', true);
+        this.driveTruckToTarget(truck.id, 'loading_bay', true, 'supermarket', truck.assignedLane);
       } else {
+        truck.assignedContractId = null;
         this.driveTruckToTarget(truck.id, 'park', true);
       }
     }
@@ -4565,6 +4920,7 @@ export class GameEngine implements WorldBridge {
     target: 'loading_bay' | 'supermarket' | 'vip_delivery' | 'park',
     silent = false,
     targetArea: NonNullable<SupermarketContract['targetArea']> = 'supermarket',
+    laneIndex?: 0 | 1,
   ): boolean {
     if (this.getFarmLevel() < 4) {
       if (!silent) this.audio.playWarn();
@@ -4603,17 +4959,37 @@ export class GameEngine implements WorldBridge {
       this.silentTruckIds.delete(truck.id);
     }
 
-    const dest =
-      target === 'loading_bay'
-        ? new THREE.Vector3(12.5, 0, -0.5)
-        : target === 'park'
-          ? truck.parkPosition.clone()
-          : (() => {
-              const bay = getEastTownDeliveryBay(
-                target === 'supermarket' ? 'supermarket' : targetArea,
-              );
-              return new THREE.Vector3(bay.x, 0, bay.z);
-            })();
+    const pickFreeLane = (lane0Spot: { x: number; z: number }): 0 | 1 => {
+      if (laneIndex === 0 || laneIndex === 1) return laneIndex;
+      const lane0Busy = this.vehicles.some(
+        (v) =>
+          v instanceof Truck &&
+          v.id !== truck.id &&
+          !v.impounded &&
+          (Math.hypot(v.group.position.x - lane0Spot.x, v.group.position.z - lane0Spot.z) < 2.6 ||
+            (v.assignedLane === 0 && v.isAtLoadingBay() && target === 'loading_bay') ||
+            (v.assignedLane === 0 &&
+              target !== 'loading_bay' &&
+              v.isAtDeliveryZone(target === 'supermarket' ? 'supermarket' : targetArea))),
+      );
+      return lane0Busy ? 1 : 0;
+    };
+
+    let dest: THREE.Vector3;
+    if (target === 'loading_bay') {
+      const lane = pickFreeLane(getLoadingBayLanePosition(0));
+      truck.assignedLane = lane;
+      const spot = getLoadingBayLanePosition(lane);
+      dest = new THREE.Vector3(spot.x, 0, spot.z);
+    } else if (target === 'park') {
+      dest = truck.parkPosition.clone();
+    } else {
+      const area: EastTownDeliveryArea = target === 'supermarket' ? 'supermarket' : targetArea;
+      const lane = pickFreeLane(getEastTownDeliveryLane(area, 0));
+      truck.assignedLane = lane;
+      const spot = getEastTownDeliveryLane(area, lane);
+      dest = new THREE.Vector3(spot.x, 0, spot.z);
+    }
 
     driver.commandDriveTruckTo(
       dest,
@@ -4674,7 +5050,7 @@ export class GameEngine implements WorldBridge {
         this.audio.playWarn();
         this.spawnFloatingText(
           truck.group.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
-          'Thùng Xe Tải đã đầy tối đa 20 đơn vị!',
+          `Thùng Xe Tải đã đầy tối đa ${truck.capacity} đơn vị!`,
           'warn',
         );
       }
@@ -4805,6 +5181,11 @@ export class GameEngine implements WorldBridge {
         contract.completed = true;
         contract.vipPriority = false;
         completedContracts++;
+        for (const v of this.vehicles) {
+          if (v instanceof Truck && v.assignedContractId === contract.id) {
+            v.assignedContractId = null;
+          }
+        }
         if (salesUnit) {
           deliverySalesUnit = salesUnit;
           if (salesUnit.salesActiveContractId === contract.id) {
@@ -5597,7 +5978,9 @@ export class GameEngine implements WorldBridge {
   private computeNextVehicleParkSpot(type: VehicleType = 'wheelbarrow'): THREE.Vector3 {
     if (type === 'truck') {
       const truckIdx = this.vehicles.filter((v) => v.type === 'truck').length;
-      return new THREE.Vector3(49.0 + (truckIdx % 3) * 3.0, 0, 2.6);
+      const slot = truckIdx % 4;
+      const row = Math.floor(truckIdx / 4) % 2;
+      return new THREE.Vector3(48.3 + slot * 3.3, 0, 2.2 + row * 1.45);
     }
     const smallIdx = this.vehicles.filter((v) => v.type !== 'truck').length;
     return new THREE.Vector3(
@@ -5615,6 +5998,7 @@ export class GameEngine implements WorldBridge {
     type: VehicleType,
     mode: 'buy' | 'rent',
     source: 'barn' | 'agri_center' | 'transport_company' = 'agri_center',
+    truckTier: TruckTier = 'light',
   ): boolean {
     const anchor =
       source === 'barn'
@@ -5631,11 +6015,12 @@ export class GameEngine implements WorldBridge {
       );
       return false;
     }
+    const tierCfg = TRUCK_TIER_CONFIG[truckTier] ?? TRUCK_TIER_CONFIG.light;
     const rawCost =
       type === 'truck'
         ? mode === 'buy'
-          ? SUPPLY_PRICES.truck
-          : SUPPLY_PRICES.truckRentDaily
+          ? tierCfg.buyPrice
+          : tierCfg.rentDaily
         : type === 'tractor'
           ? mode === 'buy'
             ? SUPPLY_PRICES.tractor
@@ -5653,7 +6038,7 @@ export class GameEngine implements WorldBridge {
     const dailyRent =
       mode === 'rent'
         ? type === 'truck'
-          ? SUPPLY_PRICES.truckRentDaily
+          ? tierCfg.rentDaily
           : type === 'tractor'
             ? SUPPLY_PRICES.tractorRentDaily
             : type === 'tiller'
@@ -5665,7 +6050,7 @@ export class GameEngine implements WorldBridge {
       this.audio.playWarn();
       this.spawnFloatingText(
         anchor.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
-        `Cần ${upfrontCost} Vàng!`,
+        `Cần ${upfrontCost.toLocaleString()} Vàng!`,
         'warn',
       );
       return false;
@@ -5676,7 +6061,15 @@ export class GameEngine implements WorldBridge {
     const id = `vehicle-${this.nextVehicleSeq++}`;
     const vehicle =
       type === 'truck'
-        ? new Truck(id, parkPos, Math.PI, mode === 'rent', dailyRent)
+        ? new Truck(
+            id,
+            parkPos,
+            Math.PI,
+            mode === 'rent',
+            dailyRent,
+            tierCfg.defaultPaint,
+            truckTier,
+          )
         : type === 'tractor'
           ? new MiniTractor(id, parkPos, 0.2, mode === 'rent', dailyRent)
           : type === 'tiller'
@@ -5810,6 +6203,10 @@ export class GameEngine implements WorldBridge {
       label: pond.label,
       status: pond.status,
       isDug: pond.isDug,
+      pondStage: pond.pondStage,
+      waterDirty: pond.waterDirty,
+      feedCount: pond.feedCount,
+      maxFeedings: MAX_FISH_FEEDINGS,
       progressionLocked: pond.progressionLocked,
       requiredFarmLevel: FISH_POND_REQUIRED_LEVEL,
       rentDaily: FISH_LOT_RENT_DAILY,
@@ -5846,6 +6243,9 @@ export class GameEngine implements WorldBridge {
         driverName: driver?.name ?? null,
       };
       if (v instanceof Truck) {
+        summary.truckTier = v.truckTier;
+        summary.assignedLane = v.assignedLane;
+        summary.assignedContractId = v.assignedContractId;
         summary.paintColor = v.paintColor;
         summary.totalCargo = v.getTotalCargo();
         summary.pendingLoadTotal = v.getPendingLoadTotal();
@@ -7418,10 +7818,10 @@ export class GameEngine implements WorldBridge {
     this.clampCameraTarget();
   }
 
-  // --- SaveManager v21 Integration ---
+  // --- SaveManager v22 Integration ---
   public saveGame(): void {
     const payload: SavedGameState = {
-      version: 21,
+      version: 22,
       savedAt: Date.now(),
       farmXp: this.farmXp,
       reserveLimits: { ...this.reserveLimits },
@@ -7516,6 +7916,9 @@ export class GameEngine implements WorldBridge {
         carryingMilk: f.carryingMilk,
         carryingFishSpecies: f.carryingFishSpecies,
         carryingFishCount: f.carryingFishCount,
+        holdingPondCleanTool: f.holdingPondCleanTool,
+        carryingFrySpecies: f.carryingFrySpecies,
+        carryingFryCount: f.carryingFryCount,
         carryingProcInput: f.carryingProcInput,
         carryingProcOutput: f.carryingProcOutput,
         managerZone: f.managerZone,
@@ -7710,7 +8113,15 @@ export class GameEngine implements WorldBridge {
           legacyWasOnBay ? -3.4 : (vData.z ?? -3.4),
         );
         const isRented = Boolean(vData.isRented);
-        const syncedDailyRent = isRented ? VEHICLE_CONFIG[vData.type].rentDaily : 0;
+        const restoredTier: TruckTier =
+          vData.type === 'truck' && vData.truckTier && vData.truckTier in TRUCK_TIER_CONFIG
+            ? vData.truckTier
+            : 'light';
+        const syncedDailyRent = isRented
+          ? vData.type === 'truck'
+            ? TRUCK_TIER_CONFIG[restoredTier].rentDaily
+            : VEHICLE_CONFIG[vData.type].rentDaily
+          : 0;
         const vehicle =
           vData.type === 'truck'
             ? new Truck(
@@ -7719,7 +8130,8 @@ export class GameEngine implements WorldBridge {
                 vData.rotationY ?? Math.PI,
                 isRented,
                 syncedDailyRent,
-                vData.paintColor ?? '#2563eb',
+                vData.paintColor ?? TRUCK_TIER_CONFIG[restoredTier].defaultPaint,
+                restoredTier,
               )
             : vData.type === 'tractor'
               ? new MiniTractor(
@@ -7755,6 +8167,8 @@ export class GameEngine implements WorldBridge {
             vData.truckCargo,
             vData.pendingLoadOrder,
             vData.paintColor,
+            vData.assignedLane,
+            vData.assignedContractId,
           );
         } else {
           vehicle.restoreCargo(vData.cargoWheat ?? 0, vData.cargoCorn ?? 0, vData.cropCargo);
@@ -8019,6 +8433,9 @@ export class GameEngine implements WorldBridge {
         fData.salesVipMarketingRemaining ?? 0,
         fData.totalSalesRevenue ?? 0,
         fData.salesCommissionAccrued ?? 0,
+        Boolean(fData.holdingPondCleanTool),
+        fData.carryingFrySpecies ?? null,
+        fData.carryingFryCount ?? 0,
       );
       if (fData.carryingCrop && fData.carryingCrop in CROP_CONFIG) {
         farmer.carryingCrop = fData.carryingCrop;
@@ -8313,6 +8730,12 @@ export class GameEngine implements WorldBridge {
     const unlockedFishLotCount = this.fishPonds.filter((p) => p.status !== 'locked').length;
     const reservedFish = this.getReservedSeafoodFish();
 
+    const trucks = this.vehicles.filter((v): v is Truck => v instanceof Truck);
+    const truckLightCount = trucks.filter((t) => t.truckTier === 'light').length;
+    const truckMediumCount = trucks.filter((t) => t.truckTier === 'medium').length;
+    const truckHeavyCount = trucks.filter((t) => t.truckTier === 'heavy').length;
+    this.salesLogisticsAlert = this.computeSalesLogisticsAlert();
+
     this.callbacks.onStateChange({
       gold: this.gold,
       wheatSeeds: this.wheatSeeds,
@@ -8363,7 +8786,11 @@ export class GameEngine implements WorldBridge {
       tractorsRented,
       tractorsInUse,
       tractorsIdle,
-      truckCount: this.vehicles.filter((v) => v.type === 'truck').length,
+      truckCount: trucks.length,
+      truckLightCount,
+      truckMediumCount,
+      truckHeavyCount,
+      salesLogisticsAlert: this.salesLogisticsAlert,
       serviceTruckBusy: this.serviceTruck.isBusy(),
       serviceTruckStatus: this.serviceTruck.getStatusText(),
       activeSeedType: this.activeSeedType,
