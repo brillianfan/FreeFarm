@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   BarChart3,
+  BookOpen,
   Briefcase,
   Building2,
   Camera,
@@ -17,6 +18,7 @@ import {
   Factory,
   Fish,
   Hammer,
+  HelpCircle,
   Landmark,
   Lock,
   Map as MapIcon,
@@ -31,6 +33,7 @@ import {
   Scale,
   Settings,
   ShoppingBag,
+  Sprout,
   Star,
   Stethoscope,
   Store,
@@ -47,6 +50,7 @@ import {
 } from 'lucide-react';
 import * as THREE from 'three';
 import { GameEngine, SelectionBoxRect } from './game/GameEngine';
+import { SaveManager } from './game/SaveManager';
 import {
   ACCOUNTANT_DISCOUNT_RATE,
   AgriSupplyOrder,
@@ -593,13 +597,31 @@ export default function App() {
   const [hrOpen, setHrOpen] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState<'controls' | 'roles' | 'finance' | 'quickstart'>(
+    'controls',
+  );
+  const [autoShowGuideOnNewGame, setAutoShowGuideOnNewGame] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('freefarm_auto_show_guide_new_game');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const settingsMenuRef = useRef<HTMLDivElement>(null);
   const [dismissTarget, setDismissTarget] = useState<FarmerSummary | null>(null);
   const dismissTargetRef = useRef<FarmerSummary | null>(null);
   dismissTargetRef.current = dismissTarget;
   const modalOpenStateRef = useRef(false);
   modalOpenStateRef.current = Boolean(
-    dismissTarget || activeShop || financeOpen || hrOpen || assignModalOpen || settingsOpen,
+    dismissTarget ||
+      activeShop ||
+      financeOpen ||
+      hrOpen ||
+      assignModalOpen ||
+      settingsOpen ||
+      guideOpen,
   );
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 5>(1);
@@ -608,11 +630,21 @@ export default function App() {
   const [floatingTexts, setFloatingTexts] = useState<FloatingTextItem[]>([]);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
 
+  const handleToggleAutoShowGuide = (next: boolean) => {
+    setAutoShowGuideOnNewGame(next);
+    try {
+      window.localStorage.setItem('freefarm_auto_show_guide_new_game', String(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const openShopModal = (shop: ServiceModalType) => {
     setFinanceOpen(false);
     setHrOpen(false);
     setAssignModalOpen(false);
     setSettingsOpen(false);
+    setGuideOpen(false);
     setDismissTarget(null);
     if (shop === 'barn') {
       setBarnTab('inventory');
@@ -630,6 +662,7 @@ export default function App() {
     setHrOpen(false);
     setAssignModalOpen(false);
     setSettingsOpen(false);
+    setGuideOpen(false);
     setDismissTarget(null);
     setFinanceOpen(true);
   };
@@ -639,6 +672,7 @@ export default function App() {
     setFinanceOpen(false);
     setAssignModalOpen(false);
     setSettingsOpen(false);
+    setGuideOpen(false);
     setDismissTarget(null);
     setHrOpen(true);
   };
@@ -649,8 +683,22 @@ export default function App() {
     setFinanceOpen(false);
     setHrOpen(false);
     setSettingsOpen(false);
+    setGuideOpen(false);
     setDismissTarget(null);
     setAssignModalOpen(true);
+  };
+
+  const openGuideModal = (
+    tab: 'controls' | 'roles' | 'finance' | 'quickstart' = 'controls',
+  ) => {
+    setActiveShop(null);
+    setFinanceOpen(false);
+    setHrOpen(false);
+    setAssignModalOpen(false);
+    setSettingsOpen(false);
+    setDismissTarget(null);
+    setGuideTab(tab);
+    setGuideOpen(true);
   };
 
   useEffect(() => {
@@ -667,6 +715,18 @@ export default function App() {
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
+
+    const hasExistingSave = new SaveManager().load() !== null;
+    if (!hasExistingSave) {
+      try {
+        const storedPref = window.localStorage.getItem('freefarm_auto_show_guide_new_game');
+        if (storedPref === null || storedPref === 'true') {
+          setGuideOpen(true);
+        }
+      } catch {
+        setGuideOpen(true);
+      }
+    }
 
     const engine = new GameEngine(
       container,
@@ -853,6 +913,7 @@ export default function App() {
           setHrOpen(false);
           setAssignModalOpen(false);
           setSettingsOpen(false);
+          setGuideOpen(false);
           return;
         }
         engineRef.current?.clearSelection();
@@ -950,7 +1011,8 @@ export default function App() {
     !activeShop &&
     !financeOpen &&
     !hrOpen &&
-    !assignModalOpen;
+    !assignModalOpen &&
+    !guideOpen;
   const activeInspectPlot =
     inspector.selectedPlot && !inspector.selectedPlot.locked
       ? inspector.selectedPlot
@@ -1427,12 +1489,12 @@ export default function App() {
           )}
         </div>
 
-        {/* Top-Right: 3 Main System Controls */}
+        {/* Top-Right: Main System Controls (1 compact row) */}
         <div ref={settingsMenuRef} className="pointer-events-auto relative shrink-0 flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => (financeOpen ? setFinanceOpen(false) : openFinanceModal())}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
               financeOpen
                 ? 'bg-emerald-700/90 border-emerald-400/60 text-white'
                 : resources.hasAccountant
@@ -1452,7 +1514,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleSpeedToggle}
-            className="px-3 py-1.5 rounded-xl bg-[#121b15]/80 hover:bg-[#1b2920] border border-white/15 text-xs font-semibold text-slate-100 shadow-lg transition-colors cursor-pointer whitespace-nowrap font-mono-num tabular-nums backdrop-blur-md"
+            className="px-2.5 py-1.5 rounded-xl bg-[#121b15]/80 hover:bg-[#1b2920] border border-white/15 text-xs font-semibold text-slate-100 shadow-lg transition-colors cursor-pointer whitespace-nowrap font-mono-num tabular-nums backdrop-blur-md"
             title="Đổi tốc độ mô phỏng (1x / 2x / 5x)"
           >
             {speed}x
@@ -1460,8 +1522,24 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => (guideOpen ? setGuideOpen(false) : openGuideModal(guideTab))}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+              guideOpen
+                ? 'bg-amber-600/90 border-amber-300/70 text-white'
+                : 'bg-[#121b15]/80 hover:bg-[#1b2920] border-amber-400/35 text-amber-200'
+            }`}
+            aria-expanded={guideOpen}
+            aria-label="Mở Cẩm Nang Hướng Dẫn"
+            title="Cẩm Nang Tân Thủ & Hướng Dẫn Chơi"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Hướng dẫn</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSettingsOpen((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
               settingsOpen
                 ? 'bg-[#223127] border-emerald-400/45 text-white'
                 : 'bg-[#121b15]/80 hover:bg-[#1b2920] border-white/15 text-slate-100'
@@ -1474,7 +1552,7 @@ export default function App() {
           </button>
 
           {settingsOpen && (
-            <div className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[#141d17]/95 backdrop-blur-md border border-white/15 shadow-2xl p-2 z-50 space-y-1 text-xs">
+            <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-[#141d17]/95 backdrop-blur-md border border-white/15 shadow-2xl p-2 z-50 space-y-1 text-xs">
               <button
                 type="button"
                 onClick={handleMuteToggle}
@@ -1493,6 +1571,24 @@ export default function App() {
                 </span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => handleToggleAutoShowGuide(!autoShowGuideOnNewGame)}
+                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#1d2921] hover:bg-[#27382d] text-slate-100 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Hiện HD khi ván mới</span>
+                </span>
+                <span
+                  className={`text-[11px] font-semibold ${
+                    autoShowGuideOnNewGame ? 'text-emerald-300' : 'text-slate-400'
+                  }`}
+                >
+                  {autoShowGuideOnNewGame ? 'Bật' : 'Tắt'}
+                </span>
+              </button>
+
               <a
                 href="/farm-3d-mvp.html"
                 download="farm-3d-mvp.html"
@@ -1508,6 +1604,9 @@ export default function App() {
                 onClick={() => {
                   setSettingsOpen(false);
                   engineRef.current?.resetSave();
+                  if (autoShowGuideOnNewGame) {
+                    openGuideModal('controls');
+                  }
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[#35171b] hover:bg-[#4a2026] text-rose-100 font-semibold transition-colors cursor-pointer"
               >
@@ -7659,6 +7758,345 @@ export default function App() {
                   });
                 })()}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Beginner Guide Modal (Cẩm Nang Tân Thủ FreeFarm - 4 Tabs) */}
+      {guideOpen && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setGuideOpen(false);
+          }}
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
+        >
+          <div className="w-[820px] max-w-[96vw] max-h-[86vh] flex flex-col rounded-2xl bg-[#152019]/98 border border-amber-400/45 shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#101813]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/45 flex items-center justify-center shrink-0">
+                  <BookOpen className="w-4 h-4 text-amber-300" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    Cẩm Nang Tân Thủ — Hướng Dẫn Chơi FreeFarm
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Làm quen điều khiển AOE, nhân sự, tài chính & lộ trình phát triển trang trại
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Đóng cẩm nang hướng dẫn"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 4 Navigation Tabs */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 px-5 py-2.5 bg-[#121b15] border-b border-white/10">
+              {[
+                {
+                  id: 'controls' as const,
+                  label: '1. Điều Khiển AOE',
+                  icon: <Camera className="w-3.5 h-3.5 shrink-0" />,
+                },
+                {
+                  id: 'roles' as const,
+                  label: '2. Vai Trò Nhân Sự',
+                  icon: <Users className="w-3.5 h-3.5 shrink-0" />,
+                },
+                {
+                  id: 'finance' as const,
+                  label: '3. Tài Chính & Cấp Độ',
+                  icon: <Coins className="w-3.5 h-3.5 shrink-0" />,
+                },
+                {
+                  id: 'quickstart' as const,
+                  label: '4. Khởi Nghiệp Nhanh',
+                  icon: <Sprout className="w-3.5 h-3.5 shrink-0" />,
+                },
+              ].map((tab) => {
+                const active = guideTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setGuideTab(tab.id)}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-amber-600/85 border-amber-300/70 text-white shadow'
+                        : 'bg-[#1a261e] border-white/10 text-slate-300 hover:bg-[#223227] hover:text-white'
+                    }`}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tab Content */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs text-slate-200">
+              {guideTab === 'controls' && (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-sky-400/30 space-y-1.5">
+                    <div className="flex items-center gap-2 font-bold text-sky-300">
+                      <Camera className="w-4 h-4 shrink-0" />
+                      <span>Điều Khiển Camera 3D</span>
+                    </div>
+                    <p className="leading-relaxed text-slate-200">
+                      Dùng phím{' '}
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-white/20 font-mono-num text-[11px] text-amber-200">
+                        W
+                      </kbd>{' '}
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-white/20 font-mono-num text-[11px] text-amber-200">
+                        A
+                      </kbd>{' '}
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-white/20 font-mono-num text-[11px] text-amber-200">
+                        S
+                      </kbd>{' '}
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-white/20 font-mono-num text-[11px] text-amber-200">
+                        D
+                      </kbd>{' '}
+                      hoặc giữ <strong>chuột giữa</strong> kéo để di chuyển / xoay góc nhìn quanh
+                      bản đồ; <strong>lăn con lăn chuột</strong> để phóng to / thu nhỏ.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-emerald-400/30 space-y-1.5">
+                    <div className="flex items-center gap-2 font-bold text-emerald-300">
+                      <Users className="w-4 h-4 shrink-0" />
+                      <span>Chọn Nhân Vật (Kiểu Đế Chế AOE)</span>
+                    </div>
+                    <p className="leading-relaxed text-slate-200">
+                      <strong>Click chuột trái</strong> trực tiếp vào từng nhân vật, hoặc{' '}
+                      <strong>nhấn giữ kéo chuột trái</strong> tạo khung{' '}
+                      <span className="text-emerald-300 font-semibold">xanh lá</span> để quét chọn
+                      nhiều người cùng lúc. Click chuột trái ra khoảng đất trống để bỏ chọn.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-amber-400/30 space-y-1.5">
+                    <div className="flex items-center gap-2 font-bold text-amber-300">
+                      <MapPin className="w-4 h-4 shrink-0" />
+                      <span>Ra Lệnh Di Chuyển & Giao Việc</span>
+                    </div>
+                    <p className="leading-relaxed text-slate-200">
+                      <strong>Click chuột phải</strong> xuống nền đất để nhân vật đang chọn di
+                      chuyển tới đó; <strong>click chuột phải</strong> vào công trình, phương tiện
+                      (xe cút kít, máy xới, máy cày, xe tải) hoặc ô đất / chuồng trại / ao cá để
+                      giao việc trực tiếp.
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[#141e18] border border-white/10 text-[11px] text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Phím tắt hữu ích: <strong>ESC</strong> đóng bảng / bỏ chọn ·{' '}
+                      <strong>H</strong> ẩn hoặc hiện thanh điều hướng phía dưới.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {guideTab === 'roles' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-amber-400/35 space-y-1">
+                    <div className="font-bold text-amber-300">
+                      Ông Chủ (Mũ cao bồi)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      Trực tiếp đi giao dịch tại Chợ Quê, Trung tâm Dịch vụ, Ngân Hàng, Chi Cục
+                      Thuế, Siêu Thị và Nhà Máy Thủy Sản.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-emerald-400/35 space-y-1">
+                    <div className="font-bold text-emerald-300">
+                      Nông Dân (Nón lá)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      Thực hiện quy trình tự động <strong>5 bước trồng trọt</strong> (Xới đất →
+                      Gieo hạt → Tưới nước → Bón phân → Thu hoạch bằng xe cút kít), chăm sóc Gà/Bò
+                      và nuôi <strong>Cá 4 bước</strong> (Vệ sinh ao → Thả giống → Cho ăn 4 lần →
+                      Thu hoạch). Sau mỗi vụ tự nghỉ ngơi 1 phút rồi làm tiếp.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-orange-400/35 space-y-1">
+                    <div className="font-bold text-orange-300">
+                      Công Nhân Xưởng (Mũ cam)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      Vận hành Cối Xay Gió, Xưởng Bánh Mì, Xưởng Phô Mai để tinh chế nông sản và
+                      tăng gấp 3 lần giá trị bán hàng.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-blue-400/35 space-y-1">
+                    <div className="font-bold text-blue-300">
+                      Tài Xế Xe Tải (Mũ xanh)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      Điều khiển các dòng xe tải chở hàng (sức chứa 20, 30, 40 hàng) chạy trên
+                      tuyến đường nhựa 2 làn để giao đơn hàng sỉ.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-indigo-400/35 space-y-1">
+                    <div className="font-bold text-indigo-300">
+                      Kế Toán (Áo vest)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      Mở khóa Sổ Thu - Chi chi tiết, giảm <strong>15%</strong> quỹ lương/chi phí
+                      thuê, giảm lãi vay ngân hàng còn <strong>7%/ngày</strong> và tự động nộp thuế
+                      được giảm <strong>20%</strong>.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-cyan-400/35 space-y-1">
+                    <div className="font-bold text-cyan-300">
+                      Quản Lý & Nhân Viên Bán Hàng (Sales)
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-slate-200">
+                      <strong>Quản lý</strong> tự động đi kiểm tra và mua bù{' '}
+                      <strong>200%</strong> vật tư thiếu hụt. <strong>Sales</strong> tự chốt hợp
+                      đồng, điều phối tối đa <strong>2 xe tải song song</strong> cho đơn hàng lớn và
+                      tiếp thị săn Hợp đồng VIP.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {guideTab === 'finance' && (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-amber-400/35 space-y-1.5">
+                    <div className="flex items-center gap-2 font-bold text-amber-300">
+                      <Clock className="w-4 h-4 shrink-0" />
+                      <span>Thời Gian, Quỹ Lương & Cứu Trợ Ngân Hàng</span>
+                    </div>
+                    <p className="leading-relaxed text-slate-200">
+                      1 ngày trong game kéo dài <strong>7 phút (420 giây)</strong>. Cuối ngày hệ
+                      thống tự động trừ lương nhân viên và tiền thuê đất/máy móc. Nếu thiếu vàng,
+                      nhân viên sẽ <strong>đình công</strong> — bạn có thể vay Ngân Hàng tối đa{' '}
+                      <strong>1.500 vàng</strong> để xoay vòng vốn và trả lương kịp thời.
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-sky-400/35 space-y-1.5">
+                    <div className="flex items-center gap-2 font-bold text-sky-300">
+                      <Scale className="w-4 h-4 shrink-0" />
+                      <span>Thuế Kinh Doanh & Chi Cục Thuế</span>
+                    </div>
+                    <p className="leading-relaxed text-slate-200">
+                      Thuế kinh doanh bằng <strong>10% doanh thu</strong> bán hàng, chốt sổ và nộp
+                      định kỳ mỗi <strong>3 ngày</strong> tại Chi Cục Thuế. Nộp trễ quá thời hạn ân
+                      hạn sẽ bị phạt thêm <strong>5%/ngày</strong> (thuê Kế toán giúp giảm ngay 20%
+                      tiền thuế và tự đi nộp hộ).
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#1b2820] border border-emerald-400/35 space-y-1.5">
+                    <div className="flex items-center gap-2 font-bold text-emerald-300">
+                      <Star className="w-4 h-4 shrink-0" />
+                      <span>Lộ Trình Thăng Cấp Trang Trại (Lv.1 → Lv.17)</span>
+                    </div>
+                    <p className="leading-relaxed text-slate-200">
+                      Tích lũy điểm EXP mỗi khi xuất nông sản/thành phẩm vào Nhà Kho để mở khóa
+                      thêm ô đất trồng mới và các phân khu chiến lược:
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+                      <div className="p-2 rounded-lg bg-[#141f18] border border-white/10">
+                        <div className="font-bold text-amber-300">Lv.2</div>
+                        <div className="text-slate-300">Cà rốt, Chuồng Gà, Quản lý</div>
+                      </div>
+                      <div className="p-2 rounded-lg bg-[#141f18] border border-white/10">
+                        <div className="font-bold text-amber-300">Lv.3</div>
+                        <div className="text-slate-300">Cà chua, Chuồng Bò, Thú y & Sales</div>
+                      </div>
+                      <div className="p-2 rounded-lg bg-[#141f18] border border-white/10">
+                        <div className="font-bold text-amber-300">Lv.4</div>
+                        <div className="text-slate-300">Xưởng Chế Biến, Vận tải & Siêu Thị</div>
+                      </div>
+                      <div className="p-2 rounded-lg bg-[#141f18] border border-white/10">
+                        <div className="font-bold text-cyan-300">Lv.6</div>
+                        <div className="text-slate-300">6 Ao Cá phía Nam & Nhà Máy Thủy Sản</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {guideTab === 'quickstart' && (
+                <div className="space-y-2.5">
+                  {[
+                    {
+                      step: 'Bước 1',
+                      title: 'Canh tác những thửa ruộng đầu tiên',
+                      desc: 'Chọn Nông dân (click chuột trái) rồi chuột phải vào ô ruộng đất trống để bắt đầu chu trình tự động: xới đất, gieo hạt lúa mì, tưới nước và bón phân.',
+                      color: 'border-emerald-400/40 text-emerald-300',
+                    },
+                    {
+                      step: 'Bước 2',
+                      title: 'Thu hoạch & giao dịch tại Chợ Quê',
+                      desc: 'Khi lúa chín, Nông dân tự dùng xe cút kít thu hoạch về Nhà Kho. Điều khiển Ông chủ chạy sang Chợ Quê phía Đông để bán nông sản lấy vàng và mua thêm hạt giống / phân bón.',
+                      color: 'border-amber-400/40 text-amber-300',
+                    },
+                    {
+                      step: 'Bước 3',
+                      title: 'Mở rộng nhân sự & trang thiết bị',
+                      desc: 'Ghé Trung tâm Dịch vụ Nông nghiệp & Cung ứng Lao động phía Bắc để thuê thêm Nông dân, mua hoặc thuê Máy xới đất và Xe cút kít nhằm tăng tốc sản xuất.',
+                      color: 'border-sky-400/40 text-sky-300',
+                    },
+                    {
+                      step: 'Bước 4',
+                      title: 'Tự động hóa & vươn tầm đại nông trang',
+                      desc: 'Tích lũy EXP lên các cấp cao hơn để mở Chuồng Gà/Bò, Xưởng Chế Biến, Ao Nuôi Cá và thuê Kế toán, Quản lý, Sales giúp vận hành tự động toàn bộ trang trại.',
+                      color: 'border-cyan-400/40 text-cyan-300',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.step}
+                      className={`p-3.5 rounded-xl bg-[#1b2820] border ${item.color.split(' ')[0]} flex items-start gap-3`}
+                    >
+                      <span
+                        className={`px-2.5 py-1 rounded-lg bg-[#121a15] border border-white/10 font-bold text-[11px] shrink-0 ${item.color.split(' ')[1]}`}
+                      >
+                        {item.step}
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-white">{item.title}</div>
+                        <p className="text-[11px] leading-relaxed text-slate-300">{item.desc}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Footer with Auto-show toggle on New Game / Reset */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-t border-white/10 bg-[#101813] text-xs">
+              <label className="flex items-center gap-2 text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoShowGuideOnNewGame}
+                  onChange={(e) => handleToggleAutoShowGuide(e.target.checked)}
+                  className="w-4 h-4 rounded accent-amber-500 cursor-pointer"
+                />
+                <span>Tự động mở Cẩm nang khi bắt đầu ván mới (Reset Game)</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setGuideOpen(false)}
+                className="px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+              >
+                Đã hiểu — Bắt đầu chơi
+              </button>
             </div>
           </div>
         </div>
