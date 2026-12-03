@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { NavigationGrid } from './Pathfinder';
 import {
+  PLANT_RENT_DAILY,
   PROCESSING_RECIPES,
   ProcessingLineType,
   ProcessingRecipeId,
@@ -8,14 +9,15 @@ import {
   SavedProcessorData,
 } from './types';
 
-export const MAX_WORKERS_PER_PLANT = 3;
+export const MAX_WORKERS_PER_PLANT = 5;
 
 /**
  * ProcessingPlant - Animated Low-Poly Agricultural Processing Buildings:
  * - Cối Xay Gió (Windmill): Rotating 4-sail blades & stone millwheel making Flour (30s).
  * - Xưởng Bánh Mì (Bakery): Brick hearth bakery oven, bread display rack & chimney smoke making Bread (45s).
  * - Xưởng Phô Mai (Cheese Factory): Creamery hall, copper aging vat, press piston & yellow cheese racks making Cheese (60s).
- * Supports up to 3 simultaneous Công nhân xưởng with speed scaling: 1=100%, 2=160%, 3=220%.
+ * Supports daily factory rental & up to 5 simultaneous Công nhân xưởng with speed scaling:
+ * 1=100%, 2=160%, 3=220%, 4=275%, 5=330%.
  */
 export class ProcessingPlant {
   public readonly id: string;
@@ -23,6 +25,7 @@ export class ProcessingPlant {
   public readonly label: string;
   public readonly position: THREE.Vector3;
   public readonly interactPoint: THREE.Vector3;
+  public readonly workSlots: THREE.Vector3[] = [];
   public readonly group: THREE.Group;
   public readonly hitMesh: THREE.Mesh;
 
@@ -34,6 +37,9 @@ export class ProcessingPlant {
   public inputFetcherId: string | null = null;
   public readonly requiredFarmLevel = 4;
   public progressionLocked = false;
+  public isRented = false;
+  public readonly dailyRent: number;
+  public rentedAtDay = 1;
 
   private highlightRing: THREE.Mesh;
   private isHovered = false;
@@ -75,24 +81,27 @@ export class ProcessingPlant {
           ? 'Xưởng Làm Bánh Mì'
           : 'Xưởng Làm Phô Mai';
     this.position = position.clone();
+    this.dailyRent = PLANT_RENT_DAILY[type];
     this.activeRecipe =
       type === 'windmill' ? 'flour' : type === 'bakery' ? 'bread' : 'cheese';
 
     this.group = new THREE.Group();
     this.group.position.copy(position);
 
+    this.buildCourtyardAndWorkstations();
+
     if (type === 'windmill') {
       this.buildWindmill();
-      this.interactPoint = position.clone().add(new THREE.Vector3(0, 0, 3.65));
+      this.interactPoint = position.clone().add(new THREE.Vector3(0, 0, 3.45));
     } else if (type === 'bakery') {
       this.buildBakery();
-      this.interactPoint = position.clone().add(new THREE.Vector3(0, 0, 3.75));
+      this.interactPoint = position.clone().add(new THREE.Vector3(0, 0, 3.55));
     } else {
       this.buildCheeseFactory();
-      this.interactPoint = position.clone().add(new THREE.Vector3(0, 0, 3.75));
+      this.interactPoint = position.clone().add(new THREE.Vector3(0, 0, 3.55));
     }
 
-    const ringInner = type === 'windmill' ? 2.65 : 2.95;
+    const ringInner = type === 'windmill' ? 2.85 : 3.1;
     const ringGeo = new THREE.RingGeometry(ringInner, ringInner + 0.34, 36);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
@@ -107,17 +116,17 @@ export class ProcessingPlant {
 
     const hitGeo =
       type === 'windmill'
-        ? new THREE.BoxGeometry(4.6, 7.2, 4.6)
-        : new THREE.BoxGeometry(5.0, 5.1, 4.6);
+        ? new THREE.BoxGeometry(5.6, 7.2, 6.2)
+        : new THREE.BoxGeometry(6.2, 5.1, 6.2);
     this.hitMesh = new THREE.Mesh(hitGeo, new THREE.MeshBasicMaterial({ visible: false }));
     this.hitMesh.position.y = type === 'windmill' ? 3.5 : 2.45;
     this.hitMesh.userData = { entityType: 'processor', entity: this };
     this.group.add(this.hitMesh);
 
-    // Overhead rooftop Sprite (Progress bar + Product Icon + Multi-worker count)
+    // Overhead rooftop Sprite (Progress bar + Product Icon + Multi-worker count + Rental status)
     this.statusCanvas = document.createElement('canvas');
-    this.statusCanvas.width = 340;
-    this.statusCanvas.height = 136;
+    this.statusCanvas.width = 360;
+    this.statusCanvas.height = 140;
     this.statusCtx = this.statusCanvas.getContext('2d')!;
     this.statusTexture = new THREE.CanvasTexture(this.statusCanvas);
     this.statusTexture.colorSpace = THREE.SRGBColorSpace;
@@ -130,15 +139,84 @@ export class ProcessingPlant {
         depthTest: false,
       }),
     );
-    this.statusSprite.scale.set(4.0, 1.6, 1);
+    this.statusSprite.scale.set(4.2, 1.65, 1);
     this.statusSprite.position.set(0, type === 'windmill' ? 7.9 : 5.4, 0);
     this.group.add(this.statusSprite);
 
     this.redrawOverheadHud(true);
   }
 
+  private buildCourtyardAndWorkstations(): void {
+    const padMat = new THREE.MeshStandardMaterial({
+      color: 0xa1998b,
+      roughness: 0.92,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.04, 7.6), padMat);
+    pad.position.set(0, 0.028, 0.65);
+    pad.receiveShadow = true;
+    this.group.add(pad);
+
+    const bollardMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78 });
+    [
+      [-3.15, -2.9],
+      [3.15, -2.9],
+      [-3.15, 4.15],
+      [3.15, 4.15],
+    ].forEach(([bx, bz]) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.55, 8), bollardMat);
+      post.position.set(bx, 0.275, bz);
+      post.castShadow = true;
+      this.group.add(post);
+    });
+
+    // 5 symmetric workstation discs neatly fanned in front courtyard facing the machine
+    const localOffsets: [number, number][] = [
+      [0, 3.35],
+      [-1.15, 3.55],
+      [1.15, 3.55],
+      [-2.25, 3.15],
+      [2.25, 3.15],
+    ];
+    const discMat = new THREE.MeshStandardMaterial({
+      color: 0xe2d9c8,
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.55,
+    });
+
+    localOffsets.forEach(([ox, oz]) => {
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.44, 0.03, 16), discMat);
+      disc.position.set(ox, 0.05, oz);
+      disc.receiveShadow = true;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.03, 6, 18), rimMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(ox, 0.065, oz);
+      this.group.add(disc, rim);
+      this.workSlots.push(this.position.clone().add(new THREE.Vector3(ox, 0, oz)));
+    });
+  }
+
+  public getWorkSlotPosition(workerId: string): THREE.Vector3 {
+    const idx = this.assignedWorkerIds.indexOf(workerId);
+    if (idx >= 0 && idx < this.workSlots.length) {
+      return this.workSlots[idx].clone();
+    }
+    return (this.workSlots[0] ?? this.interactPoint).clone();
+  }
+
   public static getSpeedMultiplierForCount(activeCount: number): number {
-    if (activeCount >= 3) return 2.2;
+    if (activeCount >= 5) return 3.3;
+    if (activeCount === 4) return 2.75;
+    if (activeCount === 3) return 2.2;
     if (activeCount === 2) return 1.6;
     return 1.0;
   }
@@ -154,6 +232,27 @@ export class ProcessingPlant {
     if (this.progressionLocked === locked) return;
     this.progressionLocked = locked;
     this.redrawOverheadHud(true);
+  }
+
+  public rentPlant(day: number): boolean {
+    if (this.progressionLocked || this.isRented) return false;
+    this.isRented = true;
+    this.rentedAtDay = Math.max(1, day);
+    this.triggerPulse();
+    this.redrawOverheadHud(true);
+    return true;
+  }
+
+  public returnPlant(): boolean {
+    if (!this.isRented) return false;
+    this.isRented = false;
+    this.machineState = 'idle';
+    this.progressTimer = 0;
+    this.workerWaitingInputs = false;
+    this.clearAllWorkers();
+    this.triggerPulse();
+    this.redrawOverheadHud(true);
+    return true;
   }
 
   public isFull(): boolean {
@@ -606,10 +705,10 @@ export class ProcessingPlant {
   public registerObstacles(navGrid: NavigationGrid): void {
     if (this.type === 'windmill') {
       navGrid.markRectObstacle(this.position.x, this.position.z, 4.2, 4.2);
-      navGrid.markWalkableRect(this.interactPoint.x, this.interactPoint.z, 2.8, 2.4);
+      navGrid.markWalkableRect(this.position.x, this.position.z + 3.45, 5.8, 2.4);
     } else {
       navGrid.markRectObstacle(this.position.x, this.position.z, 4.8, 4.4);
-      navGrid.markWalkableRect(this.interactPoint.x, this.interactPoint.z, 2.8, 2.4);
+      navGrid.markWalkableRect(this.position.x, this.position.z + 3.45, 5.8, 2.4);
     }
   }
 
@@ -705,9 +804,12 @@ export class ProcessingPlant {
     if (this.progressionLocked) {
       return `Mở khóa ở Trang trại Lv.${this.requiredFarmLevel} (800 EXP)`;
     }
+    if (!this.isRented) {
+      return `Chưa thuê xưởng · Giá thuê ${this.dailyRent}V/ngày`;
+    }
     const cfg = PROCESSING_RECIPES[this.activeRecipe];
     if (this.assignedWorkerIds.length === 0) {
-      return `Chưa có Công nhân xưởng (${cfg.shortLabel})`;
+      return `Đã thuê (${this.dailyRent}V/ng) · Chưa có Công nhân (${cfg.shortLabel})`;
     }
     const multPct = Math.round(this.getSpeedMultiplier() * 100);
     const crew = `(${this.assignedWorkerIds.length}/${MAX_WORKERS_PER_PLANT} · ${multPct}%)`;
@@ -795,7 +897,7 @@ export class ProcessingPlant {
         ? Math.max(0, Math.ceil((cfg.duration - this.progressTimer) / Math.max(0.1, this.getSpeedMultiplier())))
         : 0;
     const hasWorker = workerCount > 0;
-    const key = `${this.progressionLocked}|${this.activeRecipe}|${this.machineState}|${pct}|${remSec}|${workerCount}|${speedPct}|${this.workerWaitingInputs}`;
+    const key = `${this.progressionLocked}|${this.isRented}|${this.activeRecipe}|${this.machineState}|${pct}|${remSec}|${workerCount}|${speedPct}|${this.workerWaitingInputs}`;
     if (!force && key === this.lastHudKey) return;
     this.lastHudKey = key;
 
@@ -804,7 +906,11 @@ export class ProcessingPlant {
     const H = this.statusCanvas.height;
     ctx.clearRect(0, 0, W, H);
 
-    ctx.fillStyle = this.progressionLocked ? 'rgba(15, 23, 42, 0.94)' : 'rgba(17, 25, 19, 0.92)';
+    ctx.fillStyle = this.progressionLocked
+      ? 'rgba(15, 23, 42, 0.94)'
+      : !this.isRented
+        ? 'rgba(30, 27, 22, 0.92)'
+        : 'rgba(17, 25, 19, 0.92)';
     ctx.beginPath();
     ctx.roundRect(6, 6, W - 12, H - 12, 20);
     ctx.fill();
@@ -822,6 +928,24 @@ export class ProcessingPlant {
       ctx.fillStyle = '#cbd5e1';
       ctx.font = '600 18px sans-serif';
       ctx.fillText('Đạt 800 EXP để mở khóa chế biến', W / 2, 88);
+      this.statusTexture.needsUpdate = true;
+      return;
+    }
+
+    if (!this.isRented) {
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.stroke();
+
+      this.drawProductIcon(ctx, this.activeRecipe, 56, 68);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fde68a';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(`CHƯA THUÊ XƯỞNG`, 104, 48);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '600 19px sans-serif';
+      ctx.fillText(`Thuê: ${this.dailyRent}V/ngày · Tối đa 5 NV`, 104, 88);
       this.statusTexture.needsUpdate = true;
       return;
     }
@@ -854,7 +978,7 @@ export class ProcessingPlant {
     ctx.textAlign = 'right';
     ctx.font = 'bold 17px sans-serif';
     ctx.fillStyle = hasWorker ? '#fdba74' : '#94a3b8';
-    ctx.fillText(`NV:${workerCount}/3 (${speedPct}%)`, W - 20, 34);
+    ctx.fillText(`NV:${workerCount}/${MAX_WORKERS_PER_PLANT} (${speedPct}%)`, W - 20, 34);
 
     ctx.textAlign = 'left';
     ctx.font = '600 18px sans-serif';
@@ -912,11 +1036,13 @@ export class ProcessingPlant {
   ): void {
     this.animTime += rawDelta;
     this.lastLevelSpeedFactor = Math.max(1, workerLevelSpeedFactor);
-    const effectiveWorkers = isOnStrike || this.progressionLocked ? 0 : activeOperatingWorkers;
+    const effectiveWorkers =
+      isOnStrike || this.progressionLocked || !this.isRented ? 0 : activeOperatingWorkers;
     this.lastActiveWorkers = Math.max(effectiveWorkers, this.assignedWorkerIds.length > 0 ? 1 : 0);
 
     const isActivelyRunning =
       !this.progressionLocked &&
+      this.isRented &&
       this.machineState === 'processing' &&
       effectiveWorkers > 0 &&
       !isOnStrike;
@@ -1020,6 +1146,8 @@ export class ProcessingPlant {
       progressTimer: Number(this.progressTimer.toFixed(2)),
       assignedWorkerIds: [...this.assignedWorkerIds],
       assignedWorkerId: this.assignedWorkerIds[0] ?? null,
+      isRented: this.isRented,
+      rentedAtDay: this.rentedAtDay,
     };
   }
 
@@ -1044,6 +1172,15 @@ export class ProcessingPlant {
     } else {
       this.assignedWorkerIds = [];
     }
+    if (typeof data.isRented === 'boolean') {
+      this.isRented = data.isRented;
+    } else {
+      this.isRented =
+        this.machineState !== 'idle' ||
+        this.assignedWorkerIds.length > 0 ||
+        Boolean(data.assignedWorkerId);
+    }
+    this.rentedAtDay = Math.max(1, data.rentedAtDay ?? 1);
     this.inputFetcherId = null;
     this.workerWaitingInputs = false;
     this.redrawOverheadHud(true);
@@ -1058,6 +1195,8 @@ export class ProcessingPlant {
     this.assignedWorkerIds = [];
     this.inputFetcherId = null;
     this.workerWaitingInputs = false;
+    this.isRented = false;
+    this.rentedAtDay = 1;
     this.redrawOverheadHud(true);
   }
 }

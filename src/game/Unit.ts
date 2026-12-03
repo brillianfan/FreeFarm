@@ -960,6 +960,16 @@ export interface WorldBridge {
   ): { species: FishSpecies; count: number; fromBarn: number; bought: number };
   refundFishFry(species: FishSpecies, qty: number): void;
   depositFish(species: FishSpecies, amount: number): void;
+  isFishBoatLoadingAtPier(): boolean;
+  getFishBoatNeededSpecies(): { pangasius: number; carp: number };
+  deliverFishToFishBoat(
+    species: FishSpecies,
+    count: number,
+    pondId: string,
+    stockedCount: number,
+    survivalPct: number,
+  ): void;
+  getAquaculturePierPoint(): THREE.Vector3;
   depositOrganicFertilizer(amount: number): void;
   depositLivestockProduct(penType: PenType, amount: number): void;
   findNearestFreeVehicle(fromPos: THREE.Vector3): import('./Vehicle').Vehicle | null;

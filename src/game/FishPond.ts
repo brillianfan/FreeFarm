@@ -6,13 +6,16 @@ import {
   FISH_LOT_BUY_PRICE,
   FISH_LOT_RENT_DAILY,
   FISH_POND_DIG_COST,
+  FISH_POND_MAX_LEVEL,
   FISH_POND_REQUIRED_LEVEL,
+  FISH_POND_UPGRADE_CONFIG,
+  FishPondLevel,
   FishSpecies,
   LandExpansionStatus,
   MAX_FISH_FEEDINGS,
-  MAX_FISH_PER_POND,
   PondStage,
   SavedFishPondData,
+  getMaxFishForPondLevel,
 } from './types';
 
 function createPondSignTexture(
@@ -103,20 +106,32 @@ function createPondIconTexture(kind: 'clean' | 'stock' | 'feed' | 'harvest' | 'l
     ctx.textBaseline = 'middle';
     ctx.fillText('CÁM', 80, 86);
   } else if (kind === 'harvest') {
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#facc15';
     ctx.beginPath();
-    ctx.ellipse(76, 82, 32, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(68, 92, 28, 14, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(104, 82);
-    ctx.lineTo(124, 66);
-    ctx.lineTo(124, 98);
+    ctx.moveTo(92, 92);
+    ctx.lineTo(112, 78);
+    ctx.lineTo(112, 106);
     ctx.closePath();
     ctx.fill();
+    // Crisp green ready checkmark badge
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(114, 52, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(106, 52);
+    ctx.lineTo(112, 59);
+    ctx.lineTo(123, 44);
+    ctx.stroke();
     ctx.fillStyle = '#fef08a';
-    ctx.font = 'bold 20px sans-serif';
+    ctx.font = 'bold 17px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('VỚT CÁ', 80, 44);
+    ctx.fillText('CHỜ XUẤT', 68, 52);
   } else {
     ctx.fillStyle = '#fde68a';
     ctx.font = 'bold 28px sans-serif';
@@ -160,6 +175,7 @@ export class FishPond {
 
   public status: LandExpansionStatus = 'locked';
   public priceTier: number | null = null;
+  public level: FishPondLevel = 1;
   public isDug = false;
   public pondStage: PondStage = 'needs_clean';
   public waterDirty = true;
@@ -181,6 +197,7 @@ export class FishPond {
   private waterMesh!: THREE.Mesh;
   private waterMat!: THREE.MeshStandardMaterial;
   private aeratorPaddle!: THREE.Group;
+  private extraAeratorFloat!: THREE.Mesh;
   private rippleRings: THREE.Mesh[] = [];
   private fishes: SwimmingFish[] = [];
   private highlightMesh: THREE.Mesh;
@@ -402,6 +419,15 @@ export class FishPond {
     }
     this.pondGroup.add(this.aeratorPaddle);
 
+    // Secondary west aerator unlocked visually when upgraded >= Lv.3
+    this.extraAeratorFloat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.85, 0.16, 0.45),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45 }),
+    );
+    this.extraAeratorFloat.position.set(-2.3, 0.22, -0.2);
+    this.extraAeratorFloat.visible = false;
+    this.pondGroup.add(this.extraAeratorFloat);
+
     const rippleMat = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
@@ -473,10 +499,32 @@ export class FishPond {
     this.syncVisuals();
   }
 
+  public getMaxFish(): number {
+    return getMaxFishForPondLevel(this.level);
+  }
+
+  public getNextUpgradeCost(): number | null {
+    if (this.level >= FISH_POND_MAX_LEVEL) return null;
+    const nextLv = (this.level + 1) as FishPondLevel;
+    return FISH_POND_UPGRADE_CONFIG[nextLv].upgradeCost;
+  }
+
+  public canUpgrade(): boolean {
+    return !this.progressionLocked && this.status !== 'locked' && this.isDug && this.level < FISH_POND_MAX_LEVEL;
+  }
+
+  public upgradeLevel(): boolean {
+    if (!this.canUpgrade()) return false;
+    this.level = Math.min(FISH_POND_MAX_LEVEL, this.level + 1) as FishPondLevel;
+    this.syncVisuals();
+    return true;
+  }
+
   public setStatus(status: LandExpansionStatus, priceTier?: number): void {
     this.status = status;
     this.priceTier = status === 'locked' ? null : priceTier ?? this.priceTier;
     if (status === 'locked') {
+      this.level = 1;
       this.isDug = false;
       this.pondStage = 'needs_clean';
       this.waterDirty = true;
@@ -565,7 +613,7 @@ export class FishPond {
   public addFish(qty = 1): number {
     if (this.progressionLocked || this.status === 'locked' || !this.isDug) return 0;
     if (this.waterDirty || this.pondStage === 'needs_clean') return 0;
-    const room = MAX_FISH_PER_POND - this.fishCount;
+    const room = this.getMaxFish() - this.fishCount;
     const added = Math.max(0, Math.min(room, qty));
     if (added <= 0) return 0;
     const wasEmpty = this.fishCount === 0;
@@ -646,6 +694,9 @@ export class FishPond {
     this.plannedGroup.visible = this.status === 'locked';
     this.emptyPadGroup.visible = this.status !== 'locked' && !this.isDug;
     this.pondGroup.visible = this.status !== 'locked' && this.isDug;
+    if (this.extraAeratorFloat) {
+      this.extraAeratorFloat.visible = this.level >= 3;
+    }
 
     if (this.waterMat) {
       if (this.waterDirty || this.pondStage === 'needs_clean') {
@@ -709,7 +760,7 @@ export class FishPond {
       return `Sẵn sàng thả giống (${cfg.label}) — Chờ thả cá vào ao`;
     }
     if (this.readyToHarvest || this.pondStage === 'ready_to_harvest') {
-      return `Sẵn sàng thu hoạch (${this.fishCount} ${cfg.label} · +${this.fishCount * cfg.expPerFish} EXP)`;
+      return `Cá đã trưởng thành (${this.fishCount}/${this.getMaxFish()} ${cfg.label}) — Giữ dưới ao chờ Tàu Chở Cá`;
     }
     if (this.needsFeed) {
       return `Đang nuôi ${this.fishCount} ${cfg.label} — Cần cho ăn Cám (Đợt ${this.feedCount + 1}/${MAX_FISH_FEEDINGS})`;
@@ -811,6 +862,7 @@ export class FishPond {
       id: this.id,
       status: this.status,
       priceTier: this.priceTier ?? undefined,
+      level: this.level,
       isDug: this.isDug,
       pondStage: this.pondStage,
       waterDirty: this.waterDirty,
@@ -829,9 +881,11 @@ export class FishPond {
   public restore(data: SavedFishPondData): void {
     this.status = data.status ?? 'locked';
     this.priceTier = this.status === 'locked' ? null : data.priceTier ?? null;
+    const savedLv = Math.max(1, Math.min(FISH_POND_MAX_LEVEL, data.level ?? 1)) as FishPondLevel;
+    this.level = this.status === 'locked' ? 1 : savedLv;
     this.isDug = this.status !== 'locked' && Boolean(data.isDug);
     this.species = data.species === 'carp' ? 'carp' : 'pangasius';
-    this.fishCount = Math.max(0, Math.min(MAX_FISH_PER_POND, data.fishCount ?? 0));
+    this.fishCount = Math.max(0, Math.min(this.getMaxFish(), data.fishCount ?? 0));
     this.stockedCount =
       typeof data.stockedCount === 'number'
         ? Math.max(this.fishCount, data.stockedCount)
@@ -869,6 +923,7 @@ export class FishPond {
   public reset(): void {
     this.status = 'locked';
     this.priceTier = null;
+    this.level = 1;
     this.isDug = false;
     this.pondStage = 'needs_clean';
     this.waterDirty = true;

@@ -264,10 +264,16 @@ export const BANK_ACCOUNTANT_INTEREST_RATE = 0.07; // 7% / game day with Account
 export const BANK_LOAN_TERM_DAYS = 3; // Maximum 3 game days per loan
 export const BANK_LOAN_PACKAGES = [200, 500, 1000] as const;
 export const STARTER_PLOT_COUNT = 4;
-export const TOTAL_PLOT_SLOTS = 20;
+export const TOTAL_PLOT_SLOTS = 30;
 export const PLOT_RENT_DAILY = 25;
 export const PLOT_BUY_PRICE = 1250; // Base price, dynamic price is 50x current rent
 export const LIVESTOCK_LOT_PRICE_GROWTH = 1.15;
+
+export const PLANT_RENT_DAILY: Record<ProcessingLineType, number> = {
+  windmill: 40,
+  bakery: 65,
+  cheese_factory: 80,
+};
 
 export const TOTAL_LIVESTOCK_LOTS = 10;
 export const LIVESTOCK_LOT_RENT_DAILY = 80;
@@ -297,11 +303,27 @@ export type PondStage =
   | 'waiting_for_stock'
   | 'growing'
   | 'ready_to_harvest';
+export type FishPondLevel = 1 | 2 | 3 | 4 | 5;
 export const FISH_POND_REQUIRED_LEVEL = 6;
-export const TOTAL_FISH_POND_LOTS = 6;
+export const TOTAL_FISH_POND_LOTS = 10;
 export const FISH_LOT_RENT_DAILY = 150;
 export const FISH_LOT_BUY_PRICE = 7500;
 export const FISH_POND_DIG_COST = 400;
+export const FISH_POND_MAX_LEVEL: FishPondLevel = 5;
+export const FISH_POND_UPGRADE_CONFIG: Record<
+  FishPondLevel,
+  { maxFish: number; upgradeCost: number; label: string }
+> = {
+  1: { maxFish: 10, upgradeCost: 0, label: 'Cấp 1 (Cơ bản)' },
+  2: { maxFish: 15, upgradeCost: 250, label: 'Cấp 2 (Mở rộng)' },
+  3: { maxFish: 20, upgradeCost: 450, label: 'Cấp 3 (Bán công nghiệp)' },
+  4: { maxFish: 25, upgradeCost: 750, label: 'Cấp 4 (Công nghiệp)' },
+  5: { maxFish: 30, upgradeCost: 1100, label: 'Cấp 5 (Tối đa)' },
+};
+export function getMaxFishForPondLevel(level: number): number {
+  const lv = Math.max(1, Math.min(FISH_POND_MAX_LEVEL, Math.floor(level))) as FishPondLevel;
+  return FISH_POND_UPGRADE_CONFIG[lv].maxFish;
+}
 export const MAX_FISH_PER_POND = 10;
 export const FISH_EXP_PER_FISH = 12;
 export const FISH_FEED_INTERVAL = 60;
@@ -448,7 +470,7 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 45,
     dailyWage: 18,
     hatDesc: 'Mũ bảo hộ cam',
-    roleDesc: 'Vận hành Cối Xay Gió, Xưởng Bánh Mì & Phô Mai (tối đa 3 người/xưởng); khi rảnh hỗ trợ bốc hàng lên Xe Tải',
+    roleDesc: 'Vận hành Cối Xay Gió, Xưởng Bánh Mì & Phô Mai (tối đa 5 người/xưởng); khi rảnh hỗ trợ bốc hàng lên Xe Tải',
   },
   driver: {
     label: 'Tài xế xe tải',
@@ -476,14 +498,14 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 90,
     dailyWage: 24,
     hatDesc: 'Sơ mi trắng · Thẻ nhân viên · Bảng kẹp hồ sơ',
-    roleDesc: 'Tự bán hàng dư vượt hạn mức an toàn ra Chợ Quê & tự chốt/giao Hợp đồng Siêu Thị (từ Lv.4) · Tối đa 2 người',
+    roleDesc: 'Tự bán hàng dư vượt hạn mức an toàn ra Chợ Quê & tự chốt/giao Hợp đồng Siêu Thị/Thủy Sản (từ Lv.4) · Tối đa 2 người',
   },
   fish_manager: {
     label: 'Quản Lý Vùng Nuôi Cá',
     brokerageFee: 160,
     dailyWage: 36,
     hatDesc: 'Mũ tai bèo / bảo hộ xanh biển',
-    roleDesc: 'Tuần tra 6 Ao Cá phía Nam, gửi báo cáo đề xuất mua cá giống khi ao sạch trống, trực tiếp mua & thả giống xuống ao (Lv.6+)',
+    roleDesc: 'Tuần tra 10 Ao Cá phía Nam, gửi báo cáo đề xuất mua cá giống khi ao sạch trống, trực tiếp mua & thả giống xuống ao (Lv.6+)',
   },
 };
 
@@ -692,14 +714,32 @@ export function isLeveledProfession(profession: ProfessionType | null): boolean 
   return profession === 'farmer' || profession === 'worker';
 }
 
-export const MAX_FARM_LEVEL = 17;
+export const MAX_FARM_LEVEL = 25;
 export const FARM_LEVEL_THRESHOLDS = [
   0, 100, 350, 800, 1400, 2100, 3000, 4100, 5400, 7000, 8500, 10000, 11500,
-  13000, 15000, 17000, 19000,
+  13000, 15000, 17000, 19000, 21500, 24500, 28000, 32000, 36500, 41500, 47000, 53000,
 ] as const;
 
+const MAX_PLOTS_EXTENSION_BONUS: Record<number, number> = {
+  18: 21,
+  19: 22,
+  20: 24,
+  21: 25,
+  22: 26,
+  23: 27,
+  24: 28,
+  25: 30,
+};
+
 export function getMaxFarmPlotsForLevel(level: number): number {
-  return Math.min(TOTAL_PLOT_SLOTS, Math.max(STARTER_PLOT_COUNT, Math.floor(level) + 3));
+  const lv = Math.max(1, Math.min(MAX_FARM_LEVEL, Math.floor(level)));
+  if (lv <= 17) return Math.min(TOTAL_PLOT_SLOTS, Math.max(STARTER_PLOT_COUNT, lv + 3));
+  return MAX_PLOTS_EXTENSION_BONUS[lv] ?? TOTAL_PLOT_SLOTS;
+}
+
+export function getVipLevelBonusRate(level: number): number {
+  const lv = Math.max(1, Math.min(MAX_FARM_LEVEL, Math.floor(level)));
+  return lv > 17 ? Number(((lv - 17) * 0.02).toFixed(2)) : 0;
 }
 
 export const FARM_LEVEL_TITLES: Record<number, string> = {
@@ -720,15 +760,23 @@ export const FARM_LEVEL_TITLES: Record<number, string> = {
   15: 'Nông trại Công nghệ cao',
   16: 'Đại Nông trang',
   17: 'Siêu nông trại',
+  18: 'Nông trại Hạng Thương Gia',
+  19: 'Tổng Công ty Nông sản',
+  20: 'Cụm Kinh tế Xanh',
+  21: 'Tập đoàn Thủy Nông',
+  22: 'Vương quốc Nông nghiệp',
+  23: 'Chuỗi Cung ứng Toàn vùng',
+  24: 'Đỉnh cao Sản xuất',
+  25: 'Huyền thoại Nông trang',
 };
 
 export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   1: 'Tối đa 4 ô đất trồng, Chợ Quê, Nhà Kho, Nông dân, Kế toán, Ngân Hàng & Chi Cục Thuế',
   2: 'Tối đa 5 ô đất (+1 ô), mở khóa Cà rốt, Chuồng Gà & Quản lý trang trại',
   3: 'Tối đa 6 ô đất (+1 ô), mở khóa Cà chua, Chuồng Bò, Thú y & Nhân viên bán hàng',
-  4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến, Công nhân xưởng, Tài xế, Vận tải & Siêu Thị',
+  4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến (thuê xưởng), Công nhân xưởng, Tài xế, Vận tải & Siêu Thị',
   5: 'Tối đa 8 ô đất (+1 ô), mở khóa Khoai tây',
-  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 6 Lô Ao Cá, Nhà Máy Thủy Sản & Quản Lý Vùng Nuôi Cá',
+  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 10 Lô Ao Cá, Tàu Chở Cá, Nhà Máy Thủy Sản & Quản Lý Vùng Nuôi Cá',
   7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
   8: 'Tối đa 11 ô đất (+1 ô), tối ưu chuỗi cung ứng liên hoàn',
   9: 'Tối đa 12 ô đất (+1 ô), tiệm cận quy hoạch trang trại tối đa',
@@ -739,7 +787,15 @@ export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   14: 'Tối đa 17 ô đất (+1 ô), mở rộng quy hoạch nông trại',
   15: 'Tối đa 18 ô đất (+1 ô), mở rộng quy hoạch nông trại',
   16: 'Tối đa 19 ô đất (+1 ô), mở rộng quy hoạch nông trại',
-  17: 'Cấp tối đa: 20 ô trồng, 10 lô chăn nuôi và 6 ao cá',
+  17: 'Tối đa 20 ô đất, 10 lô chăn nuôi và 10 ao cá',
+  18: 'Tối đa 21 ô đất (+1 ô) · +2% thưởng hợp đồng VIP',
+  19: 'Tối đa 22 ô đất (+1 ô) · +4% thưởng hợp đồng VIP',
+  20: 'Tối đa 24 ô đất (+2 ô) · +6% thưởng hợp đồng VIP',
+  21: 'Tối đa 25 ô đất (+1 ô) · +8% thưởng hợp đồng VIP',
+  22: 'Tối đa 26 ô đất (+1 ô) · +10% thưởng hợp đồng VIP',
+  23: 'Tối đa 27 ô đất (+1 ô) · +12% thưởng hợp đồng VIP',
+  24: 'Tối đa 28 ô đất (+1 ô) · +14% thưởng hợp đồng VIP',
+  25: 'Cấp tối đa: 30 ô đất trồng (+2 ô), 10 ao cá Lv.5 & +16% thưởng hợp đồng VIP!',
 };
 
 export const BARN_EXP_VALUES = {
@@ -797,6 +853,7 @@ export type FinanceExpenseCategory =
   | 'wages'
   | 'vehicle_rent'
   | 'land_rent'
+  | 'factory_rent'
   | 'tax'
   | 'supplies_livestock'
   | 'bank_repay';
@@ -861,6 +918,7 @@ export interface FinanceSummary {
   projectedDiscountedWages: number;
   projectedVehicleRent: number;
   projectedLandRent: number;
+  projectedFactoryRent: number;
   wageDebt: number;
   transactions: FinanceEntry[];
 }
@@ -1044,6 +1102,10 @@ export interface GameResources {
   dailyWagesNet: number;
   dailyVehicleRent: number;
   dailyLandRent: number;
+  dailyFactoryRent: number;
+  vipBonusPct: number;
+  fishBoatStatus: string;
+  maturePondFishCount: { pangasius: number; carp: number };
   unlockedLandCount: number;
   unlockedPlotCount: number;
   maxPlotsForLevel: number;
@@ -1185,6 +1247,8 @@ export interface LivestockLotSummary {
 export interface FishPondSummary {
   id: string;
   label: string;
+  level: FishPondLevel;
+  nextUpgradeCost: number | null;
   status: LandExpansionStatus;
   isDug: boolean;
   pondStage: PondStage;
@@ -1218,6 +1282,8 @@ export interface ProcessorSummary {
   id: string;
   type: ProcessingLineType;
   label: string;
+  isRented: boolean;
+  dailyRent: number;
   activeRecipe: ProcessingRecipeId;
   pendingRecipe: ProcessingRecipeId | null;
   machineState: ProcessorMachineState;
@@ -1231,6 +1297,42 @@ export interface ProcessorSummary {
   progressionLocked: boolean;
   requiredFarmLevel: number;
   statusText: string;
+}
+
+export type FishBoatState =
+  | 'MOORED'
+  | 'SAILING_TO_PIER'
+  | 'LOADING_FISH'
+  | 'SAILING_TO_PLANT'
+  | 'UNLOADING'
+  | 'RETURNING_TO_MOOR';
+
+export interface FishBoatSummary {
+  id: string;
+  name: string;
+  state: FishBoatState;
+  statusText: string;
+  capacity: number;
+  cargoPangasius: number;
+  cargoCarp: number;
+  totalCargo: number;
+  assignedContractId: string | null;
+  targetNeededPangasius: number;
+  targetNeededCarp: number;
+}
+
+export interface SavedFishBoatData {
+  state: FishBoatState;
+  x: number;
+  z: number;
+  rotationY: number;
+  cargoPangasius: number;
+  cargoCarp: number;
+  targetNeededPangasius: number;
+  targetNeededCarp: number;
+  assignedContractId: string | null;
+  unloadTimer: number;
+  loadingIdleTimer?: number;
 }
 
 export interface SavedFarmerData {
@@ -1391,6 +1493,7 @@ export interface SavedFishPondData {
   id: string;
   status: LandExpansionStatus;
   priceTier?: number;
+  level?: FishPondLevel;
   isDug: boolean;
   pondStage?: PondStage;
   waterDirty?: boolean;
@@ -1408,6 +1511,8 @@ export interface SavedFishPondData {
 export interface SavedProcessorData {
   id: string;
   type: ProcessingLineType | 'food_factory';
+  isRented?: boolean;
+  rentedAtDay?: number;
   activeRecipe: ProcessingRecipeId;
   pendingRecipe?: ProcessingRecipeId | null;
   machineState: ProcessorMachineState;
@@ -1492,6 +1597,7 @@ export interface SavedGameState {
   supermarketContracts?: SupermarketContract[];
   nextContractSeq?: number;
   serviceTruck?: SavedServiceTruckData;
+  fishBoat?: SavedFishBoatData;
 }
 
 export type ServiceModalType =
@@ -1552,4 +1658,5 @@ export interface GameCallbacks {
   onFloatingText: (worldPos: THREE.Vector3, text: string, tone: FloatingTextTone) => void;
   onAutoSave?: (savedAt: number | null) => void;
   onCandidatesChange?: (candidates: Record<'farmer' | 'worker', UnitCandidateOffer>) => void;
+  onFishBoatChange?: (boat: FishBoatSummary) => void;
 }

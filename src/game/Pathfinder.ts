@@ -21,17 +21,20 @@ export class NavigationGrid {
 
   private blocked: Uint8Array;
   private truckAllowed: Uint8Array;
+  private waterAllowed: Uint8Array;
 
   constructor() {
     this.cols = Math.ceil((this.maxX - this.minX) / this.cellSize);
     this.rows = Math.ceil((this.maxZ - this.minZ) / this.cellSize);
     this.blocked = new Uint8Array(this.cols * this.rows);
     this.truckAllowed = new Uint8Array(this.cols * this.rows);
+    this.waterAllowed = new Uint8Array(this.cols * this.rows);
   }
 
   public clear(): void {
     this.blocked.fill(0);
     this.truckAllowed.fill(0);
+    this.waterAllowed.fill(0);
   }
 
   public worldToGrid(x: number, z: number): { gx: number; gz: number } {
@@ -131,6 +134,34 @@ export class NavigationGrid {
     return this.truckAllowed[idx] === 1 && this.blocked[idx] === 0;
   }
 
+  public markWaterWalkableRect(centerX: number, centerZ: number, width: number, depth: number): void {
+    const minX = centerX - width / 2;
+    const maxX = centerX + width / 2;
+    const minZ = centerZ - depth / 2;
+    const maxZ = centerZ + depth / 2;
+    const minG = this.worldToGrid(minX, minZ);
+    const maxGx = THREE.MathUtils.clamp(
+      Math.ceil((maxX - this.minX) / this.cellSize) - 1,
+      0,
+      this.cols - 1,
+    );
+    const maxGz = THREE.MathUtils.clamp(
+      Math.ceil((maxZ - this.minZ) / this.cellSize) - 1,
+      0,
+      this.rows - 1,
+    );
+    for (let gz = minG.gz; gz <= maxGz; gz++) {
+      for (let gx = minG.gx; gx <= maxGx; gx++) {
+        this.waterAllowed[gz * this.cols + gx] = 1;
+      }
+    }
+  }
+
+  public isWaterCellAllowed(gx: number, gz: number): boolean {
+    if (gx < 0 || gx >= this.cols || gz < 0 || gz >= this.rows) return false;
+    return this.waterAllowed[gz * this.cols + gx] === 1;
+  }
+
   public snapToNearestTruckPoint(worldPos: THREE.Vector3): THREE.Vector3 {
     const raw = this.worldToGrid(worldPos.x, worldPos.z);
     const cell = this.findNearestTruckCell(raw.gx, raw.gz);
@@ -185,6 +216,30 @@ export class NavigationGrid {
           const nx = gx + dx;
           const nz = gz + dz;
           if (this.isTruckCellAllowed(nx, nz)) {
+            const d = dx * dx + dz * dz;
+            if (d < bestDist) {
+              bestDist = d;
+              best = { gx: nx, gz: nz };
+            }
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  private findNearestWaterCell(gx: number, gz: number): { gx: number; gz: number } | null {
+    if (this.isWaterCellAllowed(gx, gz)) return { gx, gz };
+    for (let radius = 1; radius <= 24; radius++) {
+      let best: { gx: number; gz: number } | null = null;
+      let bestDist = Infinity;
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (Math.abs(dx) !== radius && Math.abs(dz) !== radius) continue;
+          const nx = gx + dx;
+          const nz = gz + dz;
+          if (this.isWaterCellAllowed(nx, nz)) {
             const d = dx * dx + dz * dz;
             if (d < bestDist) {
               bestDist = d;
@@ -464,6 +519,143 @@ export class NavigationGrid {
     }
 
     return smoothed;
+  }
+
+  /**
+   * Boat-only A* pathfinding restricted strictly to navigable river channel cells (waterAllowed).
+   */
+  public findWaterPath(startWorld: THREE.Vector3, endWorld: THREE.Vector3): THREE.Vector3[] {
+    const rawStart = this.worldToGrid(startWorld.x, startWorld.z);
+    const rawEnd = this.worldToGrid(endWorld.x, endWorld.z);
+
+    const startCell = this.findNearestWaterCell(rawStart.gx, rawStart.gz);
+    const endCell = this.findNearestWaterCell(rawEnd.gx, rawEnd.gz);
+
+    if (!startCell || !endCell) {
+      return [new THREE.Vector3(endWorld.x, 0, endWorld.z)];
+    }
+
+    const endExact = this.isWaterCellAllowed(rawEnd.gx, rawEnd.gz)
+      ? new THREE.Vector3(endWorld.x, 0, endWorld.z)
+      : this.gridToWorld(endCell.gx, endCell.gz);
+
+    if (startCell.gx === endCell.gx && startCell.gz === endCell.gz) {
+      return [endExact];
+    }
+
+    const total = this.cols * this.rows;
+    const gScore = new Float32Array(total).fill(Infinity);
+    const cameFrom = new Int32Array(total).fill(-1);
+    const closed = new Uint8Array(total);
+
+    const startIdx = startCell.gz * this.cols + startCell.gx;
+    const endIdx = endCell.gz * this.cols + endCell.gx;
+    gScore[startIdx] = 0;
+
+    const openHeap: HeapNode[] = [
+      { idx: startIdx, f: this.heuristic(startCell.gx, startCell.gz, endCell.gx, endCell.gz) },
+    ];
+
+    const dirs: [number, number, number][] = [
+      [1, 0, 1],
+      [-1, 0, 1],
+      [0, 1, 1],
+      [0, -1, 1],
+      [1, 1, Math.SQRT2],
+      [1, -1, Math.SQRT2],
+      [-1, 1, Math.SQRT2],
+      [-1, -1, Math.SQRT2],
+    ];
+
+    let found = false;
+    while (openHeap.length > 0) {
+      const current = this.heapPop(openHeap)!;
+      if (current.idx === endIdx) {
+        found = true;
+        break;
+      }
+      if (closed[current.idx]) continue;
+      closed[current.idx] = 1;
+
+      const cx = current.idx % this.cols;
+      const cz = Math.floor(current.idx / this.cols);
+
+      for (const [dx, dz, stepCost] of dirs) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        if (!this.isWaterCellAllowed(nx, nz)) continue;
+
+        if (dx !== 0 && dz !== 0) {
+          if (!this.isWaterCellAllowed(cx + dx, cz) || !this.isWaterCellAllowed(cx, cz + dz)) {
+            continue;
+          }
+        }
+
+        const nIdx = nz * this.cols + nx;
+        if (closed[nIdx]) continue;
+
+        const tentativeG = gScore[current.idx] + stepCost;
+        if (tentativeG < gScore[nIdx]) {
+          cameFrom[nIdx] = current.idx;
+          gScore[nIdx] = tentativeG;
+          const f = tentativeG + this.heuristic(nx, nz, endCell.gx, endCell.gz);
+          this.heapPush(openHeap, { idx: nIdx, f });
+        }
+      }
+    }
+
+    if (!found) {
+      return [endExact];
+    }
+
+    const gridCells: { gx: number; gz: number }[] = [];
+    let cur = endIdx;
+    while (cur !== -1 && cur !== startIdx) {
+      gridCells.push({ gx: cur % this.cols, gz: Math.floor(cur / this.cols) });
+      cur = cameFrom[cur];
+    }
+    gridCells.reverse();
+
+    if (gridCells.length === 0) {
+      return [endExact];
+    }
+
+    const worldPts: THREE.Vector3[] = gridCells.map((c) => this.gridToWorld(c.gx, c.gz));
+    worldPts[worldPts.length - 1] = endExact;
+
+    const smoothed: THREE.Vector3[] = [];
+    let anchor = this.gridToWorld(startCell.gx, startCell.gz);
+    if (this.isWaterCellAllowed(rawStart.gx, rawStart.gz)) {
+      anchor = new THREE.Vector3(startWorld.x, 0, startWorld.z);
+    }
+    let i = 0;
+    while (i < worldPts.length) {
+      let furthest = i;
+      for (let j = worldPts.length - 1; j > i; j--) {
+        if (this.hasWaterLineOfSight(anchor, worldPts[j])) {
+          furthest = j;
+          break;
+        }
+      }
+      smoothed.push(worldPts[furthest]);
+      anchor = worldPts[furthest];
+      i = furthest + 1;
+    }
+
+    return smoothed;
+  }
+
+  private hasWaterLineOfSight(a: THREE.Vector3, b: THREE.Vector3): boolean {
+    const dist = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.max(2, Math.ceil(dist * 3));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const sx = a.x + (b.x - a.x) * t;
+      const sz = a.z + (b.z - a.z) * t;
+      const { gx, gz } = this.worldToGrid(sx, sz);
+      if (!this.isWaterCellAllowed(gx, gz)) return false;
+    }
+    return true;
   }
 
   private hasTruckLineOfSight(a: THREE.Vector3, b: THREE.Vector3): boolean {

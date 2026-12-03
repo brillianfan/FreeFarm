@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { BARN_LOADING_BAY, EAST_ROAD, EAST_TOWN_BAYS, SEAFOOD_ROAD_SPUR } from './EastTownLayout';
+import {
+  AQUACULTURE_PIER,
+  BARN_LOADING_BAY,
+  EAST_ROAD,
+  EAST_TOWN_BAYS,
+  SEAFOOD_ROAD_SPUR,
+} from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 
 export const PASTURE_ZONE = {
@@ -97,8 +103,11 @@ export class EnvironmentBuilder {
     addRoadStrip(-14.2, -16.0, 3.0, 17.0, 0.026);
     addRoadStrip(-11.0, -23.5, 8.5, 3.0, 0.027);
 
-    // Processing Zone courtyard (Khu Chế Biến Nông Sản) beside Red Barn & North Avenue
-    addRoadStrip(24.8, -6.2, 18.0, 9.6, 0.025);
+    // Processing Zone courtyards (Khu Chế Biến Nông Sản) spaced cleanly across 3 factories
+    addRoadStrip(25.2, -7.0, 22.0, 9.2, 0.025);
+    addRoadStrip(25.2, -16.8, 13.0, 9.2, 0.025);
+    addRoadStrip(25.2, -12.0, 4.4, 18.0, 0.025);
+    addRoadStrip(29.0, -20.5, 30.0, 3.0, 0.025);
 
     // Rest Area connecting walkway (from North Avenue west into the Gazebo entrance)
     addRoadStrip(11.1, -10.3, 5.8, 2.2, 0.025);
@@ -107,11 +116,16 @@ export class EnvironmentBuilder {
     addRoadStrip(26.5, -25.0, 5.2, 2.4, 0.026);
     addRoadStrip(36.5, -25.0, 4.8, 2.4, 0.026);
 
-    // South Fish Pond access roads continue beyond the canal to the expanded pond lots.
+    // South Fish Pond access roads: bridges + continuous East-West feeder along z=26.8 + 5 spurs for 10 ponds
     addRoadStrip(14.5, 8.2, 3.2, 3.6, 0.026);
     addRoadStrip(28.0, 8.2, 3.2, 3.6, 0.026);
-    addRoadStrip(14.5, 30.0, 3.2, 43.6, 0.026);
-    addRoadStrip(28.0, 30.0, 3.2, 43.6, 0.026);
+    addRoadStrip(41.5, 26.8, 59.0, 3.2, 0.026);
+    [14.5, 28.0, 41.5, 55.0, 68.5].forEach((px) => {
+      const topZ = px <= 28.0 ? 22.8 : 26.8;
+      const botZ = 37.8;
+      addRoadStrip(px, (topZ + botZ) / 2, 3.2, botZ - topZ, 0.026);
+    });
+    navGrid?.markWalkableRect(41.5, 26.8, 59.0, 3.2);
     this.buildAsphaltHighwayAndBays(scene, maxAnisotropy, navGrid);
     this.buildPastureZone(scene, maxAnisotropy, navGrid);
     this.buildSouthCanal(scene, navGrid);
@@ -708,11 +722,11 @@ export class EnvironmentBuilder {
       }
     };
 
-    // Farmyard back, left (with wide gateway at z=-2.6..2.2 to Livestock yard) & bottom fence
+    // Farmyard back, left (with wide gateway at z=-2.6..2.2 to Livestock yard) & bottom fence outside all 30 plots
     addFenceSegment(-14.2, -12.8, 4.5, -12.8, 6);
     addFenceSegment(-14.2, -12.8, -14.2, -2.6, 4);
-    addFenceSegment(-14.2, 2.2, -14.2, 12.2, 4);
-    addFenceSegment(-14.2, 12.2, 6.5, 12.2, 6);
+    addFenceSegment(-14.2, 2.2, -14.2, 23.8, 6);
+    addFenceSegment(-14.2, 23.8, 5.2, 23.8, 6);
   }
 
   private static buildSouthCanal(scene: THREE.Scene, navGrid?: NavigationGrid): void {
@@ -816,6 +830,67 @@ export class EnvironmentBuilder {
     // Segment D: Wide Southeast riverfront channel (x=93.5..126, z=26.2) directly behind Seafood Plant pier
     buildCanalSegment(109.75, 26.2, 32.5, 4.4, 0);
     navGrid?.markRectObstacle(109.75, 26.2, 32.8, 5.2);
+
+    // Mark navigable river corridor for FishBoat A* (East of footbridges x=34..122)
+    if (navGrid) {
+      navGrid.markWaterWalkableRect(59.5, 22.8, 52.0, 3.0);
+      for (let i = 0; i <= 12; i++) {
+        const t = i / 12;
+        const bx = 84.2 + bendDx * t;
+        const bz = 22.8 + bendDz * t;
+        navGrid.markWaterWalkableRect(bx, bz, 2.6, 3.0);
+      }
+      navGrid.markWaterWalkableRect(108.0, 26.2, 29.0, 3.2);
+    }
+
+    // Build Aquaculture Pier ("Bến Xuất Cá Vùng Nuôi") at East edge of pond feeder road
+    const pierWoodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a24, roughness: 0.86 });
+    const postDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72 });
+    const iceCrateMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45 });
+    const pierGroup = new THREE.Group();
+    pierGroup.position.set(AQUACULTURE_PIER.x, 0, AQUACULTURE_PIER.z);
+
+    const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.22, 3.2), pierWoodMat);
+    pierDeck.position.set(0, 0.26, -0.35);
+    pierDeck.castShadow = true;
+    pierDeck.receiveShadow = true;
+    pierGroup.add(pierDeck);
+
+    [-2.2, 0, 2.2].forEach((px) => {
+      [-1.7, 0.9].forEach((pz) => {
+        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.95, 8), postDarkMat);
+        piling.position.set(px, 0.34, pz);
+        piling.castShadow = true;
+        pierGroup.add(piling);
+      });
+    });
+
+    [
+      [-1.7, 0.56, -0.5],
+      [-0.95, 0.56, -0.9],
+      [1.65, 0.56, -0.6],
+    ].forEach(([cx, cy, cz]) => {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.42, 0.5), iceCrateMat);
+      crate.position.set(cx, cy, cz);
+      crate.castShadow = true;
+      pierGroup.add(crate);
+    });
+
+    const pierSignPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.0, 8), postDarkMat);
+    pierSignPost.position.set(2.2, 1.0, 1.0);
+    pierSignPost.castShadow = true;
+    const pierSignBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.64, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('BẾN XUẤT CÁ', '#0c4a6e', '#38bdf8'),
+        roughness: 0.45,
+      }),
+    );
+    pierSignBoard.position.set(2.2, 2.05, 1.0);
+    pierGroup.add(pierSignPost, pierSignBoard);
+
+    scene.add(pierGroup);
+    navGrid?.markWalkableRect(AQUACULTURE_PIER.farmerPointX, AQUACULTURE_PIER.farmerPointZ, 4.4, 2.8);
   }
 
   private static buildRoadMarkers(scene: THREE.Scene, navGrid?: NavigationGrid): void {
@@ -901,11 +976,11 @@ export class EnvironmentBuilder {
       [-47, -28, 1.2],
       [-49, -18, 1.35],
       [-49, 13, 1.25],
-      // Scenic interior obstacles near road shoulders to demonstrate A* detouring
-      [32.8, -14.5, 1.05],
-      [36.5, 13.5, 1.1],
-      [24.0, -15.5, 1.1],
-      [35.0, -13.0, 1.05],
+      // Scenic perimeter spots outside farmyard & pond zones
+      [38.5, -14.0, 1.05],
+      [38.5, 13.5, 1.1],
+      [21.0, -19.8, 1.05],
+      [35.5, -14.0, 1.05],
     ];
 
     const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 1.6, 7);
@@ -913,19 +988,9 @@ export class EnvironmentBuilder {
     const cone2Geo = new THREE.ConeGeometry(1.08, 1.8, 7);
 
     const plotKeepOuts: Array<[number, number, number, number]> = [
-      [-6.2, 1.5, 3.2, 3.2],
-      [-2.5, 1.5, 3.2, 3.2],
-      [-6.2, 5.2, 3.2, 3.2],
-      [-2.5, 5.2, 3.2, 3.2],
-      [-6.2, -2.2, 3.2, 3.2],
-      [-2.5, -2.2, 3.2, 3.2],
-      [1.2, -2.2, 3.2, 3.2],
-      [1.2, 1.5, 3.2, 3.2],
-      [1.2, 5.2, 3.2, 3.2],
-      [-9.9, 1.5, 3.2, 3.2],
-      [-9.9, 5.2, 3.2, 3.2],
-      [-6.2, 8.9, 3.2, 3.2],
-      [-2.5, 8.9, 3.2, 3.2],
+      [-4.4, 12.5, 18.6, 22.8],
+      [41.5, 35.8, 66.0, 18.0],
+      [AQUACULTURE_PIER.x, AQUACULTURE_PIER.z, 7.0, 5.5],
     ];
     plotKeepOuts.push(...protectedAreas);
 

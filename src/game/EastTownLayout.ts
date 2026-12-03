@@ -39,6 +39,27 @@ export const SEAFOOD_ROAD_SPUR = {
   width: 3.4,
 };
 
+export const AQUACULTURE_PIER = {
+  x: 34.8,
+  z: 25.2,
+  boatDockX: 34.8,
+  boatDockZ: 22.8,
+  farmerPointX: 34.8,
+  farmerPointZ: 27.0,
+} as const;
+
+export const FISH_BOAT_MOOR = {
+  x: 42.0,
+  z: 22.8,
+  rotationY: Math.PI / 2,
+} as const;
+
+export const SEAFOOD_PLANT_HARBOR = {
+  x: 100.5,
+  z: 26.3,
+  rotationY: Math.PI / 2,
+} as const;
+
 export type EastTownDeliveryArea =
   | 'supermarket'
   | 'fine_dining'
