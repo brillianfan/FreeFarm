@@ -64,7 +64,9 @@ export class NavigationGrid {
 
     for (let gz = minG.gz; gz <= maxG.gz; gz++) {
       for (let gx = minG.gx; gx <= maxG.gx; gx++) {
-        this.blocked[gz * this.cols + gx] = 1;
+        const idx = gz * this.cols + gx;
+        if (this.truckAllowed[idx] === 1) continue;
+        this.blocked[idx] = 1;
       }
     }
   }
@@ -80,7 +82,9 @@ export class NavigationGrid {
         const dx = wc.x - centerX;
         const dz = wc.z - centerZ;
         if (dx * dx + dz * dz <= rSq) {
-          this.blocked[gz * this.cols + gx] = 1;
+          const idx = gz * this.cols + gx;
+          if (this.truckAllowed[idx] === 1) continue;
+          this.blocked[idx] = 1;
         }
       }
     }
@@ -135,6 +139,39 @@ export class NavigationGrid {
       return new THREE.Vector3(worldPos.x, 0, worldPos.z);
     }
     return this.gridToWorld(cell.gx, cell.gz);
+  }
+
+  /**
+   * Finds the nearest valid asphalt cell center biased toward targetWorld to recover stuck trucks.
+   */
+  public findTruckRecoveryPoint(
+    currentPos: THREE.Vector3,
+    targetWorld?: THREE.Vector3 | null,
+  ): THREE.Vector3 {
+    const raw = this.worldToGrid(currentPos.x, currentPos.z);
+    if (targetWorld) {
+      let best: THREE.Vector3 | null = null;
+      let bestScore = Infinity;
+      for (let dz = -4; dz <= 4; dz++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          const nx = raw.gx + dx;
+          const nz = raw.gz + dz;
+          if (!this.isTruckCellAllowed(nx, nz)) continue;
+          const wc = this.gridToWorld(nx, nz);
+          const distFromCur = Math.hypot(wc.x - currentPos.x, wc.z - currentPos.z);
+          if (distFromCur < 0.45 && this.isTruckCellAllowed(raw.gx, raw.gz)) continue;
+          const distToDest = Math.hypot(wc.x - targetWorld.x, wc.z - targetWorld.z);
+          const score = distToDest + distFromCur * 0.65;
+          if (score < bestScore) {
+            bestScore = score;
+            best = wc;
+          }
+        }
+      }
+      if (best) return best;
+    }
+    const nearest = this.findNearestTruckCell(raw.gx, raw.gz);
+    return nearest ? this.gridToWorld(nearest.gx, nearest.gz) : new THREE.Vector3(currentPos.x, 0, currentPos.z);
   }
 
   private findNearestTruckCell(gx: number, gz: number): { gx: number; gz: number } | null {

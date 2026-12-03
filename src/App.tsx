@@ -386,6 +386,7 @@ export default function App() {
     truckLightCount: 0,
     truckMediumCount: 0,
     truckHeavyCount: 0,
+    truckMegaCount: 0,
     salesLogisticsAlert: null,
     serviceTruckBusy: false,
     serviceTruckStatus: 'Đang đậu tại bãi Trung tâm Dịch vụ',
@@ -1093,6 +1094,27 @@ export default function App() {
       : dailyRent;
   const rentedVehicles = vehiclesList.filter((v) => v.isRented);
   const trucksList = vehiclesList.filter((v) => v.type === 'truck');
+  const formatTruckStateLabel = (t: (typeof trucksList)[number]): string => {
+    if (t.pendingReturnAfterTrip) return 'Chờ trả sau chuyến';
+    switch (t.truckState) {
+      case 'LOADING':
+        return 'Đang bốc hàng';
+      case 'DRIVING_TO_DESTINATION':
+        return 'Đang giao hàng';
+      case 'UNLOADING':
+        return 'Đang dỡ hàng';
+      case 'RETURNING_TO_BASE':
+        return 'Đang quay về kho';
+      default:
+        return t.atLoadingBay
+          ? 'Đang ở Bãi Bốc Hàng'
+          : t.atUnloadingZone
+            ? 'Đang ở Bến Siêu Thị'
+            : t.atSeafoodPlant
+              ? 'Đang ở Bến Thủy Sản'
+              : 'Sẵn sàng';
+    }
+  };
   const activeTruck =
     trucksList.find((t) => t.id === selectedTruckId) ?? trucksList[0] ?? null;
   const unloadingTrucks = trucksList.filter((t) => t.atUnloadingZone);
@@ -3755,18 +3777,64 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 p-2 rounded-md bg-[#161f19] border border-blue-400/20">
-                      <div>
-                        <div className="font-medium text-slate-100">Xe tải chở hàng</div>
-                        <div className="text-[11px] text-slate-400 font-mono-num">
-                          Nhẹ (20): <strong className="text-orange-300">{resources.truckLightCount}</strong> · Trung (30):{' '}
-                          <strong className="text-sky-300">{resources.truckMediumCount}</strong> · Nặng (40):{' '}
-                          <strong className="text-rose-300">{resources.truckHeavyCount}</strong>
+                    <div className="p-2 rounded-md bg-[#161f19] border border-blue-400/20 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-medium text-slate-100">Xe tải chở hàng (4 phân khúc)</div>
+                          <div className="text-[11px] text-slate-400 font-mono-num">
+                            Nhẹ (20): <strong className="text-orange-300">{resources.truckLightCount}</strong> · Trung (35):{' '}
+                            <strong className="text-sky-300">{resources.truckMediumCount}</strong> · Nặng (40):{' '}
+                            <strong className="text-rose-300">{resources.truckHeavyCount}</strong> · Siêu Tải (45):{' '}
+                            <strong className="text-indigo-300">{resources.truckMegaCount}</strong>
+                          </div>
+                        </div>
+                        <div className="font-mono-num text-xs font-bold text-blue-300 shrink-0">
+                          {resources.truckCount} xe
                         </div>
                       </div>
-                      <div className="font-mono-num text-xs font-bold text-blue-300 shrink-0">
-                        {resources.truckCount} xe
-                      </div>
+                      {trucksList.length > 0 && (
+                        <div className="space-y-1.5 pt-1.5 border-t border-white/10">
+                          {trucksList.map((truck, idx) => (
+                            <div
+                              key={truck.id}
+                              className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-[#101813] border border-white/10 text-[11px]"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-slate-100 truncate">
+                                    #{idx + 1} {truck.name}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                      truck.isRented
+                                        ? 'bg-amber-900/70 text-amber-200 border border-amber-400/35'
+                                        : 'bg-emerald-900/70 text-emerald-200 border border-emerald-400/35'
+                                    }`}
+                                  >
+                                    {truck.isRented ? `Đang thuê (${truck.dailyRent}V/ng)` : 'Sở hữu'}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-mono-num">
+                                  {truck.totalCargo ?? 0}/{truck.capacity} kiện ·{' '}
+                                  <span className={truck.pendingReturnAfterTrip ? 'text-rose-300' : 'text-cyan-300'}>
+                                    {formatTruckStateLabel(truck)}
+                                  </span>
+                                </div>
+                              </div>
+                              {truck.isRented && (
+                                <button
+                                  type="button"
+                                  disabled={truck.impounded || truck.pendingReturnAfterTrip}
+                                  onClick={() => engineRef.current?.returnRentedVehicle(truck.id)}
+                                  className="px-2 py-1 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 disabled:text-slate-300 text-white font-semibold shrink-0 cursor-pointer"
+                                >
+                                  {truck.pendingReturnAfterTrip ? 'Chờ trả sau chuyến' : 'Trả xe thuê'}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -6650,7 +6718,7 @@ export default function App() {
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="font-semibold text-blue-200">
-                    Đội Xe Tải Vận Chuyển 3 Phân Khúc (Mua đứt = 20x Thuê ngày)
+                    Đội Xe Tải Vận Chuyển 4 Phân Khúc (Mua đứt = 20x Thuê ngày)
                   </div>
                   <div className="text-[11px] text-slate-300">
                     Chỉ chạy trên tuyến đường nhựa 2 làn · Mỗi xe cần 1 Tài xế điều khiển
@@ -6671,7 +6739,9 @@ export default function App() {
                       ? resources.truckLightCount
                       : tier === 'medium'
                         ? resources.truckMediumCount
-                        : resources.truckHeavyCount;
+                        : tier === 'heavy'
+                          ? resources.truckHeavyCount
+                          : resources.truckMegaCount;
                   return (
                     <div
                       key={tier}
@@ -6758,7 +6828,16 @@ export default function App() {
                           style={{ backgroundColor: truck.paintColor ?? '#2563eb' }}
                         />
                         <span className="font-semibold text-white truncate">
-                          {truck.name} #{idx + 1} {truck.isRented ? '(Thuê)' : '(Sở hữu)'}
+                          {truck.name} #{idx + 1}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                            truck.isRented
+                              ? 'bg-amber-900/70 text-amber-200 border border-amber-400/40'
+                              : 'bg-emerald-900/70 text-emerald-200 border border-emerald-400/40'
+                          }`}
+                        >
+                          {truck.isRented ? `Đang thuê · ${truck.dailyRent}V/ng` : 'Sở hữu'}
                         </span>
                       </div>
                       <span className="font-mono-num text-amber-300 font-semibold shrink-0">
@@ -6769,6 +6848,10 @@ export default function App() {
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <span className={truck.driverName ? 'text-emerald-300' : 'text-amber-300'}>
                         {truck.driverName ? `Tài xế: ${truck.driverName}` : 'Chưa có Tài xế trong cabin'}
+                        {' · '}
+                        <span className={truck.pendingReturnAfterTrip ? 'text-rose-300 font-semibold' : 'text-cyan-300'}>
+                          {formatTruckStateLabel(truck)}
+                        </span>
                         {truck.assignedContractId ? ' · Đang chạy hợp đồng' : ''}
                       </span>
                       {!truck.driverId && (
@@ -6857,10 +6940,12 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => engineRef.current?.returnRentedVehicle(truck.id)}
-                          disabled={truck.impounded}
-                          className="col-span-2 px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 text-white font-semibold cursor-pointer"
+                          disabled={truck.impounded || truck.pendingReturnAfterTrip}
+                          className="col-span-2 px-2.5 py-1.5 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 disabled:text-slate-300 text-white font-semibold cursor-pointer"
                         >
-                          Trả xe thuê
+                          {truck.pendingReturnAfterTrip
+                            ? 'Chờ trả sau chuyến (Tự động trả khi về kho)'
+                            : 'Trả xe thuê'}
                         </button>
                       ) : (
                         <button
@@ -6937,26 +7022,31 @@ export default function App() {
               <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="font-semibold text-white">
-                      {activeTruck.name} ·{' '}
+                    <div className="flex items-center gap-1.5 flex-wrap font-semibold text-white">
+                      <span>{activeTruck.name}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          activeTruck.isRented
+                            ? 'bg-amber-900/70 text-amber-200 border border-amber-400/40'
+                            : 'bg-emerald-900/70 text-emerald-200 border border-emerald-400/40'
+                        }`}
+                      >
+                        {activeTruck.isRented ? 'Đang thuê' : 'Sở hữu'}
+                      </span>
                       <span
                         className={
-                          activeTruck.atLoadingBay
-                            ? 'text-emerald-300'
-                            : activeTruck.atUnloadingZone
-                              ? 'text-sky-300'
-                              : activeTruck.atSeafoodPlant
-                                ? 'text-cyan-300'
-                                : 'text-amber-300'
+                          activeTruck.pendingReturnAfterTrip
+                            ? 'text-rose-300'
+                            : activeTruck.atLoadingBay
+                              ? 'text-emerald-300'
+                              : activeTruck.atUnloadingZone
+                                ? 'text-sky-300'
+                                : activeTruck.atSeafoodPlant
+                                  ? 'text-cyan-300'
+                                  : 'text-amber-300'
                         }
                       >
-                        {activeTruck.atLoadingBay
-                          ? 'Đang ở Bãi Bốc Hàng'
-                          : activeTruck.atUnloadingZone
-                            ? 'Đang ở Bến Siêu Thị'
-                            : activeTruck.atSeafoodPlant
-                              ? 'Đang ở Bến Thủy Sản'
-                              : 'Đang trên bãi / đường nhựa'}
+                        · {formatTruckStateLabel(activeTruck)}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400">
@@ -7035,6 +7125,18 @@ export default function App() {
                   >
                     Đậu về bãi xe
                   </button>
+                  {activeTruck.isRented && (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.returnRentedVehicle(activeTruck.id)}
+                      disabled={activeTruck.impounded || activeTruck.pendingReturnAfterTrip}
+                      className="col-span-2 px-2 py-1.5 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 disabled:text-slate-300 text-white font-semibold cursor-pointer"
+                    >
+                      {activeTruck.pendingReturnAfterTrip
+                        ? 'Chờ trả sau chuyến (Tự động trả khi về kho)'
+                        : 'Trả xe thuê'}
+                    </button>
+                  )}
                 </div>
               </div>
 

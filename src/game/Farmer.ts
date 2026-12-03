@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { BARN_LOADING_BAY, EAST_TOWN_BAYS } from './EastTownLayout';
+import {
+  BARN_LOADING_BAY,
+  EAST_TOWN_BAYS,
+  getEastTownExitRotationY,
+  getLoadingBayExitRotationY,
+} from './EastTownLayout';
 import { Building } from './Building';
 import { FarmPlot } from './FarmPlot';
 import { FishPond } from './FishPond';
@@ -317,6 +322,10 @@ export class Farmer extends Unit {
   private warnCooldown = 0;
   private idleStationTimer = 1.0;
   private tractorTargetPlotIds: string[] = [];
+  private truckDriveDest: THREE.Vector3 | null = null;
+  private truckDriveKind: 'loading_bay' | 'supermarket' | 'delivery_bay' | 'park' | 'road' | null =
+    null;
+  private truckDriveStopDist = 1.15;
 
   public managerZone: ManagerZone = 'crops';
   public managerPatrolIdx = 0;
@@ -3131,6 +3140,21 @@ export class Farmer extends Unit {
     this.activity = 'pushing';
     this.syncPropsVisibility();
 
+    if (targetKind === 'supermarket' || targetKind === 'delivery_bay') {
+      truck.truckState = 'DRIVING_TO_DESTINATION';
+    } else if (targetKind === 'loading_bay') {
+      truck.truckState = 'RETURNING_TO_BASE';
+      truck.targetDestination = 'loading_bay';
+    } else if (targetKind === 'park') {
+      truck.truckState = 'RETURNING_TO_BASE';
+      truck.targetDestination = 'park';
+    }
+    truck.resetWatchdog();
+
+    this.truckDriveDest = dest.clone();
+    this.truckDriveKind = targetKind;
+    this.truckDriveStopDist = targetKind === 'park' ? 0.9 : 1.15;
+
     const grid = world.getNavigationGrid();
     const snappedStart = grid.snapToNearestTruckPoint(truck.group.position);
     const snappedDest = grid.snapToNearestTruckPoint(dest);
@@ -3138,31 +3162,103 @@ export class Farmer extends Unit {
 
     this.moveToAStar(
       snappedDest,
-      targetKind === 'park' ? 0.5 : 0.75,
-      () => {
-        this.taskState = 'idle';
-        this.activity = 'pushing';
-        if (targetKind === 'park') {
-          truck.parkAtDesignatedSpot();
-          const forwardX = Math.sin(truck.parkRotationY);
-          const forwardZ = Math.cos(truck.parkRotationY);
-          this.group.position.set(
-            truck.parkPosition.x + forwardX * 0.95,
-            0,
-            truck.parkPosition.z + forwardZ * 0.95,
-          );
-          this.group.rotation.y = truck.parkRotationY;
-        } else if (targetKind === 'loading_bay') {
-          world.onTruckArrivedAtLoadingBay(truck);
-        } else if (targetKind === 'supermarket') {
-          world.onTruckArrivedAtSupermarket(truck);
-        } else if (targetKind === 'delivery_bay') {
-          world.onTruckArrivedAtVipDeliveryBay(truck);
-        }
-        this.syncPropsVisibility();
-      },
+      this.truckDriveStopDist,
+      () => this.onTruckDriveArrived(truck, targetKind, world),
       path,
     );
+  }
+
+  private onTruckDriveArrived(
+    truck: Truck,
+    targetKind: 'loading_bay' | 'supermarket' | 'delivery_bay' | 'park' | 'road',
+    world: WorldBridge,
+  ): void {
+    this.taskState = 'idle';
+    this.activity = 'pushing';
+    this.truckDriveDest = null;
+    this.truckDriveKind = null;
+    truck.stuckTimer = 0;
+    truck.stuckRecalcCount = 0;
+
+    const alignDriverToTruckYaw = (yaw: number) => {
+      truck.group.rotation.y = yaw;
+      const forwardX = Math.sin(yaw);
+      const forwardZ = Math.cos(yaw);
+      this.group.position.set(
+        truck.group.position.x + forwardX * 0.95,
+        0,
+        truck.group.position.z + forwardZ * 0.95,
+      );
+      this.group.rotation.y = yaw;
+    };
+
+    if (targetKind === 'park') {
+      truck.parkAtDesignatedSpot();
+      truck.truckState = 'IDLE';
+      truck.targetDestination = null;
+      alignDriverToTruckYaw(truck.parkRotationY);
+    } else if (targetKind === 'loading_bay') {
+      alignDriverToTruckYaw(getLoadingBayExitRotationY());
+      world.onTruckArrivedAtLoadingBay(truck);
+    } else if (targetKind === 'supermarket') {
+      alignDriverToTruckYaw(getEastTownExitRotationY('supermarket'));
+      world.onTruckArrivedAtSupermarket(truck);
+    } else if (targetKind === 'delivery_bay') {
+      const detectedArea =
+        truck.getDetectedDeliveryArea() ??
+        (truck.targetDestination &&
+        truck.targetDestination !== 'loading_bay' &&
+        truck.targetDestination !== 'park'
+          ? truck.targetDestination
+          : 'supermarket');
+      alignDriverToTruckYaw(getEastTownExitRotationY(detectedArea));
+      world.onTruckArrivedAtVipDeliveryBay(truck);
+    }
+    this.syncPropsVisibility();
+  }
+
+  public recalculateTruckPath(world: WorldBridge): boolean {
+    if (
+      !this.attachedVehicle ||
+      this.attachedVehicle.type !== 'truck' ||
+      !this.truckDriveDest ||
+      !this.truckDriveKind
+    ) {
+      return false;
+    }
+    const truck = this.attachedVehicle as Truck;
+    const grid = world.getNavigationGrid();
+    const snappedStart = grid.snapToNearestTruckPoint(truck.group.position);
+    const snappedDest = grid.snapToNearestTruckPoint(this.truckDriveDest);
+    const path = truck.computeAStarPath(grid, snappedStart, snappedDest);
+    const kind = this.truckDriveKind;
+    this.moveToAStar(
+      snappedDest,
+      this.truckDriveStopDist,
+      () => this.onTruckDriveArrived(truck, kind, world),
+      path,
+    );
+    return true;
+  }
+
+  public snapTruckToNearestRoad(world: WorldBridge): void {
+    if (!this.attachedVehicle || this.attachedVehicle.type !== 'truck') return;
+    const truck = this.attachedVehicle as Truck;
+    const grid = world.getNavigationGrid();
+    const recoveryPos = grid.findTruckRecoveryPoint(truck.group.position, this.truckDriveDest);
+    truck.group.position.set(recoveryPos.x, 0, recoveryPos.z);
+    const forwardX = Math.sin(truck.group.rotation.y);
+    const forwardZ = Math.cos(truck.group.rotation.y);
+    this.group.position.set(
+      recoveryPos.x + forwardX * 0.95,
+      0,
+      recoveryPos.z + forwardZ * 0.95,
+    );
+    this.group.rotation.y = truck.group.rotation.y;
+    truck.stuckRecalcCount = 0;
+    truck.stuckTimer = 0;
+    truck.stuckCheckPos = recoveryPos.clone();
+    this.recalculateTruckPath(world);
   }
 
   public commandLoadTruckCrate(truck: Truck, world: WorldBridge): boolean {
@@ -3233,10 +3329,14 @@ export class Farmer extends Unit {
 
       const actual = world.consumeBarnStockForTruck(activeBatch.item, activeBatch.qty);
       if (actual <= 0) {
+        liveTruck.clearPendingItem(activeBatch.item);
         world.playSound('warn');
         world.spawnFloatingText(this.getHeadWorldPosition(), 'Kho hết hàng để bốc lên xe!', 'warn');
         this.continueOrFinishTruckLoading(liveTruck, world);
         return;
+      }
+      if (actual < activeBatch.qty || world.getBarnStockForTruckItem(activeBatch.item) <= 0) {
+        liveTruck.clearPendingItem(activeBatch.item);
       }
 
       barn.triggerPulse();
@@ -3300,6 +3400,25 @@ export class Farmer extends Unit {
     this.targetLoadingTruckId = null;
     this.carryingTruckLoad = null;
     this.claimedLoadBatch = null;
+    const proc = this.assignedProcessorId ? world.findProcessorById(this.assignedProcessorId) : null;
+    if (proc && proc.hasWorker(this.id)) {
+      this.advanceProcessorPipeline(proc, world);
+      return;
+    }
+    this.taskState = 'idle';
+    this.activity = 'idle';
+    this.syncPropsVisibility();
+  }
+
+  public cancelTruckCrateLoading(truckId: string, world: WorldBridge): void {
+    if (this.targetLoadingTruckId !== truckId) return;
+    this.cancelAction();
+    if (this.carryingTruckLoad) {
+      world.refundBarnStockFromTruck(this.carryingTruckLoad.item, this.carryingTruckLoad.qty);
+    }
+    this.carryingTruckLoad = null;
+    this.claimedLoadBatch = null;
+    this.targetLoadingTruckId = null;
     const proc = this.assignedProcessorId ? world.findProcessorById(this.assignedProcessorId) : null;
     if (proc && proc.hasWorker(this.id)) {
       this.advanceProcessorPipeline(proc, world);
@@ -4479,17 +4598,22 @@ export class Farmer extends Unit {
     if (vehicle) {
       this.attachVehicle(vehicle);
       if (vehicle.type === 'truck') {
-        const forwardX = Math.sin(vehicle.group.rotation.y);
-        const forwardZ = Math.cos(vehicle.group.rotation.y);
+        const truck = vehicle as Truck;
+        const forwardX = Math.sin(truck.group.rotation.y);
+        const forwardZ = Math.cos(truck.group.rotation.y);
         this.group.position.set(
-          vehicle.group.position.x + forwardX * 0.95,
+          truck.group.position.x + forwardX * 0.95,
           0,
-          vehicle.group.position.z + forwardZ * 0.95,
+          truck.group.position.z + forwardZ * 0.95,
         );
-        this.group.rotation.y = vehicle.group.rotation.y;
+        this.group.rotation.y = truck.group.rotation.y;
         this.taskState = 'idle';
         this.activity = 'pushing';
         this.syncPropsVisibility();
+        if (savedTaskState === 'drivingTruck' && truck.truckState === 'IDLE') {
+          truck.truckState =
+            truck.getTotalCargo() > 0 ? 'DRIVING_TO_DESTINATION' : 'RETURNING_TO_BASE';
+        }
         return;
       }
       if (vehicle.getTotalCargo() > 0) {
@@ -5413,6 +5537,45 @@ export class Farmer extends Unit {
         else {
           this.taskState = 'idle';
           this.activity = 'idle';
+        }
+      }
+    } else if (this.taskState === 'drivingTruck') {
+      const moved = this.updateMovement(delta, speedMult);
+      const truck = this.attachedVehicle instanceof Truck ? this.attachedVehicle : null;
+      if (truck) {
+        if (
+          !moved &&
+          !this.targetPos &&
+          (truck.truckState === 'DRIVING_TO_DESTINATION' || truck.truckState === 'RETURNING_TO_BASE')
+        ) {
+          if (this.truckDriveKind) {
+            this.onTruckDriveArrived(truck, this.truckDriveKind, world);
+          } else {
+            world.resumeSavedTruckDrive(truck);
+          }
+          return;
+        }
+        if (!truck.stuckCheckPos) {
+          truck.stuckCheckPos = truck.group.position.clone();
+        }
+        truck.stuckTimer += delta;
+        if (truck.stuckTimer >= 4.0) {
+          const disp = Math.hypot(
+            truck.group.position.x - truck.stuckCheckPos.x,
+            truck.group.position.z - truck.stuckCheckPos.z,
+          );
+          truck.stuckTimer = 0;
+          truck.stuckCheckPos.copy(truck.group.position);
+          if (disp <= 0.2) {
+            if (truck.stuckRecalcCount < 2) {
+              truck.stuckRecalcCount += 1;
+              this.recalculateTruckPath(world);
+            } else {
+              this.snapTruckToNearestRoad(world);
+            }
+          } else {
+            truck.stuckRecalcCount = 0;
+          }
         }
       }
     } else {

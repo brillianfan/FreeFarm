@@ -1,18 +1,18 @@
 export const EAST_ROAD = {
   startX: 10,
-  endX: 110.5,
+  endX: 111.5,
   centerZ: -0.5,
-  width: 3,
+  width: 3.4,
 };
 
 export const BARN_LOADING_BAY = {
-  x: 13.0,
+  x: 13.8,
   z: 0.4,
-  width: 5.8,
-  depth: 4.7,
+  width: 7.4,
+  depth: 5.2,
   lanes: [
-    { x: 12.8, z: -0.85 },
-    { x: 12.8, z: 1.55 },
+    { x: 13.8, z: -0.75 },
+    { x: 13.8, z: 1.55 },
   ] as const,
 };
 
@@ -25,18 +25,18 @@ export const EAST_TOWN_BUILDINGS = {
 };
 
 export const EAST_TOWN_BAYS = {
-  supermarket: { x: 76.5, z: -4.3, width: 8.6, depth: 4.8 },
-  residentialArea: { x: 76.5, z: 3.5, width: 8.4, depth: 4.8 },
-  fineDining: { x: 93.2, z: -4.3, width: 8.2, depth: 4.8 },
-  grandHotel: { x: 105.5, z: -4.3, width: 8.2, depth: 4.8 },
-  seafoodPlant: { x: 100, z: 11.6, width: 9.4, depth: 5.0 },
+  supermarket: { x: 76.5, z: -4.1, width: 9.0, depth: 5.2 },
+  residentialArea: { x: 76.5, z: 3.4, width: 8.8, depth: 5.2 },
+  fineDining: { x: 93.2, z: -4.1, width: 8.8, depth: 5.2 },
+  grandHotel: { x: 105.5, z: -4.1, width: 8.8, depth: 5.2 },
+  seafoodPlant: { x: 100, z: 11.6, width: 9.6, depth: 5.2 },
 };
 
 export const SEAFOOD_ROAD_SPUR = {
   x: 100,
   startZ: -0.5,
   endZ: 10.2,
-  width: 3.15,
+  width: 3.4,
 };
 
 export type EastTownDeliveryArea =
@@ -65,6 +65,17 @@ export function getLoadingBayLanePosition(lane: 0 | 1): { x: number; z: number }
   return BARN_LOADING_BAY.lanes[lane] ?? BARN_LOADING_BAY.lanes[0];
 }
 
+export function getLoadingBayExitRotationY(): number {
+  return Math.PI / 2;
+}
+
+export function getEastTownExitRotationY(targetArea: EastTownDeliveryArea): number {
+  if (targetArea === 'seafood_plant') {
+    return Math.PI;
+  }
+  return -Math.PI / 2;
+}
+
 export function getEastTownDeliveryLane(
   targetArea: EastTownDeliveryArea,
   lane: 0 | 1,
@@ -73,7 +84,7 @@ export function getEastTownDeliveryLane(
   if (targetArea === 'seafood_plant') {
     return {
       x: lane === 0 ? bay.x - 2.3 : bay.x + 2.3,
-      z: bay.z + 0.2,
+      z: bay.z + 0.1,
     };
   }
   if (targetArea === 'residential_area') {
@@ -84,6 +95,6 @@ export function getEastTownDeliveryLane(
   }
   return {
     x: bay.x,
-    z: lane === 0 ? bay.z - 1.1 : bay.z + 1.2,
+    z: lane === 0 ? bay.z - 1.15 : bay.z + 1.15,
   };
 }

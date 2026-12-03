@@ -1085,6 +1085,7 @@ export interface WorldBridge {
   onTruckArrivedAtLoadingBay(truck: import('./Vehicle').Truck): void;
   onTruckArrivedAtSupermarket(truck: import('./Vehicle').Truck): void;
   onTruckArrivedAtVipDeliveryBay(truck: import('./Vehicle').Truck): void;
+  resumeSavedTruckDrive(truck: import('./Vehicle').Truck): void;
   hasActiveAccountant(): boolean;
   openShop(shop: ServiceModalType): void;
   openPlannedPlotModal(plotId: string): void;

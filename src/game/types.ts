@@ -109,8 +109,8 @@ export const TRUCK_CARGO_ITEMS: Array<{
   { key: 'carp', label: 'Cá Chép', unit: 'con', marketPrice: 140, supermarketPrice: Math.round(140 * 1.3) },
 ];
 
-export type TruckTier = 'light' | 'medium' | 'heavy';
-export const TRUCK_TIER_ORDER: TruckTier[] = ['light', 'medium', 'heavy'];
+export type TruckTier = 'light' | 'medium' | 'heavy' | 'mega';
+export const TRUCK_TIER_ORDER: TruckTier[] = ['light', 'medium', 'heavy', 'mega'];
 export const TRUCK_TIER_CONFIG: Record<
   TruckTier,
   {
@@ -137,11 +137,11 @@ export const TRUCK_TIER_CONFIG: Record<
   medium: {
     tier: 'medium',
     label: 'Xe Tải Trung',
-    shortLabel: 'Tải Trung (30)',
+    shortLabel: 'Tải Trung (35)',
     desc: 'Thùng xe kéo dài · Sơn xanh dương',
-    capacity: 30,
-    rentDaily: 90,
-    buyPrice: 1800,
+    capacity: 35,
+    rentDaily: 105,
+    buyPrice: 2100,
     defaultPaint: '#2563eb',
   },
   heavy: {
@@ -153,6 +153,16 @@ export const TRUCK_TIER_CONFIG: Record<
     rentDaily: 120,
     buyPrice: 2400,
     defaultPaint: '#991b1b',
+  },
+  mega: {
+    tier: 'mega',
+    label: 'Xe Đầu Kéo Thùng Đại',
+    shortLabel: 'Siêu Tải (45)',
+    desc: 'Đầu kéo container cỡ đại · Tải tối đa 45 kiện',
+    capacity: 45,
+    rentDaily: 135,
+    buyPrice: 2700,
+    defaultPaint: '#4338ca',
   },
 };
 
@@ -855,6 +865,22 @@ export interface FinanceSummary {
   transactions: FinanceEntry[];
 }
 
+export type TruckLogisticsState =
+  | 'IDLE'
+  | 'LOADING'
+  | 'DRIVING_TO_DESTINATION'
+  | 'UNLOADING'
+  | 'RETURNING_TO_BASE';
+
+export type TruckTargetDestination =
+  | 'supermarket'
+  | 'fine_dining'
+  | 'grand_hotel'
+  | 'residential_area'
+  | 'seafood_plant'
+  | 'loading_bay'
+  | 'park';
+
 export interface VehicleSummary {
   id: string;
   type: VehicleType;
@@ -874,6 +900,11 @@ export interface VehicleSummary {
   atSeafoodPlant?: boolean;
   assignedLane?: 0 | 1;
   assignedContractId?: string | null;
+  truckState?: TruckLogisticsState;
+  targetDestination?: TruckTargetDestination | null;
+  unloadTimer?: number;
+  loadingTimer?: number;
+  pendingReturnAfterTrip?: boolean;
   truckCargo?: Partial<Record<TruckCargoKey, number>>;
   pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
 }
@@ -1001,6 +1032,7 @@ export interface GameResources {
   truckLightCount: number;
   truckMediumCount: number;
   truckHeavyCount: number;
+  truckMegaCount: number;
   salesLogisticsAlert: string | null;
   serviceTruckBusy: boolean;
   serviceTruckStatus: string;
@@ -1306,6 +1338,12 @@ export interface SavedVehicleData {
   truckTier?: TruckTier;
   assignedLane?: 0 | 1;
   assignedContractId?: string | null;
+  truckState?: TruckLogisticsState;
+  targetDestination?: TruckTargetDestination | null;
+  unloadTimer?: number;
+  loadingTimer?: number;
+  pendingReturnAfterTrip?: boolean;
+  rentedAtDay?: number;
   impounded?: boolean;
 }
 

@@ -430,15 +430,15 @@ export class EnvironmentBuilder {
     );
     scene.add(bayStripeTop, bayStripeBot, bayStripeLeft);
 
-    for (let d = 0; d < 4; d++) {
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.02, 0.11), whitePaintMat);
-      dash.position.set(BARN_LOADING_BAY.x - 1.85 + d * 1.25, 0.066, 0.35);
+    for (let d = 0; d < 5; d++) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.02, 0.11), whitePaintMat);
+      dash.position.set(BARN_LOADING_BAY.x - 2.6 + d * 1.3, 0.066, 0.4);
       scene.add(dash);
     }
 
     // Loading Bay Signpost (clear of road)
     const loadPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.9, 8), postMat);
-    loadPost.position.set(10.2, 0.95, -2.45);
+    loadPost.position.set(10.0, 0.95, -2.65);
     loadPost.castShadow = true;
     const loadBoard = new THREE.Mesh(
       new THREE.BoxGeometry(2.1, 0.56, 0.1),
@@ -447,7 +447,7 @@ export class EnvironmentBuilder {
         roughness: 0.45,
       }),
     );
-    loadBoard.position.set(10.2, 1.95, -2.45);
+    loadBoard.position.set(10.0, 1.95, -2.65);
     scene.add(loadPost, loadBoard);
 
     // 3. Transport Company Driveway & 4-stall Truck Parking Apron (x=46.8..60.2, z=0.6..5.4)
@@ -577,30 +577,47 @@ export class EnvironmentBuilder {
 
     // Register Truck-allowed asphalt cells in A* NavigationGrid
     if (navGrid) {
-      navGrid.markTruckRoadRect(
-        roadCenterX,
-        EAST_ROAD.centerZ,
-        roadLength,
-        EAST_ROAD.width,
-      );
-      navGrid.markTruckRoadRect(
-        SEAFOOD_ROAD_SPUR.x,
-        spurCenterZ,
-        SEAFOOD_ROAD_SPUR.width,
-        spurLength + 1.6,
-      );
-      navGrid.markTruckRoadRect(
-        BARN_LOADING_BAY.x,
-        BARN_LOADING_BAY.z,
-        BARN_LOADING_BAY.width + 0.4,
-        BARN_LOADING_BAY.depth + 0.3,
-      );
-      navGrid.markTruckRoadRect(53.5, 2.7, 13.6, 5.4);
-      Object.values(EAST_TOWN_BAYS).forEach(({ x, z, width, depth }) => {
-        navGrid.markTruckRoadRect(x, z, width + 0.3, depth + 0.3);
-      });
-      navGrid.markTruckRoadRect(49.5, -3.2, 4.2, 5.8);
+      this.registerTruckRoads(navGrid);
     }
+  }
+
+  public static registerTruckRoads(navGrid: NavigationGrid): void {
+    const roadLength = EAST_ROAD.endX - EAST_ROAD.startX;
+    const roadCenterX = (EAST_ROAD.startX + EAST_ROAD.endX) / 2;
+    const spurLength = SEAFOOD_ROAD_SPUR.endZ - SEAFOOD_ROAD_SPUR.startZ;
+    const spurCenterZ = (SEAFOOD_ROAD_SPUR.startZ + SEAFOOD_ROAD_SPUR.endZ) / 2;
+
+    navGrid.markTruckRoadRect(
+      roadCenterX,
+      EAST_ROAD.centerZ,
+      roadLength,
+      EAST_ROAD.width,
+    );
+    navGrid.markTruckRoadRect(
+      SEAFOOD_ROAD_SPUR.x,
+      spurCenterZ,
+      Math.max(3.6, SEAFOOD_ROAD_SPUR.width),
+      spurLength + 2.4,
+    );
+    navGrid.markTruckRoadRect(
+      BARN_LOADING_BAY.x,
+      BARN_LOADING_BAY.z,
+      BARN_LOADING_BAY.width + 0.6,
+      BARN_LOADING_BAY.depth + 0.4,
+    );
+    navGrid.markTruckRoadRect(53.5, 2.3, 14.2, 6.2);
+    Object.entries(EAST_TOWN_BAYS).forEach(([bayKey, { x, z, width, depth }]) => {
+      navGrid.markTruckRoadRect(x, z, width + 0.5, depth + 0.5);
+      // Guarantee >= 3-cell wide apron connector into EAST_ROAD / SEAFOOD_ROAD_SPUR
+      if (bayKey !== 'seafoodPlant') {
+        const minZ = Math.min(z, EAST_ROAD.centerZ);
+        const maxZ = Math.max(z, EAST_ROAD.centerZ);
+        navGrid.markTruckRoadRect(x, (minZ + maxZ) / 2, width, maxZ - minZ + 2.2);
+      } else {
+        navGrid.markTruckRoadRect(x, 10.4, 4.4, 3.2);
+      }
+    });
+    navGrid.markTruckRoadRect(49.5, -3.2, 4.2, 5.8);
   }
 
   private static createGrassTexture(maxAnisotropy: number): THREE.CanvasTexture {
