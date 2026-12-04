@@ -267,6 +267,34 @@ function createDetailLabelTexture(
   return tex;
 }
 
+function createCompactStatusTexture(text: string, tone: OverheadLabelTone): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 72;
+  const ctx = canvas.getContext('2d')!;
+  const colors =
+    tone === 'rest'
+      ? { bg: 'rgba(36, 29, 14, 0.94)', border: '#fbbf24', text: '#fef3c7' }
+      : { bg: 'rgba(16, 25, 19, 0.93)', border: '#34d399', text: '#f8fafc' };
+
+  ctx.fillStyle = colors.bg;
+  ctx.beginPath();
+  ctx.roundRect(5, 5, 246, 62, 16);
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = colors.border;
+  ctx.stroke();
+  ctx.fillStyle = colors.text;
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 36);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Unit - Base class for articulated 3D Stickman characters.
  * Supports Boss, Veterinarian, and 4 employable Professions (Farmer, Worker, Driver, Accountant)
@@ -764,10 +792,24 @@ export class Unit {
     detailSubtitle: string,
     iconKind: OverheadIconKind,
     tone: OverheadLabelTone = 'normal',
+    compactText?: string,
   ): void {
     this.strikeSprite.visible = false;
 
-    if (this.selected || this.hovered) {
+    if (compactText) {
+      this.compactIconSprite.visible = false;
+      const key = `compact|${compactText}|${tone}`;
+      if (key !== this.lastDetailLabelKey) {
+        this.lastDetailLabelKey = key;
+        const mat = this.detailLabelSprite.material as THREE.SpriteMaterial;
+        mat.map?.dispose();
+        mat.map = createCompactStatusTexture(compactText, tone);
+        mat.needsUpdate = true;
+      }
+      this.detailLabelSprite.scale.set(1.65, 0.47, 1);
+      this.detailLabelSprite.position.set(0, 2.62, 0);
+      this.detailLabelSprite.visible = true;
+    } else if (this.selected || this.hovered) {
       this.compactIconSprite.visible = false;
       const key = `${detailTitle}|${detailSubtitle}|${tone}`;
       if (key !== this.lastDetailLabelKey) {
@@ -777,9 +819,13 @@ export class Unit {
         mat.map = createDetailLabelTexture(detailTitle, detailSubtitle, tone);
         mat.needsUpdate = true;
       }
+      this.detailLabelSprite.scale.set(2.95, 0.78, 1);
+      this.detailLabelSprite.position.set(0, 2.86, 0);
       this.detailLabelSprite.visible = true;
     } else {
       this.detailLabelSprite.visible = false;
+      this.detailLabelSprite.scale.set(2.95, 0.78, 1);
+      this.detailLabelSprite.position.set(0, 2.86, 0);
       if (iconKind === 'none') {
         this.compactIconSprite.visible = false;
       } else {

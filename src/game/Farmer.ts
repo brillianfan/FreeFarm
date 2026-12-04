@@ -986,17 +986,8 @@ export class Farmer extends Unit {
     return this.taskState === 'eatingAtCanteen';
   }
 
-  private rejectIfBusyEating(world?: WorldBridge): boolean {
-    if (!this.isBusyEating) return false;
-    if (world) {
-      world.playSound('warn');
-      world.spawnFloatingText(
-        this.getHeadWorldPosition(),
-        'Nhân viên đang ăn cơm, không thể điều động!',
-        'warn',
-      );
-    }
-    return true;
+  private rejectIfBusyEating(_world?: WorldBridge): boolean {
+    return this.isBusyEating;
   }
 
   public getRestTimer(): number {
@@ -3218,7 +3209,6 @@ export class Farmer extends Unit {
       this.activity = 'resting';
       this.canteenTimer = duration;
       this.syncPropsVisibility();
-      world.spawnFloatingText(this.getHeadWorldPosition(), 'Ăn uống tại Nhà Ăn (30s) 🍽️', 'farmer');
     });
   }
 
@@ -3257,6 +3247,7 @@ export class Farmer extends Unit {
   }
 
   private finishRestingAndResumeWork(world: WorldBridge): void {
+    if (this.isBusyEating) return;
     const targetId =
       this.assignedPlot ?? this.assignedPlotId ?? this.assignedPenId ?? this.assignedFishPondId;
     this.exitRestState(world);
@@ -3546,11 +3537,6 @@ export class Farmer extends Unit {
       this.activity = 'resting';
       this.canteenTimer = duration;
       this.syncPropsVisibility();
-      world.spawnFloatingText(
-        this.getHeadWorldPosition(),
-        `Tài xế ăn cơm tiếp sức (${Math.round(duration)}s) 🍚`,
-        'farmer',
-      );
     });
   }
 
@@ -3880,7 +3866,7 @@ export class Farmer extends Unit {
   }
 
   public commandManagerStartPatrol(world: WorldBridge): void {
-    if (this.profession !== 'manager' || this.isDismissing()) return;
+    if (this.profession !== 'manager' || this.isDismissing() || this.isBusyEating) return;
     this.cancelAction();
     this.taskState = 'managerPatrolling';
     this.activity = 'idle';
@@ -3890,7 +3876,14 @@ export class Farmer extends Unit {
   }
 
   private tryPlanManagerRestock(world: WorldBridge): boolean {
-    if (this.profession !== 'manager' || this.isOnStrike || this.isDismissing()) return false;
+    if (
+      this.profession !== 'manager' ||
+      this.isOnStrike ||
+      this.isDismissing() ||
+      this.isBusyEating
+    ) {
+      return false;
+    }
     const gold = world.getGold();
     const reserveFloor = 200;
     const availableBudget = gold - reserveFloor;
@@ -4088,7 +4081,7 @@ export class Farmer extends Unit {
   }
 
   public commandFishManagerStartPatrol(world: WorldBridge): void {
-    if (this.profession !== 'fish_manager' || this.isDismissing()) return;
+    if (this.profession !== 'fish_manager' || this.isDismissing() || this.isBusyEating) return;
     if (this.fishManagerTaskQueue.length > 0 && !this.isOnStrike) {
       this.processNextFishManagerTask(world);
       return;
@@ -4102,7 +4095,13 @@ export class Farmer extends Unit {
   }
 
   public enqueueFishManagerTask(task: FishManagerTask, world: WorldBridge): boolean {
-    if (this.profession !== 'fish_manager' || this.isDismissing()) return false;
+    if (
+      this.profession !== 'fish_manager' ||
+      this.isDismissing() ||
+      this.isBusyEating
+    ) {
+      return false;
+    }
     if (this.hasFishManagerTaskForPond(task.pondId)) return false;
 
     this.fishManagerTaskQueue.push({ ...task });
@@ -4148,7 +4147,14 @@ export class Farmer extends Unit {
   }
 
   public processNextFishManagerTask(world: WorldBridge): void {
-    if (this.profession !== 'fish_manager' || this.isOnStrike || this.isDismissing()) return;
+    if (
+      this.profession !== 'fish_manager' ||
+      this.isOnStrike ||
+      this.isDismissing() ||
+      this.isBusyEating
+    ) {
+      return;
+    }
     super.cancelAction();
 
     while (this.fishManagerTaskQueue.length > 0) {
@@ -4304,7 +4310,7 @@ export class Farmer extends Unit {
   }
 
   public commandSalesStartWork(world: WorldBridge): void {
-    if (!isSalesProfession(this.profession) || this.isDismissing()) return;
+    if (!isSalesProfession(this.profession) || this.isDismissing() || this.isBusyEating) return;
     if (this.profession === 'retail_sales' && this.hasSalesCarryBundle() && this.salesCarryBundle) {
       this.dispatchSalesRetailToMarket(world);
       return;
@@ -4331,7 +4337,14 @@ export class Farmer extends Unit {
   }
 
   public commandSalesVipMarketing(world: WorldBridge): void {
-    if (!isSalesProfession(this.profession) || this.isOnStrike || this.isDismissing()) return;
+    if (
+      !isSalesProfession(this.profession) ||
+      this.isOnStrike ||
+      this.isDismissing() ||
+      this.isBusyEating
+    ) {
+      return;
+    }
     if (this.profession !== 'wholesale_sales') {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -4377,7 +4390,14 @@ export class Farmer extends Unit {
   }
 
   public commandSalesNegotiateSeafood(world: WorldBridge): void {
-    if (!isSalesProfession(this.profession) || this.isOnStrike || this.isDismissing()) return;
+    if (
+      !isSalesProfession(this.profession) ||
+      this.isOnStrike ||
+      this.isDismissing() ||
+      this.isBusyEating
+    ) {
+      return;
+    }
     if (this.profession !== 'wholesale_sales') {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -6423,6 +6443,10 @@ export class Farmer extends Unit {
     const detailTitle = isLeveledProfession(this.profession)
       ? `${this.name} · ${'★'.repeat(this.level)} Lv.${this.level}`
       : this.name;
-    this.updateOverheadLabels(detailTitle, this.getStatusText(world), iconKind, tone);
+    const eatingTimer =
+      this.taskState === 'eatingAtCanteen'
+        ? `🍜 ${Math.max(0, Math.ceil(this.canteenTimer))}s`
+        : undefined;
+    this.updateOverheadLabels(detailTitle, this.getStatusText(world), iconKind, tone, eatingTimer);
   }
 }

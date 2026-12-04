@@ -322,6 +322,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private silentTruckIds = new Set<string>();
   private pendingNegotiateSeafoodContractId: string | null = null;
   private salesLogisticsAlert: string | null = null;
+  private eatingCommandToastAt = new Map<string, number>();
 
   // Farm Level & Unit Candidate Offers
   private farmXp = 0;
@@ -4183,13 +4184,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           ? farmer.profession === 'retail_sales'
           : farmer.profession === 'wholesale_sales') &&
         !farmer.isOnStrike &&
-        !farmer.isDismissing(),
+        !farmer.isDismissing() &&
+        !farmer.isBusyEating,
     ) ??
       this.farmers.find(
         (farmer) =>
           isSalesProfession(farmer.profession) &&
           !farmer.isOnStrike &&
-          !farmer.isDismissing(),
+          !farmer.isDismissing() &&
+          !farmer.isBusyEating,
       );
     if (!salesUnit) {
       this.audio.playWarn();
@@ -4288,7 +4291,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     const activeManagerZones = new Set<ManagerZone>(
       this.farmers
-        .filter((m) => m.profession === 'manager' && !m.isOnStrike && !m.isDismissing())
+        .filter(
+          (m) =>
+            m.profession === 'manager' &&
+            !m.isOnStrike &&
+            !m.isDismissing() &&
+            !m.isBusyEating,
+        )
         .map((m) => m.managerZone),
     );
     const shouldHandleZone = (targetZone: ManagerZone): boolean => {
@@ -4401,7 +4410,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           m.profession === 'manager' &&
           m.managerZone === 'livestock' &&
           !m.isOnStrike &&
-          !m.isDismissing(),
+          !m.isDismissing() &&
+          !m.isBusyEating,
       );
       if (hasLivestockManager) return 0;
     }
@@ -4452,7 +4462,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   public hasActiveFishManager(): boolean {
     return this.farmers.some(
-      (f) => f.profession === 'fish_manager' && !f.isOnStrike && !f.isDismissing(),
+      (f) =>
+        f.profession === 'fish_manager' &&
+        !f.isOnStrike &&
+        !f.isDismissing() &&
+        !f.isBusyEating,
     );
   }
 
@@ -4523,6 +4537,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   ): 'none' | 'barn_ready' | 'proposal_created' | 'proposal_pending' {
     this.cleanupStaleFishFryProposals();
     if (
+      manager.isBusyEating ||
       !pond.isDug ||
       pond.progressionLocked ||
       pond.waterDirty ||
@@ -4610,10 +4625,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           f.id === proposal.managerId &&
           f.profession === 'fish_manager' &&
           !f.isOnStrike &&
-          !f.isDismissing(),
+          !f.isDismissing() &&
+          !f.isBusyEating,
       ) ??
       this.farmers.find(
-        (f) => f.profession === 'fish_manager' && !f.isOnStrike && !f.isDismissing(),
+        (f) =>
+          f.profession === 'fish_manager' &&
+          !f.isOnStrike &&
+          !f.isDismissing() &&
+          !f.isBusyEating,
       );
     if (!fishMgr) {
       this.audio.playWarn();
@@ -5642,7 +5662,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     const activeSales =
       this.farmers.find(
-        (f) => f.profession === 'wholesale_sales' && !f.isOnStrike && !f.isDismissing(),
+        (f) =>
+          f.profession === 'wholesale_sales' &&
+          !f.isOnStrike &&
+          !f.isDismissing() &&
+          !f.isBusyEating,
       ) ?? null;
 
     contract.acceptedBySales = true;
@@ -5681,11 +5705,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
               f.id === salesId &&
               f.profession === 'wholesale_sales' &&
               !f.isOnStrike &&
-              !f.isDismissing(),
+              !f.isDismissing() &&
+              !f.isBusyEating,
           )
         : undefined) ??
       this.farmers.find(
-        (f) => f.profession === 'wholesale_sales' && !f.isOnStrike && !f.isDismissing(),
+        (f) =>
+          f.profession === 'wholesale_sales' &&
+          !f.isOnStrike &&
+          !f.isDismissing() &&
+          !f.isBusyEating,
       );
     if (!salesUnit) {
       this.audio.playWarn();
@@ -5757,7 +5786,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private computeSalesLogisticsAlert(): string | null {
     if (this.getFarmLevel() < 4) return null;
     const activeSales = this.farmers.filter(
-      (f) => isSalesProfession(f.profession) && !f.isOnStrike && !f.isDismissing(),
+      (f) =>
+        isSalesProfession(f.profession) &&
+        !f.isOnStrike &&
+        !f.isDismissing() &&
+        !f.isBusyEating,
     );
     if (activeSales.length === 0) return null;
 
@@ -5843,6 +5876,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     status: 'none' | 'waiting' | 'coordinating' | 'dispatched';
     contractCode?: string;
   } {
+    if (salesUnit.isBusyEating) return { status: 'none' };
     this.salesLogisticsAlert = this.computeSalesLogisticsAlert();
     if (this.getFarmLevel() < 4) return { status: 'none' };
 
@@ -6674,13 +6708,25 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       const sales =
         (boundContract?.targetArea === 'residential_area'
           ? this.farmers.find(
-              (f) => f.profession === 'retail_sales' && !f.isOnStrike && !f.isDismissing(),
+              (f) =>
+                f.profession === 'retail_sales' &&
+                !f.isOnStrike &&
+                !f.isDismissing() &&
+                !f.isBusyEating,
             )
           : this.farmers.find(
-              (f) => f.profession === 'wholesale_sales' && !f.isOnStrike && !f.isDismissing(),
+              (f) =>
+                f.profession === 'wholesale_sales' &&
+                !f.isOnStrike &&
+                !f.isDismissing() &&
+                !f.isBusyEating,
             )) ??
         this.farmers.find(
-          (f) => isSalesProfession(f.profession) && !f.isOnStrike && !f.isDismissing(),
+          (f) =>
+            isSalesProfession(f.profession) &&
+            !f.isOnStrike &&
+            !f.isDismissing() &&
+            !f.isBusyEating,
         );
       if (sales) {
         this.tryCoordinateSalesContract(sales);
@@ -6780,7 +6826,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   public hasWaitingContractForTruck(truck: Truck): boolean {
     if (this.getFarmLevel() < 4 || truck.pendingReturnAfterTrip) return false;
     const activeSales = this.farmers.filter(
-      (f) => isSalesProfession(f.profession) && !f.isOnStrike && !f.isDismissing(),
+      (f) =>
+        isSalesProfession(f.profession) &&
+        !f.isOnStrike &&
+        !f.isDismissing() &&
+        !f.isBusyEating,
     );
     const maxSalesLv = activeSales.reduce((m, s) => Math.max(m, s.salesLevel), 1);
 
@@ -7012,15 +7062,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
     const driver = this.findAvailableDriverForTruck(truck);
     if (!driver) {
-      const eatingDriver = this.farmers.find(
-        (f) => f.profession === 'driver' && f.isBusyEating && !f.isOnStrike && !f.isDismissing(),
-      );
       this.audio.playWarn();
       this.spawnFloatingText(
-        (eatingDriver ?? this.transportCompany).group.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
-        eatingDriver
-          ? 'Tài xế đang ăn cơm, không thể điều động!'
-          : 'Cần tuyển Tài xế xe tải (55V) tại Trung tâm Lao động!',
+        this.transportCompany.group.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
+        'Hiện không có Tài xế rảnh để điều động!',
         'warn',
       );
       return false;
@@ -7065,15 +7110,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       driver = this.findAvailableDriverForTruck(truck);
       if (!driver) {
         if (!silent) {
-          const eatingDriver = this.farmers.find(
-            (f) => f.profession === 'driver' && f.isBusyEating && !f.isOnStrike && !f.isDismissing(),
-          );
           this.audio.playWarn();
           this.spawnFloatingText(
             truck.group.position.clone().add(new THREE.Vector3(0, 2.8, 0)),
-            eatingDriver
-              ? 'Nhân viên đang ăn cơm, không thể điều động!'
-              : 'Chưa có Tài xế rảnh! Hãy tuyển Tài xế tại Trung tâm Lao động.',
+            'Chưa có Tài xế rảnh! Hãy tuyển Tài xế tại Trung tâm Lao động.',
             'warn',
           );
         }
@@ -7082,14 +7122,6 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
 
     if (driver.isBusyEating) {
-      if (!silent) {
-        this.audio.playWarn();
-        this.spawnFloatingText(
-          driver.getHeadWorldPosition(),
-          'Nhân viên đang ăn cơm, không thể điều động!',
-          'warn',
-        );
-      }
       return false;
     }
 
@@ -7812,14 +7844,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   private rejectBusyEatingFarmer(farmer: Farmer): boolean {
-    if (!farmer.isBusyEating) return false;
-    this.audio.playWarn();
-    this.spawnFloatingText(
-      farmer.getHeadWorldPosition(),
-      'Nhân viên đang ăn cơm, không thể điều động!',
-      'warn',
-    );
-    return true;
+    return farmer.isBusyEating;
   }
 
   // --- Assignment & Direct Command Actions ---
@@ -8163,18 +8188,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.farmers.find(
         (f) => f.profession === 'driver' && !f.isOnStrike && !f.isDismissing() && !f.isBusyEating,
       );
-    if (!driver) {
-      const eating = this.farmers.find((f) => f.profession === 'driver' && f.isBusyEating);
-      this.audio.playWarn();
-      if (eating) {
-        this.spawnFloatingText(
-          eating.getHeadWorldPosition(),
-          'Nhân viên đang ăn cơm, không thể điều động!',
-          'warn',
-        );
-      }
-      return;
-    }
+    if (!driver) return;
     if (driver.isOnStrike) {
       this.audio.playWarn();
       this.spawnFloatingText(driver.getHeadWorldPosition(), 'Đang đình công!', 'warn');
@@ -12734,6 +12748,24 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   private handleRightClick(e: PointerEvent): void {
     if (this.selectedUnits.length === 0) return;
+
+    const eatingFarmer = this.selectedUnits.find(
+      (unit): unit is Farmer => unit instanceof Farmer && unit.isBusyEating,
+    );
+    if (eatingFarmer) {
+      const now = performance.now();
+      const lastToastAt = this.eatingCommandToastAt.get(eatingFarmer.id) ?? -Infinity;
+      if (now - lastToastAt >= 2000) {
+        this.eatingCommandToastAt.set(eatingFarmer.id, now);
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          eatingFarmer.getHeadWorldPosition(),
+          'Nhân viên đang ăn cơm, không thể điều động!',
+          'warn',
+        );
+      }
+      return;
+    }
 
     this.updateNdcFromEvent(e.clientX, e.clientY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
