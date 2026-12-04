@@ -14,6 +14,8 @@ import {
   AgriSupplyOrder,
   CROP_CONFIG,
   CropType,
+  DRIVER_CANTEEN_EAT_DURATION,
+  DRIVER_MAX_CONSECUTIVE_TRIPS,
   FISH_CONFIG,
   FISH_POND_REQUIRED_LEVEL,
   FishManagerTask,
@@ -160,6 +162,9 @@ export type FarmerTaskState =
   | 'salesVipMarketing'
   | 'salesVipReturning'
   | 'salesNegotiatingSeafood'
+  | 'driverBoardingTruck'
+  | 'driverGoingToRest'
+  | 'driverWaitingAtRest'
   | 'dismissingToBarn'
   | 'dismissingToLaborCenter';
 
@@ -370,13 +375,27 @@ export class Farmer extends Unit {
   public unitXp = 0;
   public kpiExpProgress = 0;
   public driverDeliveredTrips = 0;
+  public consecutiveTrips = 0;
+  public assignedTruckId: string | null = null;
+  public driverTaskPhase:
+    | 'none'
+    | 'boarding_new_truck'
+    | 'boarding_for_dispatch'
+    | 'parking_for_rest'
+    | 'parking_for_eat'
+    | 'canteen_after_trips' = 'none';
+  private pendingTruckDispatch: {
+    truckId: string;
+    dest: THREE.Vector3;
+    targetKind: 'loading_bay' | 'supermarket' | 'delivery_bay' | 'park' | 'road';
+  } | null = null;
   public postHarvestPhase: 'none' | 'canteen' | 'rest' = 'none';
   public buyerPendingProposalId: string | null = null;
   private buyerPatrolIdx = 0;
   private buyerPauseTimer = 0.8;
   private buyerScanTimer = 1.5;
   private porterScanTimer = 0.8;
-  private canteenTimer = 0;
+  public canteenTimer = 0;
   private restZoneTarget: 'main' | 'fish' = 'main';
 
   private carriedWheatMesh: THREE.Group;
@@ -893,11 +912,14 @@ export class Farmer extends Unit {
     if (this.taskState === 'salesVipMarketing' || this.taskState === 'salesVipReturning') {
       return { iconKind: 'vip', tone: 'normal' };
     }
+    if (this.taskState === 'eatingAtCanteen' || this.taskState === 'movingToCanteen') {
+      return { iconKind: 'food', tone: 'rest' };
+    }
     if (
       this.taskState === 'resting' ||
       this.taskState === 'movingToRest' ||
-      this.taskState === 'eatingAtCanteen' ||
-      this.taskState === 'movingToCanteen'
+      this.taskState === 'driverGoingToRest' ||
+      this.taskState === 'driverWaitingAtRest'
     ) {
       return { iconKind: 'zzz', tone: 'rest' };
     }
@@ -960,6 +982,23 @@ export class Farmer extends Unit {
     return { iconKind: 'none', tone: 'normal' };
   }
 
+  public get isBusyEating(): boolean {
+    return this.taskState === 'eatingAtCanteen';
+  }
+
+  private rejectIfBusyEating(world?: WorldBridge): boolean {
+    if (!this.isBusyEating) return false;
+    if (world) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        'Nhân viên đang ăn cơm, không thể điều động!',
+        'warn',
+      );
+    }
+    return true;
+  }
+
   public getRestTimer(): number {
     return Math.max(0, this.restTimer);
   }
@@ -970,7 +1009,7 @@ export class Farmer extends Unit {
       const seatFish = world.getFishRestArea().releaseSeat(this.id);
       world.getCanteen().releaseCanteenSeat(this.id);
       const seat = seatFish ?? seatMain;
-      if (seat && this.taskState === 'resting') {
+      if (seat && (this.taskState === 'resting' || this.taskState === 'driverWaitingAtRest')) {
         this.group.position.set(seat.approachPoint.x, 0, seat.approachPoint.z);
       } else if (this.taskState === 'eatingAtCanteen') {
         const canteenPt = world.getCanteen().interactPoint;
@@ -1111,6 +1150,8 @@ export class Farmer extends Unit {
     this.assignedPenId = null;
     this.assignedFishPondId = null;
     this.assignedProcessorId = null;
+    this.pendingTruckDispatch = null;
+    this.driverTaskPhase = 'none';
     this.taskState = 'idle';
     if (this.hasWateringCan && world) {
       world.returnWateringCan();
@@ -1473,6 +1514,7 @@ export class Farmer extends Unit {
    * Assign Farmer to manage a specific FarmPlot and CropType
    */
   public assignToPlot(plot: FarmPlot, cropType: CropType, world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (plot.locked) {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -1543,6 +1585,7 @@ export class Farmer extends Unit {
    * Assign Farmer to manage a LivestockPen (Chuồng Gà / Chuồng Bò)
    */
   public assignToPen(pen: LivestockPen, world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (pen.progressionLocked) {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -1616,6 +1659,7 @@ export class Farmer extends Unit {
    * Assign Farmer to manage a South FishPond (Ao Nuôi Cá Tra / Cá Chép)
    */
   public assignToFishPond(pond: FishPond, world: WorldBridge): boolean {
+    if (this.rejectIfBusyEating(world)) return false;
     if (pond.progressionLocked) {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -2113,6 +2157,7 @@ export class Farmer extends Unit {
    * Assign Factory Worker (Công nhân xưởng) to operate a ProcessingPlant (max 5 workers/plant)
    */
   public assignToProcessor(processor: ProcessingPlant, world: WorldBridge): boolean {
+    if (this.rejectIfBusyEating(world)) return false;
     if (processor.progressionLocked) {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -3071,6 +3116,7 @@ export class Farmer extends Unit {
   }
 
   public commandDeliverToBarn(world: WorldBridge, returnVehicleAfter = false): void {
+    if (this.rejectIfBusyEating(world)) return;
     const barn = world.getBarn();
     this.taskState = 'deliveringToBarn';
     this.activity = this.attachedVehicle ? 'pushing' : 'carrying';
@@ -3153,6 +3199,7 @@ export class Farmer extends Unit {
 
   // --- Post-Harvest Canteen (30s) -> Rest Area (30s) for Crop & Livestock Farmers ---
   public startPostHarvestCanteenAndRest(world: WorldBridge, duration = 30): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (this.attachedVehicle) {
       this.detachVehicle();
     }
@@ -3181,6 +3228,7 @@ export class Farmer extends Unit {
     duration = REST_DURATION,
     restZone: 'main' | 'fish' = 'main',
   ): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (this.attachedVehicle) {
       this.detachVehicle();
     }
@@ -3251,6 +3299,7 @@ export class Farmer extends Unit {
 
   // --- Classic AOE & Specialized Staff Commands ---
   public commandGoToGround(point: THREE.Vector3, world?: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (this.attachedVehicle?.type === 'truck' && world) {
       this.commandDriveTruckTo(point, 'road', world);
       return;
@@ -3268,6 +3317,7 @@ export class Farmer extends Unit {
   }
 
   public commandBoardVehicle(vehicle: Vehicle, world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (vehicle.impounded) {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -3308,6 +3358,8 @@ export class Farmer extends Unit {
       }
       this.attachVehicle(vehicle);
       if (vehicle.type === 'truck') {
+        this.assignedTruckId = vehicle.id;
+        vehicle.assignedDriverId = this.id;
         const forwardX = Math.sin(vehicle.group.rotation.y);
         const forwardZ = Math.cos(vehicle.group.rotation.y);
         this.group.position.set(
@@ -3339,10 +3391,14 @@ export class Farmer extends Unit {
     dest: THREE.Vector3,
     targetKind: 'loading_bay' | 'supermarket' | 'delivery_bay' | 'park' | 'road',
     world: WorldBridge,
+    preserveDriverPhase = false,
   ): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (!this.attachedVehicle || this.attachedVehicle.type !== 'truck') return;
     const truck = this.attachedVehicle as Truck;
+    const savedPhase = preserveDriverPhase ? this.driverTaskPhase : 'none';
     this.clearAssignment(world);
+    this.driverTaskPhase = savedPhase;
     this.tractorTargetPlotIds = [];
     this.taskState = 'drivingTruck';
     this.activity = 'pushing';
@@ -3405,6 +3461,20 @@ export class Farmer extends Unit {
       truck.truckState = 'IDLE';
       truck.targetDestination = null;
       alignDriverToTruckYaw(truck.parkRotationY);
+      const phase = this.driverTaskPhase;
+      this.driverTaskPhase = 'none';
+      if (this.profession === 'driver') {
+        const sideX = truck.group.position.x - 1.35;
+        const sideZ = truck.group.position.z - 0.5;
+        this.detachVehicle();
+        this.group.position.set(sideX, 0, sideZ);
+        if (phase === 'parking_for_eat' || this.consecutiveTrips >= DRIVER_MAX_CONSECUTIVE_TRIPS) {
+          this.startDriverCanteenMeal(world, DRIVER_CANTEEN_EAT_DURATION);
+        } else {
+          this.startDriverWaitAtRestArea(world);
+        }
+        return;
+      }
     } else if (targetKind === 'loading_bay') {
       alignDriverToTruckYaw(getLoadingBayExitRotationY());
       world.onTruckArrivedAtLoadingBay(truck);
@@ -3423,6 +3493,141 @@ export class Farmer extends Unit {
       world.onTruckArrivedAtVipDeliveryBay(truck);
     }
     this.syncPropsVisibility();
+  }
+
+  public startDriverWaitAtRestArea(world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
+    if (this.attachedVehicle) {
+      this.detachVehicle();
+    }
+    this.exitRestState(world);
+    this.driverTaskPhase = 'none';
+    const restArea = world.getRestArea();
+    const seat = restArea.reserveSeat(this.id);
+    this.taskState = 'driverGoingToRest';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(seat.approachPoint, 0.35, () => {
+      this.group.position.set(seat.seatPos.x, 0, seat.seatPos.z);
+      this.group.rotation.y = seat.facingYaw;
+      this.taskState = 'driverWaitingAtRest';
+      this.activity = 'resting';
+      this.syncPropsVisibility();
+    });
+  }
+
+  public startDriverCanteenMeal(
+    world: WorldBridge,
+    duration = DRIVER_CANTEEN_EAT_DURATION,
+  ): void {
+    if (this.rejectIfBusyEating(world)) return;
+    if (this.attachedVehicle) {
+      this.detachVehicle();
+    }
+    this.exitRestState(world);
+    const canteen = world.getCanteen();
+    const seat = canteen.reserveCanteenSeat(this.id);
+    this.driverTaskPhase = 'canteen_after_trips';
+    this.postHarvestPhase = 'canteen';
+    this.canteenTimer = duration;
+    this.taskState = 'movingToCanteen';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(seat.approachPoint, 0.35, () => {
+      this.group.position.set(seat.seatPos.x, 0, seat.seatPos.z);
+      this.group.rotation.y = seat.facingYaw;
+      this.taskState = 'eatingAtCanteen';
+      this.activity = 'resting';
+      this.canteenTimer = duration;
+      this.syncPropsVisibility();
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        `Tài xế ăn cơm tiếp sức (${Math.round(duration)}s) 🍚`,
+        'farmer',
+      );
+    });
+  }
+
+  public commandDriverBringTruckToParking(truck: Truck, world: WorldBridge): boolean {
+    if (this.rejectIfBusyEating(world)) return false;
+    if (this.profession !== 'driver' || this.isOnStrike || this.isDismissing() || truck.impounded) {
+      return false;
+    }
+    this.clearAssignment(world);
+    this.assignedTruckId = truck.id;
+    truck.assignedDriverId = this.id;
+    this.driverTaskPhase = 'boarding_new_truck';
+    this.taskState = 'driverBoardingTruck';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(truck.group.position, 1.65, () => {
+      if (truck.impounded || (truck.driverId && truck.driverId !== this.id)) {
+        this.driverTaskPhase = 'none';
+        this.startDriverWaitAtRestArea(world);
+        return;
+      }
+      this.attachVehicle(truck);
+      this.driverTaskPhase = 'parking_for_rest';
+      this.commandDriveTruckTo(truck.parkPosition, 'park', world, true);
+    });
+    return true;
+  }
+
+  public commandDriverBoardAndDrive(
+    truck: Truck,
+    dest: THREE.Vector3,
+    targetKind: 'loading_bay' | 'supermarket' | 'delivery_bay' | 'park' | 'road',
+    world: WorldBridge,
+    phaseAfterPark: 'none' | 'parking_for_rest' | 'parking_for_eat' = 'none',
+  ): boolean {
+    if (this.rejectIfBusyEating(world)) return false;
+    if (this.profession !== 'driver' || this.isOnStrike || this.isDismissing() || truck.impounded) {
+      return false;
+    }
+    if (this.attachedVehicle === truck) {
+      this.assignedTruckId = truck.id;
+      truck.assignedDriverId = this.id;
+      this.driverTaskPhase = phaseAfterPark;
+      this.commandDriveTruckTo(dest, targetKind, world, phaseAfterPark !== 'none');
+      return true;
+    }
+    if (truck.driverId && truck.driverId !== this.id) {
+      return false;
+    }
+    this.clearAssignment(world);
+    this.assignedTruckId = truck.id;
+    truck.assignedDriverId = this.id;
+    this.pendingTruckDispatch = {
+      truckId: truck.id,
+      dest: dest.clone(),
+      targetKind,
+    };
+    this.driverTaskPhase = 'boarding_for_dispatch';
+    this.taskState = 'driverBoardingTruck';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+
+    this.moveToAStar(truck.group.position, 1.65, () => {
+      const dispatch = this.pendingTruckDispatch;
+      this.pendingTruckDispatch = null;
+      if (!dispatch || dispatch.truckId !== truck.id || truck.impounded || (truck.driverId && truck.driverId !== this.id)) {
+        this.driverTaskPhase = 'none';
+        this.startDriverWaitAtRestArea(world);
+        return;
+      }
+      this.attachVehicle(truck);
+      this.driverTaskPhase = phaseAfterPark;
+      this.commandDriveTruckTo(
+        dispatch.dest,
+        dispatch.targetKind,
+        world,
+        phaseAfterPark !== 'none',
+      );
+    });
+    return true;
   }
 
   public recalculateTruckPath(world: WorldBridge): boolean {
@@ -3500,6 +3705,7 @@ export class Farmer extends Unit {
   }
 
   public commandLoadTruckCrate(truck: Truck, world: WorldBridge): boolean {
+    if (this.rejectIfBusyEating(world)) return false;
     // Strict role isolation: ONLY Công nhân khuân vác (porter) can load trucks; Công nhân xưởng (worker) stays in processing plants.
     if (this.profession !== 'porter' || this.attachedVehicle || this.isOnStrike) return false;
     if (!truck.isAtLoadingBay()) return false;
@@ -4265,6 +4471,7 @@ export class Farmer extends Unit {
   }
 
   public commandAutoHaulToMarket(world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     const barn = world.getBarn();
     const market = world.getMarket();
     this.clearAssignment(world);
@@ -4324,6 +4531,7 @@ export class Farmer extends Unit {
   }
 
   public commandTractorPlowRow(plots: FarmPlot[], cropType: CropType, world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (!this.attachedVehicle || this.attachedVehicle.type !== 'tractor' || plots.length === 0) return;
     this.clearAssignment(world);
     this.assignedCropType = cropType;
@@ -4353,6 +4561,7 @@ export class Farmer extends Unit {
   }
 
   public commandInteractBuilding(building: Building, world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (this.attachedVehicle?.type === 'truck') {
       if (building.type === 'barn') {
         this.commandDriveTruckTo(
@@ -4463,6 +4672,7 @@ export class Farmer extends Unit {
   }
 
   public commandPlot(plot: FarmPlot, world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     if (plot.locked) {
       world.playSound('warn');
       world.spawnFloatingText(
@@ -4495,14 +4705,17 @@ export class Farmer extends Unit {
   }
 
   public commandPen(pen: LivestockPen, world: WorldBridge): void {
+    if (this.rejectIfBusyEating(world)) return;
     this.assignToPen(pen, world);
   }
 
   public commandProcessor(processor: ProcessingPlant, world: WorldBridge): boolean {
+    if (this.rejectIfBusyEating(world)) return false;
     return this.assignToProcessor(processor, world);
   }
 
   public commandFishPond(pond: FishPond, world: WorldBridge): boolean {
+    if (this.rejectIfBusyEating(world)) return false;
     return this.assignToFishPond(pond, world);
   }
 
@@ -4732,9 +4945,9 @@ export class Farmer extends Unit {
       case 'porterUnloadingServiceTruck':
         return 'Đang hỗ trợ dỡ hàng từ Xe Dịch Vụ xuống Nhà Kho';
       case 'movingToCanteen':
-        return 'Đang đi tới Nhà Ăn Nhân Viên nghỉ ăn trưa';
+        return 'Đang đi tới Nhà Ăn dùng bữa tiếp sức';
       case 'eatingAtCanteen':
-        return `Đang ăn uống tại Nhà Ăn (còn ${Math.max(1, Math.ceil(this.canteenTimer))}s)`;
+        return `Đang ăn cơm tiếp sức (còn ${Math.max(1, Math.ceil(this.canteenTimer))}s)`;
       case 'movingToRest':
         return this.restZoneTarget === 'fish'
           ? 'Đang đi tới Khu Nghỉ Ngơi Thủy Sản'
@@ -4743,6 +4956,14 @@ export class Farmer extends Unit {
         return this.restZoneTarget === 'fish'
           ? `Đang nghỉ ngơi tại Vùng Nuôi Cá (còn ${Math.max(1, Math.ceil(this.restTimer))}s)`
           : `Đang nghỉ ngơi lấy sức (còn ${Math.max(1, Math.ceil(this.restTimer))}s)`;
+      case 'driverBoardingTruck':
+        return this.driverTaskPhase === 'boarding_new_truck'
+          ? 'Đang tới Công Ty Vận Tải nhận Xe Tải'
+          : 'Đang chạy ra Bãi Đậu Xe lên cabin';
+      case 'driverGoingToRest':
+        return 'Đã đỗ xe tại Bãi — Đang về Khu Nghỉ Ngơi';
+      case 'driverWaitingAtRest':
+        return `Đang trực lệnh tại Khu Nghỉ Ngơi (${this.consecutiveTrips}/${DRIVER_MAX_CONSECUTIVE_TRIPS} chuyến)`;
       case 'managerPatrolling':
         return `Đang tuần tra [${MANAGER_ZONE_LABELS[this.managerZone]}] kiểm tra vật tư & thú y`;
       case 'managerGoingToMarket':
@@ -4851,6 +5072,10 @@ export class Farmer extends Unit {
     savedDriverDeliveredTrips = 0,
     savedPostHarvestPhase: 'none' | 'canteen' | 'rest' = 'none',
     savedBuyerPendingProposalId: string | null = null,
+    savedConsecutiveTrips = 0,
+    savedAssignedTruckId: string | null = null,
+    savedDriverTaskPhase = 'none',
+    savedCanteenTimer = 0,
   ): void {
     if (isLeveledProfession(this.profession)) {
       if (typeof savedLevel === 'number') {
@@ -4899,6 +5124,16 @@ export class Farmer extends Unit {
     this.salesCommissionAccrued = Math.max(0, Math.floor(savedSalesCommissionAccrued));
     this.kpiExpProgress = Math.max(0, Math.floor(savedKpiExpProgress));
     this.driverDeliveredTrips = Math.max(0, Math.floor(savedDriverDeliveredTrips));
+    this.consecutiveTrips = Math.max(0, Math.floor(savedConsecutiveTrips));
+    this.assignedTruckId = savedAssignedTruckId ?? null;
+    this.driverTaskPhase =
+      savedDriverTaskPhase === 'boarding_new_truck' ||
+      savedDriverTaskPhase === 'boarding_for_dispatch' ||
+      savedDriverTaskPhase === 'parking_for_rest' ||
+      savedDriverTaskPhase === 'parking_for_eat' ||
+      savedDriverTaskPhase === 'canteen_after_trips'
+        ? savedDriverTaskPhase
+        : 'none';
     this.postHarvestPhase = savedPostHarvestPhase ?? 'none';
     this.buyerPendingProposalId = savedBuyerPendingProposalId ?? null;
 
@@ -4906,6 +5141,8 @@ export class Farmer extends Unit {
       this.attachVehicle(vehicle);
       if (vehicle.type === 'truck') {
         const truck = vehicle as Truck;
+        this.assignedTruckId = truck.id;
+        truck.assignedDriverId = this.id;
         const forwardX = Math.sin(truck.group.rotation.y);
         const forwardZ = Math.cos(truck.group.rotation.y);
         this.group.position.set(
@@ -4938,7 +5175,12 @@ export class Farmer extends Unit {
     }
 
     if (savedTaskState === 'movingToCanteen' || savedTaskState === 'eatingAtCanteen') {
-      const rem = savedRestTimer > 0 ? savedRestTimer : 30;
+      const rem =
+        savedCanteenTimer > 0
+          ? savedCanteenTimer
+          : savedRestTimer > 0
+            ? savedRestTimer
+            : DRIVER_CANTEEN_EAT_DURATION;
       const plotRef = assignedPlotId ? world.findPlotById(assignedPlotId) : null;
       if (plotRef) plotRef.assignedFarmerId = this.id;
       const penRef = assignedPenId ? world.findPenById(assignedPenId) : null;
@@ -4952,8 +5194,37 @@ export class Farmer extends Unit {
         this.postHarvestPhase = 'canteen';
         this.canteenTimer = rem;
         this.syncPropsVisibility();
+      } else if (this.profession === 'driver') {
+        this.startDriverCanteenMeal(world, rem);
       } else {
         this.startPostHarvestCanteenAndRest(world, rem);
+      }
+      return;
+    }
+
+    if (savedTaskState === 'driverWaitingAtRest') {
+      const seat = world.getRestArea().reserveSeat(this.id);
+      this.group.position.set(seat.seatPos.x, 0, seat.seatPos.z);
+      this.group.rotation.y = seat.facingYaw;
+      this.taskState = 'driverWaitingAtRest';
+      this.activity = 'resting';
+      this.syncPropsVisibility();
+      return;
+    }
+    if (savedTaskState === 'driverGoingToRest') {
+      this.startDriverWaitAtRestArea(world);
+      return;
+    }
+    if (savedTaskState === 'driverBoardingTruck' && this.profession === 'driver') {
+      const targetTruck = world.findTruckById(this.assignedTruckId);
+      if (targetTruck && !targetTruck.impounded && !targetTruck.driverId) {
+        if (this.driverTaskPhase === 'boarding_new_truck') {
+          this.commandDriverBringTruckToParking(targetTruck, world);
+        } else {
+          this.startDriverWaitAtRestArea(world);
+        }
+      } else {
+        this.startDriverWaitAtRestArea(world);
       }
       return;
     }
@@ -5803,8 +6074,24 @@ export class Farmer extends Unit {
         world.getCanteen().releaseCanteenSeat(this.id);
         const canteenPt = world.getCanteen().interactPoint;
         this.group.position.set(canteenPt.x, 0, canteenPt.z);
-        this.startResting(world, 30, 'main');
+        if (this.profession === 'driver' || this.driverTaskPhase === 'canteen_after_trips') {
+          this.consecutiveTrips = 0;
+          this.driverTaskPhase = 'none';
+          this.postHarvestPhase = 'none';
+          world.spawnFloatingText(
+            this.getHeadWorldPosition(),
+            'Ăn no tiếp sức — Về Khu Nghỉ Ngơi trực lệnh!',
+            'farmer',
+          );
+          this.startDriverWaitAtRestArea(world);
+        } else {
+          this.startResting(world, 30, 'main');
+        }
       }
+    } else if (this.taskState === 'driverWaitingAtRest') {
+      this.activity = 'resting';
+      this.restAnimTime += delta;
+      this.restBadgeSprite.position.y = 2.38 + Math.sin(this.restAnimTime * 2.4) * 0.06;
     } else if (this.taskState === 'resting') {
       this.activity = 'resting';
       this.restAnimTime += delta;

@@ -24,6 +24,35 @@ export const MACHINERY_YARD = {
   depth: 4.4,
 } as const;
 
+export const TRUCK_PARKING_LOT = {
+  x: 63.2,
+  z: 15.2,
+  width: 16.4,
+  depth: 8.4,
+  feederRoad: {
+    x: 63.2,
+    startZ: -0.5,
+    endZ: 12.6,
+    width: 4.6,
+  },
+  slots: [
+    { x: 56.8, z: 15.0 },
+    { x: 60.0, z: 15.0 },
+    { x: 63.2, z: 15.0 },
+    { x: 66.4, z: 15.0 },
+    { x: 69.6, z: 15.0 },
+  ] as const,
+} as const;
+
+export function getTruckParkingSlotPosition(slotIndex: number): { x: number; z: number } {
+  const safe = Math.max(0, Math.min(TRUCK_PARKING_LOT.slots.length - 1, Math.floor(slotIndex)));
+  return TRUCK_PARKING_LOT.slots[safe];
+}
+
+export function getTruckParkingSlotRotationY(): number {
+  return Math.PI;
+}
+
 export const FARM_ZONE_BUILDINGS = {
   office: { x: 21.2, z: 12.2, rotationY: Math.PI },
   canteen: { x: 35.2, z: 15.2, rotationY: Math.PI },

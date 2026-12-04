@@ -40,6 +40,9 @@ export const MANAGER_KPI_BONUS_GOLD = 100;
 export const DRIVER_KPI_TRIPS_STEP = 10;
 export const DRIVER_KPI_BONUS_GOLD = 50;
 export const BUYER_WHOLESALE_DISCOUNT = 0.2;
+export const MAX_TRUCKS = 5;
+export const DRIVER_MAX_CONSECUTIVE_TRIPS = 3;
+export const DRIVER_CANTEEN_EAT_DURATION = 30;
 
 export function isSalesProfession(
   profession?: ProfessionType | null,
@@ -996,6 +999,9 @@ export interface VehicleSummary {
   impounded: boolean;
   driverId: string | null;
   driverName?: string | null;
+  assignedDriverId?: string | null;
+  assignedDriverName?: string | null;
+  parkSlotIndex?: number | null;
   paintColor?: string;
   totalCargo?: number;
   pendingLoadTotal?: number;
@@ -1152,6 +1158,8 @@ export interface GameResources {
   carpStored: number;
   pangasiusFryStored: number;
   carpFryStored: number;
+  availableFishFryCapacity: number;
+  cleanEmptyPondCount: number;
   reservedPangasius: number;
   reservedCarp: number;
   fishFryProposals: FishFryProposal[];
@@ -1251,6 +1259,9 @@ export interface FarmerSummary {
   unitXp: number;
   kpiExpProgress?: number;
   driverDeliveredTrips?: number;
+  consecutiveTrips?: number;
+  assignedTruckId?: string | null;
+  isBusyEating?: boolean;
   postHarvestPhase?: 'none' | 'canteen' | 'rest';
   prevLevelXp: number;
   nextLevelXp: number | null;
@@ -1484,6 +1495,10 @@ export interface SavedFarmerData {
   salesCommissionAccrued?: number;
   kpiExpProgress?: number;
   driverDeliveredTrips?: number;
+  consecutiveTrips?: number;
+  assignedTruckId?: string | null;
+  driverTaskPhase?: string;
+  canteenTimer?: number;
   postHarvestPhase?: 'none' | 'canteen' | 'rest';
   buyerPendingProposalId?: string | null;
   porterTargetTruckId?: string | null;
@@ -1549,6 +1564,8 @@ export interface SavedVehicleData {
   pendingReturnAfterTrip?: boolean;
   rentedAtDay?: number;
   impounded?: boolean;
+  assignedDriverId?: string | null;
+  parkSlotIndex?: number | null;
 }
 
 export interface SavedPlotData {
@@ -1649,7 +1666,8 @@ export interface SavedGameState {
     | 21
     | 22
     | 23
-    | 24;
+    | 24
+    | 25;
   savedAt: number;
   farmXp?: number;
   farmExpKpiMilestone?: number;

@@ -40,7 +40,7 @@ export interface UnitConfig {
 
 const _deltaVec = new THREE.Vector3();
 
-export type OverheadIconKind = 'none' | 'alert' | 'water' | 'shovel' | 'zzz' | 'vip';
+export type OverheadIconKind = 'none' | 'alert' | 'water' | 'shovel' | 'zzz' | 'vip' | 'food';
 export type OverheadLabelTone = 'normal' | 'warn' | 'strike' | 'rest' | 'water';
 
 const _compactIconCache = new Map<Exclude<OverheadIconKind, 'none'>, THREE.CanvasTexture>();
@@ -137,6 +137,44 @@ function getCompactIconTexture(kind: Exclude<OverheadIconKind, 'none'>): THREE.C
     ctx.stroke();
     ctx.fillStyle = '#7e22ce';
     ctx.fillRect(44, 46, 8, 5);
+  } else if (kind === 'food') {
+    ctx.fillStyle = 'rgba(120, 53, 15, 0.95)';
+    ctx.beginPath();
+    ctx.arc(48, 48, 36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#fbbf24';
+    ctx.stroke();
+
+    // Fluffy steamed rice dome
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(48, 48, 17, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ceramic rice bowl
+    ctx.fillStyle = '#ea580c';
+    ctx.beginPath();
+    ctx.moveTo(27, 48);
+    ctx.lineTo(69, 48);
+    ctx.quadraticCurveTo(64, 68, 48, 69);
+    ctx.quadraticCurveTo(32, 68, 27, 48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#fed7aa';
+    ctx.fillRect(36, 67, 24, 4);
+
+    // Pair of chopsticks
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(46, 33);
+    ctx.lineTo(69, 21);
+    ctx.moveTo(49, 38);
+    ctx.lineTo(72, 29);
+    ctx.stroke();
   } else {
     ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
     ctx.beginPath();
@@ -1189,6 +1227,7 @@ export interface WorldBridge {
   onTruckArrivedAtSupermarket(truck: import('./Vehicle').Truck): void;
   onTruckArrivedAtVipDeliveryBay(truck: import('./Vehicle').Truck): void;
   resumeSavedTruckDrive(truck: import('./Vehicle').Truck): void;
+  hasWaitingContractForTruck?(truck: import('./Vehicle').Truck): boolean;
   hasActiveAccountant(): boolean;
   openShop(shop: ServiceModalType): void;
   openPlannedPlotModal(plotId: string): void;

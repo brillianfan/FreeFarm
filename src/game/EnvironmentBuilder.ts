@@ -7,6 +7,7 @@ import {
   FARM_ZONE_BUILDINGS,
   MACHINERY_YARD,
   SEAFOOD_ROAD_SPUR,
+  TRUCK_PARKING_LOT,
 } from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
 
@@ -138,8 +139,12 @@ export class EnvironmentBuilder {
     navGrid?.markWalkableRect(6.4, FARM_ZONE_BUILDINGS.fishRestArea.z + 2.6, 5.2, 2.4);
     navGrid?.markWalkableRect(FARM_ZONE_BUILDINGS.office.x, 7.6, 3.2, 3.2);
     navGrid?.markWalkableRect(31.6, 10.6, 9.8, 2.6);
+    // Paved dirt walkway connecting Canteen (x=35.2, z=15.2) directly East to Truck Parking Lot (x=55, z=15.2)
+    addRoadStrip(46.0, 15.1, 18.4, 2.2, 0.025);
+    navGrid?.markWalkableRect(46.0, 15.1, 19.2, 2.8);
     this.buildAsphaltHighwayAndBays(scene, maxAnisotropy, navGrid);
     this.buildMachineryYard(scene, maxAnisotropy, navGrid);
+    this.buildTruckParkingLot(scene, navGrid);
     this.buildPastureZone(scene, maxAnisotropy, navGrid);
     this.buildSouthCanal(scene, navGrid);
     this.buildWoodenFences(scene, navGrid);
@@ -491,13 +496,37 @@ export class EnvironmentBuilder {
       scene.add(northCurb);
     });
 
+    // Open south curb around x=60.9..65.5 so the Truck Parking Lot feeder road connects cleanly into EAST_ROAD
     [
       [31.25, 29.5],
-      [63.0, 4.4],
+      [60.55, 0.7],
+      [68.85, 6.2],
     ].forEach(([cx, len]) => {
       const southCurb = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, 0.22), curbMat);
       southCurb.position.set(cx, 0.04, 1.14);
       scene.add(southCurb);
+    });
+
+    // Feeder Asphalt Avenue branching South from EAST_ROAD (z=-0.5) to Truck Parking Lot (z=12.6)
+    const feeder = TRUCK_PARKING_LOT.feederRoad;
+    const feederLen = feeder.endZ - feeder.startZ;
+    const feederCenterZ = (feeder.startZ + feeder.endZ) / 2;
+    const feederMat = highwayMat.clone();
+    feederMat.map = asphaltTex.clone();
+    feederMat.map.repeat.set(2, 1);
+    feederMat.map.needsUpdate = true;
+    const feederGeo = new THREE.PlaneGeometry(feederLen, feeder.width);
+    feederGeo.rotateX(-Math.PI / 2);
+    const feederMesh = new THREE.Mesh(feederGeo, feederMat);
+    feederMesh.rotation.y = -Math.PI / 2;
+    feederMesh.position.set(feeder.x, 0.041, feederCenterZ);
+    feederMesh.receiveShadow = true;
+    scene.add(feederMesh);
+
+    [-feeder.width / 2 - 0.1, feeder.width / 2 + 0.1].forEach((offsetX) => {
+      const fCurb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, feederLen - 3.6), curbMat);
+      fCurb.position.set(feeder.x + offsetX, 0.04, feederCenterZ + 0.35);
+      scene.add(fCurb);
     });
 
     // 2. Three-Lane Loading Bay beside Red Barn (x=12.0..19.6, z=-3.2..+3.7)
@@ -730,6 +759,136 @@ export class EnvironmentBuilder {
       }
     });
     navGrid.markTruckRoadRect(49.5, -3.2, 4.2, 5.8);
+    // Truck Parking Lot 5-slot pad + feeder avenue connecting to EAST_ROAD & Transport Company
+    const feeder = TRUCK_PARKING_LOT.feederRoad;
+    const feederCenterZ = (feeder.startZ + feeder.endZ) / 2;
+    navGrid.markTruckRoadRect(
+      feeder.x,
+      feederCenterZ,
+      feeder.width + 0.4,
+      feeder.endZ - feeder.startZ + 2.0,
+    );
+    navGrid.markTruckRoadRect(
+      TRUCK_PARKING_LOT.x,
+      TRUCK_PARKING_LOT.z,
+      TRUCK_PARKING_LOT.width + 0.4,
+      TRUCK_PARKING_LOT.depth + 0.4,
+    );
+  }
+
+  private static buildTruckParkingLot(scene: THREE.Scene, navGrid?: NavigationGrid): void {
+    const { x: cx, z: cz, width, depth } = TRUCK_PARKING_LOT;
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.88,
+      metalness: 0.06,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const borderMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
+    const laneLineMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.48 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 });
+    const roofMat = new THREE.MeshStandardMaterial({
+      color: 0x1e3a8a,
+      roughness: 0.4,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const roofTrimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.38, metalness: 0.4 });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+
+    // Concrete slab
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, depth), concreteMat);
+    pad.position.set(cx, 0.04, cz);
+    pad.receiveShadow = true;
+    scene.add(pad);
+
+    // Yellow safety borders (South, West, East, plus North entry flanks)
+    const southEdge = new THREE.Mesh(new THREE.BoxGeometry(width - 0.2, 0.02, 0.14), borderMat);
+    southEdge.position.set(cx, 0.085, cz + depth / 2 - 0.14);
+    const westEdge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, depth - 0.2), borderMat);
+    westEdge.position.set(cx - width / 2 + 0.14, 0.085, cz);
+    const eastEdge = westEdge.clone();
+    eastEdge.position.x = cx + width / 2 - 0.14;
+    scene.add(southEdge, westEdge, eastEdge);
+
+    // 5 parallel truck parking bay stripes
+    [-4.8, -1.6, 1.6, 4.8].forEach((offsetX) => {
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 6.2), laneLineMat);
+      divider.position.set(cx + offsetX, 0.086, cz + 0.45);
+      scene.add(divider);
+    });
+
+    // Wheel stops at rear (South) of each of the 5 slots
+    const bumperMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.6 });
+    TRUCK_PARKING_LOT.slots.forEach((slot) => {
+      const stop = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.14, 0.22), bumperMat);
+      stop.position.set(slot.x, 0.11, cz + depth / 2 - 0.48);
+      stop.castShadow = true;
+      scene.add(stop);
+    });
+
+    // Steel canopy pillars on outer flanks only (clear of all 5 parking lanes)
+    const postPositions: Array<[number, number]> = [
+      [cx - width / 2 + 0.22, cz - depth / 2 + 0.25],
+      [cx - width / 2 + 0.22, cz],
+      [cx - width / 2 + 0.22, cz + depth / 2 - 0.25],
+      [cx + width / 2 - 0.22, cz - depth / 2 + 0.25],
+      [cx + width / 2 - 0.22, cz],
+      [cx + width / 2 - 0.22, cz + depth / 2 - 0.25],
+      [cx, cz + depth / 2 - 0.2],
+    ];
+    postPositions.forEach(([px, pz]) => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.65, 0.24), steelMat);
+      pillar.position.set(px, 1.82, pz);
+      pillar.castShadow = true;
+      scene.add(pillar);
+      navGrid?.markCircleObstacle(px, pz, 0.28);
+    });
+
+    // Steel rafters + sloped corrugated canopy roof covering rear 6.8m of the 5 truck bays
+    const roofZ = cz + 0.55;
+    const beamLeft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 6.9), steelMat);
+    beamLeft.position.set(cx - width / 2 + 0.22, 3.62, roofZ);
+    const beamRight = beamLeft.clone();
+    beamRight.position.x = cx + width / 2 - 0.22;
+    scene.add(beamLeft, beamRight);
+
+    [-7.6, -3.8, 0, 3.8, 7.6].forEach((bx) => {
+      const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 6.9), steelMat);
+      rafter.position.set(cx + bx, 3.64, roofZ);
+      scene.add(rafter);
+    });
+
+    const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.2, 0.12, 6.95), roofMat);
+    canopyRoof.position.set(cx, 3.78, roofZ);
+    canopyRoof.rotation.x = 0.06;
+    canopyRoof.castShadow = true;
+    canopyRoof.receiveShadow = true;
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(width + 0.25, 0.26, 0.14), roofTrimMat);
+    fascia.position.set(cx, 3.6, roofZ - 3.45);
+    scene.add(canopyRoof, fascia);
+
+    // Overhead parking lot signboard
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.2, 8), postMat);
+    signPost.position.set(cx - width / 2 - 0.35, 1.1, cz - depth / 2 + 0.5);
+    signPost.castShadow = true;
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.64, 0.12),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('BÃI ĐẬU XE TẢI 5 CHỖ', '#1e3a8a', '#facc15'),
+        roughness: 0.42,
+      }),
+    );
+    signBoard.position.set(cx - width / 2 - 0.35, 2.25, cz - depth / 2 + 0.5);
+    scene.add(signPost, signBoard);
+
+    if (navGrid) {
+      navGrid.markWalkableRect(cx, cz, width + 0.8, depth + 0.6);
+      navGrid.markWalkableRect(TRUCK_PARKING_LOT.feederRoad.x, 6.2, 5.2, 13.4);
+    }
   }
 
   private static createGrassTexture(maxAnisotropy: number): THREE.CanvasTexture {

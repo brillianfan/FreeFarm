@@ -75,6 +75,8 @@ export class Vehicle {
   public parkPosition: THREE.Vector3;
   public parkRotationY: number;
   public driverId: string | null = null;
+  public assignedDriverId: string | null = null;
+  public parkSlotIndex: number | null = null;
   public paintColor: string;
   public cargo: Record<CropType, number> = {
     wheat: 0,
@@ -391,6 +393,8 @@ export class Vehicle {
       pendingLoadOrder: this.type === 'truck' ? { ...this.pendingLoadOrder } : undefined,
       rentedAtDay: this.isRented ? this.rentedAtDay : undefined,
       impounded: this.impounded,
+      assignedDriverId: this.type === 'truck' ? this.assignedDriverId : undefined,
+      parkSlotIndex: this.type === 'truck' ? this.parkSlotIndex : undefined,
     };
   }
 
@@ -909,12 +913,17 @@ export class Truck extends Vehicle {
     unloadTimer?: number,
     loadingTimer?: number,
     pendingReturnAfterTrip?: boolean,
+    assignedDriverId?: string | null,
+    parkSlotIndex?: number | null,
   ): void {
     if (paintColor) {
       this.setPaintColor(paintColor);
     }
     this.assignedLane = assignedLane === 2 ? 2 : assignedLane === 1 ? 1 : 0;
     this.assignedContractId = assignedContractId ?? null;
+    this.assignedDriverId = assignedDriverId ?? null;
+    this.parkSlotIndex =
+      typeof parkSlotIndex === 'number' && Number.isFinite(parkSlotIndex) ? parkSlotIndex : null;
     for (const def of TRUCK_CARGO_ITEMS) {
       this.truckCargo[def.key] = Math.max(0, Math.floor(truckCargo?.[def.key] ?? 0));
       this.pendingLoadOrder[def.key] = Math.max(0, Math.floor(pendingLoadOrder?.[def.key] ?? 0));
