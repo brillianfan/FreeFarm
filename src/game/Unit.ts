@@ -516,58 +516,124 @@ export class Unit {
       clip.position.set(0, 0.14, 0.02);
       clipboard.add(board, sheet, clip);
       this.leftArmPivot.add(clipboard);
-    } else if (prof === 'sales') {
-      // White dress shirt, dark trousers belt, cyan lanyard + employee ID card (thẻ nhân viên), and clipboard (bảng kẹp hồ sơ)
-      const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
-      const trousersMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
-      const lanyardMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45 });
+    } else if (prof === 'porter') {
+      // Sleeveless utility vest (áo gilê bảo hộ không tay) + cloth flat cap (mũ vải)
+      const capMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72 });
+      const brimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.6 });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+      const vestMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.78 });
+      const pocketMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 });
+
+      const crown = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.22, 0.24, 0.12, 12),
+        capMat,
+      );
+      crown.position.set(0, 0.14, -0.02);
+      crown.castShadow = true;
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.032, 0.16), brimMat);
+      visor.position.set(0, 0.08, 0.2);
+      visor.rotation.x = 0.15;
+      this.headGroup.add(crown, visor);
+
+      const shirt = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.104, 0.6, 10), shirtMat);
+      shirt.position.y = 0.4;
+      const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.124, 0.116, 0.48, 10), vestMat);
+      vest.position.y = 0.38;
+      vest.castShadow = true;
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.127, 0.12, 0.08, 10), pocketMat);
+      stripe.position.y = 0.34;
+      this.pelvisGroup.add(shirt, vest, stripe);
+    } else if (prof === 'buyer') {
+      // Purple/yellow baseball cap (mũ lưỡi trai tím/vàng) + purple polo shirt + procurement tablet
+      const capMat = new THREE.MeshStandardMaterial({ color: 0x7e22ce, roughness: 0.48 });
+      const billMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0x9333ea, roughness: 0.52 });
+      const trousersMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72 });
+      const tabletMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.4 });
+      const screenMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.35 });
+
+      const crown = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        capMat,
+      );
+      crown.position.y = 0.07;
+      crown.castShadow = true;
+      const bill = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.036, 0.22), billMat);
+      bill.position.set(0, 0.07, 0.24);
+      bill.rotation.x = 0.12;
+      this.headGroup.add(crown, bill);
+
+      const shirt = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.108, 0.58, 10), shirtMat);
+      shirt.position.y = 0.44;
+      shirt.castShadow = true;
+      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.116, 0.16, 10), trousersMat);
+      belt.position.y = 0.12;
+      this.pelvisGroup.add(shirt, belt);
+
+      const tablet = new THREE.Group();
+      tablet.position.set(0.04, -0.52, 0.14);
+      tablet.rotation.set(-0.45, 0, -0.18);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.028), tabletMat);
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, 0.015), screenMat);
+      screen.position.z = 0.016;
+      tablet.add(frame, screen);
+      this.leftArmPivot.add(tablet);
+    } else if (prof === 'retail_sales') {
+      // Sky-blue shirt + cream retail apron + cyan lanyard & price clipboard
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.48 });
+      const apronMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 });
+      const lanyardMat = new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.45 });
       const badgeMat = new THREE.MeshStandardMaterial({ color: 0xe0f2fe, roughness: 0.3 });
-      const badgeStripeMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.4 });
-      const boardMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.75 });
-      const paperMat = new THREE.MeshStandardMaterial({ color: 0xfefce8, roughness: 0.65 });
-      const clipMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.7 });
+      const boardMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.65 });
+      const paperMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
 
       const shirtTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.108, 0.58, 10), shirtMat);
       shirtTorso.position.y = 0.44;
       shirtTorso.castShadow = true;
-
-      const beltBand = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.16, 10), trousersMat);
-      beltBand.position.y = 0.12;
-
-      const collarLeft = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.05, 0.06), shirtMat);
-      collarLeft.position.set(0.055, 0.74, 0.08);
-      collarLeft.rotation.z = -0.35;
-      const collarRight = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.05, 0.06), shirtMat);
-      collarRight.position.set(-0.055, 0.74, 0.08);
-      collarRight.rotation.z = 0.35;
-
-      // Lanyard strap around chest + Employee ID badge card
-      const lanyardStrapL = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.24, 0.015), lanyardMat);
-      lanyardStrapL.position.set(-0.032, 0.61, 0.112);
-      lanyardStrapL.rotation.z = -0.22;
-      const lanyardStrapR = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.24, 0.015), lanyardMat);
-      lanyardStrapR.position.set(0.032, 0.61, 0.112);
-      lanyardStrapR.rotation.z = 0.22;
-
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.42, 0.06), apronMat);
+      apron.position.set(0, 0.27, 0.105);
       const idCard = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.11, 0.018), badgeMat);
-      idCard.position.set(0, 0.46, 0.122);
-      const idStripe = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.028, 0.022), badgeStripeMat);
-      idStripe.position.set(0, 0.49, 0.125);
+      idCard.position.set(0, 0.5, 0.125);
+      const lanyard = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.2, 0.015), lanyardMat);
+      lanyard.position.set(0, 0.62, 0.115);
+      this.pelvisGroup.add(shirtTorso, apron, idCard, lanyard);
 
-      this.pelvisGroup.add(shirtTorso, beltBand, collarLeft, collarRight, lanyardStrapL, lanyardStrapR, idCard, idStripe);
-
-      // Clipboard (bảng kẹp hồ sơ) held in left hand
       const clipboard = new THREE.Group();
       clipboard.position.set(0.04, -0.52, 0.14);
       clipboard.rotation.set(-0.45, 0, -0.18);
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.32, 0.03), boardMat);
-      board.castShadow = true;
-      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.26, 0.015), paperMat);
-      sheet.position.z = 0.018;
-      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.03), clipMat);
-      clip.position.set(0, 0.14, 0.02);
-      clipboard.add(board, sheet, clip);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.3, 0.028), boardMat);
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.015), paperMat);
+      sheet.position.z = 0.016;
+      clipboard.add(board, sheet);
       this.leftArmPivot.add(clipboard);
+    } else if (prof === 'wholesale_sales') {
+      // Dark navy suit blazer, crisp white shirt, crimson tie, ID badge & leather briefcase
+      const blazerMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42 });
+      const tieMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5 });
+      const badgeMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.3 });
+      const caseMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.68 });
+      const claspMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.7 });
+
+      const blazer = new THREE.Mesh(new THREE.CylinderGeometry(0.124, 0.114, 0.62, 10), blazerMat);
+      blazer.position.y = 0.42;
+      blazer.castShadow = true;
+      const shirtFront = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.32, 0.135), shirtMat);
+      shirtFront.position.set(0, 0.53, 0.06);
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.28, 0.03), tieMat);
+      tie.position.set(0, 0.5, 0.128);
+      const badge = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.09, 0.016), badgeMat);
+      badge.position.set(-0.065, 0.56, 0.118);
+      this.pelvisGroup.add(blazer, shirtFront, tie, badge);
+
+      const briefcase = new THREE.Group();
+      briefcase.position.set(0.02, -0.64, 0.04);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.26, 0.36), caseMat);
+      body.castShadow = true;
+      const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.05, 0.08), claspMat);
+      clasp.position.y = 0.08;
+      briefcase.add(body, clasp);
+      this.leftArmPivot.add(briefcase);
     } else if (prof === 'fish_manager') {
       // Sky-blue bucket/safety hat (mũ tai bèo/bảo hộ xanh biển), teal vest & inspection clipboard
       const bucketMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45 });
@@ -978,6 +1044,9 @@ export interface WorldBridge {
   findNearestEmptyPlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null;
   findNearestRipePlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null;
   getBarn(): Building;
+  getOffice(): Building;
+  getCanteen(): Building;
+  getFishWarehouse(): Building;
   getMarket(): Building;
   getLaborCenter(): Building;
   getAgriCenter(): Building;
@@ -987,6 +1056,30 @@ export interface WorldBridge {
   getSeafoodPlant(): Building;
   getWaterPond(): WaterPond;
   getRestArea(): RestArea;
+  getFishRestArea(): RestArea;
+  tryCheckoutPondCleanTool(): boolean;
+  returnPondCleanTool(): void;
+  hasServiceTruckUnloading(): boolean;
+  getServiceTruckPosition(): THREE.Vector3 | null;
+  assistServiceTruckUnload(speedSeconds?: number): boolean;
+  grantFarmerKpiExp(farmer: import('./Farmer').Farmer, amount: number): void;
+  recordDriverDeliveryKpi(driver: import('./Farmer').Farmer): void;
+  getBuyerToolShortages(): {
+    wateringCans: number;
+    pondCleanTools: number;
+    wheelbarrows: number;
+    tillers: number;
+    totalCost: number;
+  };
+  executeBuyerToolRestock(buyer: import('./Farmer').Farmer): {
+    boughtItems: number;
+    totalCost: number;
+  };
+  getActiveBuyerProposal(): import('./types').BuyerDailyProposal | null;
+  completeBuyerDailyProcurement(
+    buyer: import('./Farmer').Farmer,
+    proposalId?: string | null,
+  ): { orderedItems: number; totalCost: number };
   getGold(): number;
   hasPendingTaxToFile(): boolean;
   completeAccountantTaxFiling(): {

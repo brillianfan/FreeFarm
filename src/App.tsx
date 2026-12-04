@@ -59,12 +59,17 @@ import {
   BANK_LOAN_TERM_DAYS,
   BANK_MAX_CREDIT,
   BankSummary,
+  BUYER_MAX_COUNT,
   CROP_CONFIG,
   CropType,
   DAY_DURATION,
   DEFAULT_RESERVE_LIMITS,
+  DRIVER_KPI_BONUS_GOLD,
+  DRIVER_KPI_TRIPS_STEP,
   FARM_LEVEL_TITLES,
   FARM_LEVEL_UNLOCKS,
+  FARMER_KPI_BONUS_GOLD,
+  FARMER_KPI_EXP_STEP,
   FarmerSummary,
   FinanceCategoryKey,
   FinanceSummary,
@@ -84,10 +89,13 @@ import {
   GameResources,
   getMaxFarmPlotsForLevel,
   isLeveledProfession,
+  isSalesProfession,
   LIVESTOCK_CONFIG,
   LIVESTOCK_LOT_BUY_PRICE,
   LIVESTOCK_LOT_RENT_DAILY,
   LivestockLotSummary,
+  MANAGER_KPI_BONUS_GOLD,
+  MANAGER_KPI_FARM_EXP_STEP,
   MANAGER_MAX_COUNT,
   MANAGER_ZONE_LABELS,
   MANAGER_ZONE_ORDER,
@@ -110,7 +118,7 @@ import {
   PROFESSION_CONFIG,
   ProfessionType,
   RESERVE_LIMIT_ITEMS,
-  SALES_MAX_COUNT,
+  RETAIL_SALES_MAX_COUNT,
   SEAFOOD_LARGE_LOT_BONUS,
   SEAFOOD_LARGE_LOT_MIN_QTY,
   SEAFOOD_WHOLESALE_MULTIPLIER,
@@ -133,6 +141,7 @@ import {
   VehicleSummary,
   VehicleType,
   VET_BASE_FEE,
+  WHOLESALE_SALES_MAX_COUNT,
 } from './game/types';
 
 const TONE_CLASS: Record<FloatingTextTone, string> = {
@@ -177,9 +186,12 @@ function getStoredContractItem(resources: GameResources, item: TruckCargoKey): n
 const PROFESSION_ORDER: ProfessionType[] = [
   'farmer',
   'worker',
+  'porter',
   'driver',
   'accountant',
-  'sales',
+  'retail_sales',
+  'wholesale_sales',
+  'buyer',
   'manager',
   'fish_manager',
 ];
@@ -238,23 +250,62 @@ function ProfessionHatIcon({ profession }: { profession: ProfessionType }) {
       </span>
     );
   }
-  if (profession === 'sales') {
-    // White dress shirt, employee ID badge & clipboard
+  if (profession === 'porter') {
+    // High-vis vest & canvas cap (Công nhân khuân vác)
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500/20 border border-amber-400/50 shrink-0"
+        title="Áo gilê bảo hộ · Mũ vải"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path d="M5 13a7 7 0 0114 0H5z" fill="#d97706" stroke="#fbbf24" strokeWidth="1.4" />
+          <rect x="6" y="14" width="12" height="6" rx="1" fill="#eab308" stroke="#fef08a" strokeWidth="1.1" />
+          <path d="M9 14v6M15 14v6" stroke="#b45309" strokeWidth="1.2" />
+        </svg>
+      </span>
+    );
+  }
+  if (profession === 'buyer') {
+    // Purple/gold cap & clipboard (Nhân viên thu mua)
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-purple-500/20 border border-purple-400/50 shrink-0"
+        title="Mũ lưỡi trai tím/vàng · Áo tím"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path d="M4 13.5a6.5 6.5 0 0113 0H4z" fill="#7c3aed" stroke="#facc15" strokeWidth="1.5" />
+          <path d="M16 13.5h4.5l-1.8 2H4" stroke="#facc15" strokeWidth="1.8" strokeLinecap="round" />
+          <rect x="7" y="16.5" width="10" height="4.5" rx="1" fill="#a855f7" />
+        </svg>
+      </span>
+    );
+  }
+  if (profession === 'retail_sales') {
+    // Sky blue apron & price board (Nhân viên bán lẻ)
+    return (
+      <span
+        className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-300/50 shrink-0"
+        title="Áo xanh da trời · Tạp dề & Bảng giá"
+      >
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path d="M6 6h12l2 4v10H4V10l2-4z" fill="#38bdf8" stroke="#bae6fd" strokeWidth="1.3" />
+          <rect x="8" y="11" width="8" height="8" rx="1" fill="#f8fafc" stroke="#0284c7" strokeWidth="1.1" />
+          <path d="M10 14h4M10 16.5h4" stroke="#0284c7" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+  if (profession === 'wholesale_sales') {
+    // Navy blazer & briefcase (Nhân viên bán sỉ)
     return (
       <span
         className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-cyan-500/20 border border-cyan-300/50 shrink-0"
-        title="Áo sơ mi trắng · Thẻ nhân viên · Bảng kẹp hồ sơ"
+        title="Vest xanh đen · Cà vạt · Cặp hồ sơ"
       >
         <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
-          <path
-            d="M6 6h12l2 4v10H4V10l2-4z"
-            fill="#f8fafc"
-            stroke="#38bdf8"
-            strokeWidth="1.4"
-          />
-          <rect x="7" y="11.5" width="4" height="3" rx="0.6" fill="#0284c7" />
-          <rect x="13" y="9" width="5" height="7" rx="0.8" fill="#92400e" stroke="#f59e0b" strokeWidth="0.9" />
-          <path d="M14.2 11.5h2.6M14.2 13.5h2.6" stroke="#fef3c7" strokeWidth="1" strokeLinecap="round" />
+          <path d="M6 6h12l2 4v10H4V10l2-4z" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.4" />
+          <path d="M12 7l-1.4 3 1.4 5.5L13.4 10 12 7z" fill="#38bdf8" />
+          <rect x="13.5" y="13" width="6" height="5" rx="0.8" fill="#92400e" stroke="#f59e0b" strokeWidth="0.9" />
         </svg>
       </span>
     );
@@ -332,6 +383,8 @@ export default function App() {
     wateringCansTotal: 2,
     wateringCansAvailable: 2,
     wateringCansInUse: 0,
+    pondCleanToolsTotal: 1,
+    pondCleanToolsAvailable: 1,
     fertilizerBags: 10,
     strawStored: 0,
     freshGrassStored: 0,
@@ -357,6 +410,7 @@ export default function App() {
     fishFryProposals: [],
     fishManagerQueueCount: 0,
     fishManagerQueuedCost: 0,
+    buyerProposal: null,
     chickenCount: 0,
     cowCount: 0,
     fishCount: 0,
@@ -364,10 +418,13 @@ export default function App() {
     staffCounts: {
       farmer: 1,
       worker: 0,
+      porter: 0,
       driver: 0,
       accountant: 0,
       manager: 0,
-      sales: 0,
+      buyer: 0,
+      retail_sales: 0,
+      wholesale_sales: 0,
       fish_manager: 0,
     },
     vehicleCount: 1,
@@ -503,6 +560,7 @@ export default function App() {
       },
       expense: {
         wages: 0,
+        kpi_bonus: 0,
         vehicle_rent: 0,
         land_rent: 0,
         factory_rent: 0,
@@ -574,6 +632,7 @@ export default function App() {
     potatoSeeds: 0,
     fertilizerBags: 0,
     wateringCans: 0,
+    pondCleanTools: 0,
     chickenFeedBags: 0,
     fishFeedBags: 0,
     specialFishFeedBags: 0,
@@ -647,6 +706,8 @@ export default function App() {
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [buyerProposalOpen, setBuyerProposalOpen] = useState(false);
+  const lastSeenBuyerProposalIdRef = useRef<string | null>(null);
   const [guideTab, setGuideTab] = useState<'controls' | 'roles' | 'finance' | 'quickstart'>(
     'controls',
   );
@@ -670,7 +731,8 @@ export default function App() {
       hrOpen ||
       assignModalOpen ||
       settingsOpen ||
-      guideOpen,
+      guideOpen ||
+      buyerProposalOpen,
   );
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 5>(1);
@@ -694,6 +756,7 @@ export default function App() {
     setAssignModalOpen(false);
     setSettingsOpen(false);
     setGuideOpen(false);
+    setBuyerProposalOpen(false);
     setDismissTarget(null);
     if (shop === 'barn') {
       setBarnTab('inventory');
@@ -712,6 +775,7 @@ export default function App() {
     setAssignModalOpen(false);
     setSettingsOpen(false);
     setGuideOpen(false);
+    setBuyerProposalOpen(false);
     setDismissTarget(null);
     setFinanceOpen(true);
   };
@@ -722,6 +786,7 @@ export default function App() {
     setAssignModalOpen(false);
     setSettingsOpen(false);
     setGuideOpen(false);
+    setBuyerProposalOpen(false);
     setDismissTarget(null);
     setHrOpen(true);
   };
@@ -733,6 +798,7 @@ export default function App() {
     setHrOpen(false);
     setSettingsOpen(false);
     setGuideOpen(false);
+    setBuyerProposalOpen(false);
     setDismissTarget(null);
     setAssignModalOpen(true);
   };
@@ -745,9 +811,21 @@ export default function App() {
     setHrOpen(false);
     setAssignModalOpen(false);
     setSettingsOpen(false);
+    setBuyerProposalOpen(false);
     setDismissTarget(null);
     setGuideTab(tab);
     setGuideOpen(true);
+  };
+
+  const openBuyerProposalModal = () => {
+    setActiveShop(null);
+    setFinanceOpen(false);
+    setHrOpen(false);
+    setAssignModalOpen(false);
+    setSettingsOpen(false);
+    setGuideOpen(false);
+    setDismissTarget(null);
+    setBuyerProposalOpen(true);
   };
 
   useEffect(() => {
@@ -780,7 +858,19 @@ export default function App() {
     const engine = new GameEngine(
       container,
       {
-        onStateChange: (next) => setResources(next),
+        onStateChange: (next) => {
+          setResources(next);
+          if (
+            next.buyerProposal &&
+            next.buyerProposal.status === 'pending' &&
+            next.buyerProposal.id !== lastSeenBuyerProposalIdRef.current
+          ) {
+            lastSeenBuyerProposalIdRef.current = next.buyerProposal.id;
+            if (!modalOpenStateRef.current) {
+              setBuyerProposalOpen(true);
+            }
+          }
+        },
         onFinanceChange: (next) => setFinance(next),
         onBankChange: (next) => setBankSummary(next),
         onTaxChange: (next) => setTaxSummary(next),
@@ -907,6 +997,8 @@ export default function App() {
           setHrOpen(false);
           setAssignModalOpen(false);
           setSettingsOpen(false);
+          setGuideOpen(false);
+          setBuyerProposalOpen(false);
           setDismissTarget(null);
           if (shop === 'barn') {
             setBarnTab('inventory');
@@ -918,6 +1010,8 @@ export default function App() {
           setFinanceOpen(false);
           setAssignModalOpen(false);
           setSettingsOpen(false);
+          setGuideOpen(false);
+          setBuyerProposalOpen(false);
           setDismissTarget(null);
           setHrOpen(true);
         },
@@ -964,6 +1058,7 @@ export default function App() {
           setAssignModalOpen(false);
           setSettingsOpen(false);
           setGuideOpen(false);
+          setBuyerProposalOpen(false);
           return;
         }
         engineRef.current?.clearSelection();
@@ -1061,6 +1156,7 @@ export default function App() {
     !activeShop &&
     !financeOpen &&
     !hrOpen &&
+    !buyerProposalOpen &&
     !assignModalOpen &&
     !guideOpen;
   const activeInspectPlot =
@@ -1460,6 +1556,7 @@ export default function App() {
             resources.bankDefaulted ||
             resources.taxOwed > 0 ||
             resources.salesLogisticsAlert ||
+            resources.buyerProposal?.status === 'pending' ||
             (resources.fishFryProposals?.some((p) => p.status === 'pending') ?? false) ||
             (resources.bankDebt > 0 && resources.bankMaxDaysElapsed >= 2)) && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
@@ -1659,6 +1756,35 @@ export default function App() {
                   </div>
                 );
               })()}
+
+              {resources.buyerProposal && resources.buyerProposal.status === 'pending' && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#241638]/94 backdrop-blur-md border border-purple-400/60 shadow-lg text-xs">
+                  <ClipboardList className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                  <span className="text-purple-100 font-semibold">
+                    Đề Xuất Thu Mua Ngày {resources.buyerProposal.day} (-20%):{' '}
+                    <span className="font-mono-num text-amber-300">
+                      {resources.buyerProposal.totalWholesaleCost.toLocaleString('vi-VN')}V
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={openBuyerProposalModal}
+                    className="px-2.5 py-0.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Xem bảng chi tiết
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resources.gold < resources.buyerProposal.totalWholesaleCost}
+                    onClick={() =>
+                      engineRef.current?.approveBuyerProposal(resources.buyerProposal!.id)
+                    }
+                    className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Duyệt chi
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1890,6 +2016,7 @@ export default function App() {
                 key: Extract<
                   FinanceCategoryKey,
                   | 'wages'
+                  | 'kpi_bonus'
                   | 'vehicle_rent'
                   | 'land_rent'
                   | 'factory_rent'
@@ -1906,6 +2033,12 @@ export default function App() {
                   label: 'Tiền lương nhân sự',
                   value: viewExpense.wages,
                   accent: 'text-rose-300',
+                },
+                {
+                  key: 'kpi_bonus',
+                  label: 'Thưởng KPI nhân sự',
+                  value: viewExpense.kpi_bonus ?? 0,
+                  accent: 'text-amber-200',
                 },
                 {
                   key: 'vehicle_rent',
@@ -2241,9 +2374,13 @@ export default function App() {
                       ? ` · ${inspector.selectedFarmer.workSpeedPct}%`
                       : ''}
                   </div>
-                  {inspector.selectedFarmer.profession === 'sales' && (
+                  {isSalesProfession(inspector.selectedFarmer.profession) && (
                     <div className="mt-1 grid grid-cols-2 gap-1 text-[10px]">
-                      <span className="text-emerald-300">Sales Lv.{inspector.selectedFarmer.salesLevel}</span>
+                      <span className="text-emerald-300">
+                        {inspector.selectedFarmer.profession === 'retail_sales'
+                          ? `Bán lẻ Lv.${inspector.selectedFarmer.salesLevel}`
+                          : `Bán sỉ Lv.${inspector.selectedFarmer.salesLevel}`}
+                      </span>
                       <span className="text-amber-200 text-right">
                         {inspector.selectedFarmer.salesNegotiationBonusPct}% đàm phán
                       </span>
@@ -2253,6 +2390,34 @@ export default function App() {
                       <span className="text-cyan-300 text-right">
                         Hoa hồng: {inspector.selectedFarmer.salesCommissionAccrued?.toLocaleString()}V
                       </span>
+                    </div>
+                  )}
+                  {inspector.selectedFarmer.profession === 'farmer' && (
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-amber-200">
+                      <span>
+                        KPI: {inspector.selectedFarmer.kpiExpProgress ?? 0}/{FARMER_KPI_EXP_STEP} EXP
+                      </span>
+                      <span className="text-emerald-300 font-mono-num">
+                        +{FARMER_KPI_BONUS_GOLD}V/mốc
+                      </span>
+                    </div>
+                  )}
+                  {inspector.selectedFarmer.profession === 'driver' && (
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-sky-200">
+                      <span>
+                        Chuyến hàng: {inspector.selectedFarmer.driverDeliveredTrips ?? 0} (KPI{' '}
+                        {(inspector.selectedFarmer.driverDeliveredTrips ?? 0) % DRIVER_KPI_TRIPS_STEP}
+                        /{DRIVER_KPI_TRIPS_STEP})
+                      </span>
+                      <span className="text-emerald-300 font-mono-num">
+                        +{DRIVER_KPI_BONUS_GOLD}V
+                      </span>
+                    </div>
+                  )}
+                  {(inspector.selectedFarmer.profession === 'manager' ||
+                    inspector.selectedFarmer.profession === 'fish_manager') && (
+                    <div className="mt-1 text-[10px] text-indigo-200">
+                      KPI quản lý: +{MANAGER_KPI_BONUS_GOLD}V mỗi +{MANAGER_KPI_FARM_EXP_STEP} EXP nông trại
                     </div>
                   )}
                 </div>
@@ -2386,7 +2551,17 @@ export default function App() {
                     })}
                   </div>
                 )}
-                {inspector.selectedFarmer.profession === 'sales' && (
+                {inspector.selectedFarmer.profession === 'retail_sales' && (
+                  <button
+                    type="button"
+                    onClick={openBarnReserveModal}
+                    className="w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-700 hover:bg-cyan-600 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <Warehouse className="w-3 h-3 shrink-0" />
+                    <span>Hạn mức Kho An toàn</span>
+                  </button>
+                )}
+                {inspector.selectedFarmer.profession === 'wholesale_sales' && (
                   <div className="flex flex-wrap gap-1.5 w-full">
                     <button
                       type="button"
@@ -2401,7 +2576,7 @@ export default function App() {
                         inspector.selectedFarmer.isOnStrike
                       }
                       className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-violet-700 hover:bg-violet-600 disabled:opacity-50 text-white cursor-pointer whitespace-nowrap"
-                      title="Sales đi khảo sát Khu Dân Cư, Nhà Hàng và Khách Sạn trong 45 giây"
+                      title="Bán sỉ đi khảo sát Nhà Hàng và Khách Sạn trong 45 giây"
                     >
                       <Briefcase className="w-3 h-3 shrink-0" />
                       <span>
@@ -2442,6 +2617,17 @@ export default function App() {
                     </button>
                   </div>
                 )}
+                {inspector.selectedFarmer.profession === 'buyer' &&
+                  resources.buyerProposal?.status === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={openBuyerProposalModal}
+                      className="w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-purple-700 hover:bg-purple-600 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <ClipboardList className="w-3 h-3 shrink-0" />
+                      <span>Xem Bảng Đề Xuất Thu Mua</span>
+                    </button>
+                  )}
                 {(inspector.selectedFarmer.profession === 'farmer' ||
                   inspector.selectedFarmer.profession === 'worker') && (
                   <button
@@ -3864,6 +4050,28 @@ export default function App() {
 
                     <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
                       <div>
+                        <div className="font-medium text-slate-100">Dụng cụ vệ sinh ao cá</div>
+                        <div className="text-[11px] text-slate-400">
+                          Tổng: <strong className="text-cyan-300">{resources.pondCleanToolsTotal}</strong>
+                        </div>
+                      </div>
+                      <div className="text-right font-mono-num text-[11px]">
+                        <span className="text-emerald-300">
+                          Rảnh: {resources.pondCleanToolsAvailable}
+                        </span>
+                        <span className="text-slate-500 mx-1">·</span>
+                        <span className="text-amber-300">
+                          Đang dùng:{' '}
+                          {Math.max(
+                            0,
+                            resources.pondCleanToolsTotal - resources.pondCleanToolsAvailable,
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between p-2 rounded-md bg-[#161f19] border border-white/10">
+                      <div>
                         <div className="font-medium text-slate-100">Xe cút kít</div>
                         <div className="text-[11px] text-slate-400">
                           Tổng:{' '}
@@ -4488,15 +4696,26 @@ export default function App() {
               </div>
 
               <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2.5">
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.buyWateringCan()}
-                  disabled={resources.gold < 30}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
-                >
-                  <Droplets className="w-3.5 h-3.5" />
-                  <span>Mua +1 Bình tưới (30V)</span>
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyWateringCan()}
+                    disabled={resources.gold < SUPPLY_PRICES.wateringCan}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    <Droplets className="w-3.5 h-3.5 shrink-0" />
+                    <span>+1 Bình tưới ({SUPPLY_PRICES.wateringCan}V)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyPondCleanTool()}
+                    disabled={resources.gold < SUPPLY_PRICES.pondCleanTool}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg font-semibold bg-sky-700 hover:bg-sky-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    <Fish className="w-3.5 h-3.5 shrink-0" />
+                    <span>+1 Dụng cụ VS ao ({SUPPLY_PRICES.pondCleanTool}V)</span>
+                  </button>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -4563,15 +4782,29 @@ export default function App() {
               const cfg = PROFESSION_CONFIG[prof];
               const count = resources.staffCounts[prof] ?? 0;
               const isManagerCapped = prof === 'manager' && count >= MANAGER_MAX_COUNT;
-              const isSalesCapped = prof === 'sales' && count >= SALES_MAX_COUNT;
-              const isFishManagerCapped = prof === 'fish_manager' && count >= FISH_MANAGER_MAX_COUNT;
-              const isCapped = isManagerCapped || isSalesCapped || isFishManagerCapped;
+              const isBuyerCapped = prof === 'buyer' && count >= BUYER_MAX_COUNT;
+              const isRetailSalesCapped =
+                prof === 'retail_sales' && count >= RETAIL_SALES_MAX_COUNT;
+              const isWholesaleSalesCapped =
+                prof === 'wholesale_sales' && count >= WHOLESALE_SALES_MAX_COUNT;
+              const isFishManagerCapped =
+                prof === 'fish_manager' && count >= FISH_MANAGER_MAX_COUNT;
+              const isCapped =
+                isManagerCapped ||
+                isBuyerCapped ||
+                isRetailSalesCapped ||
+                isWholesaleSalesCapped ||
+                isFishManagerCapped;
               const requiredLevel =
                 prof === 'manager'
                   ? 2
-                  : prof === 'sales'
+                  : prof === 'retail_sales'
                     ? 3
-                    : prof === 'worker' || prof === 'driver'
+                    : prof === 'worker' ||
+                        prof === 'porter' ||
+                        prof === 'driver' ||
+                        prof === 'buyer' ||
+                        prof === 'wholesale_sales'
                       ? 4
                       : prof === 'fish_manager'
                         ? FISH_POND_REQUIRED_LEVEL
@@ -4615,11 +4848,15 @@ export default function App() {
                             (Hiện có: {count}
                             {prof === 'manager'
                               ? `/${MANAGER_MAX_COUNT}`
-                              : prof === 'sales'
-                                ? `/${SALES_MAX_COUNT}`
-                                : prof === 'fish_manager'
-                                  ? `/${FISH_MANAGER_MAX_COUNT}`
-                                  : ''}
+                              : prof === 'buyer'
+                                ? `/${BUYER_MAX_COUNT}`
+                                : prof === 'retail_sales'
+                                  ? `/${RETAIL_SALES_MAX_COUNT}`
+                                  : prof === 'wholesale_sales'
+                                    ? `/${WHOLESALE_SALES_MAX_COUNT}`
+                                    : prof === 'fish_manager'
+                                      ? `/${FISH_MANAGER_MAX_COUNT}`
+                                      : ''}
                             )
                           </span>
                           {offer && !isLevelLocked && (
@@ -4659,7 +4896,7 @@ export default function App() {
                       ))}
                     </div>
                   )}
-                  {prof === 'sales' && !isLevelLocked && (
+                  {isSalesProfession(prof) && !isLevelLocked && (
                     <button
                       type="button"
                       onClick={openBarnReserveModal}
@@ -4685,13 +4922,17 @@ export default function App() {
                         ? `Khóa — Cần Trang trại Lv.${requiredLevel} (${requiredExp} EXP)`
                         : isManagerCapped
                           ? `Đã tuyển đủ ${MANAGER_MAX_COUNT}/${MANAGER_MAX_COUNT} Quản lý trang trại`
-                          : isSalesCapped
-                            ? `Đã tuyển đủ ${SALES_MAX_COUNT}/${SALES_MAX_COUNT} Nhân viên bán hàng`
-                            : isFishManagerCapped
-                              ? `Đã tuyển đủ ${FISH_MANAGER_MAX_COUNT}/${FISH_MANAGER_MAX_COUNT} Quản lý vùng nuôi cá`
-                              : offer
-                                ? `Tuyển ${cfg.label} Lv.${offer.level} (Phí ${brokerageFee}V)`
-                                : `Tuyển ${cfg.label} (Phí môi giới ${brokerageFee}V)`}
+                          : isBuyerCapped
+                            ? `Đã tuyển đủ ${BUYER_MAX_COUNT}/${BUYER_MAX_COUNT} Nhân viên thu mua`
+                            : isRetailSalesCapped
+                              ? `Đã tuyển đủ ${RETAIL_SALES_MAX_COUNT}/${RETAIL_SALES_MAX_COUNT} Nhân viên bán lẻ`
+                              : isWholesaleSalesCapped
+                                ? `Đã tuyển đủ ${WHOLESALE_SALES_MAX_COUNT}/${WHOLESALE_SALES_MAX_COUNT} Nhân viên bán sỉ`
+                                : isFishManagerCapped
+                                  ? `Đã tuyển đủ ${FISH_MANAGER_MAX_COUNT}/${FISH_MANAGER_MAX_COUNT} Quản lý vùng nuôi cá`
+                                  : offer
+                                    ? `Tuyển ${cfg.label} Lv.${offer.level} (Phí ${brokerageFee}V)`
+                                    : `Tuyển ${cfg.label} (Phí môi giới ${brokerageFee}V)`}
                     </span>
                   </button>
                 </div>
@@ -4759,6 +5000,11 @@ export default function App() {
                 { key: 'potatoSeeds', label: 'Hạt Khoai tây', unitCostLabel: '72V', requiredLevel: 5 },
                 { key: 'fertilizerBags', label: 'Phân bón', unitCostLabel: '8V' },
                 { key: 'wateringCans', label: 'Bình tưới', unitCostLabel: '24V' },
+                {
+                  key: 'pondCleanTools',
+                  label: 'Dụng cụ VS ao',
+                  unitCostLabel: `${Math.round(SUPPLY_PRICES.pondCleanTool * 0.8)}V`,
+                },
                 { key: 'strawStored', label: 'Rơm rạ', unitCostLabel: '6.4V' },
                 { key: 'fishFeedBags', label: 'Thức ăn cá', unitCostLabel: `${fishFeedWholesaleCost}V` },
                 {
@@ -4788,6 +5034,7 @@ export default function App() {
                 agriCart.potatoSeeds +
                 agriCart.fertilizerBags +
                 agriCart.wateringCans +
+                agriCart.pondCleanTools +
                 agriCart.fishFeedBags +
                 agriCart.specialFishFeedBags +
                 agriCart.strawStored +
@@ -4801,6 +5048,7 @@ export default function App() {
                 agriCart.potatoSeeds * 72 +
                 agriCart.fertilizerBags * 8 +
                 agriCart.wateringCans * 24 +
+                agriCart.pondCleanTools * Math.round(SUPPLY_PRICES.pondCleanTool * 0.8) +
                 fishFeedWholesaleCost * agriCart.fishFeedBags +
                 specialFishFeedWholesaleCost * agriCart.specialFishFeedBags +
                 Math.round(6.4 * agriCart.strawStored) +
@@ -4895,6 +5143,7 @@ export default function App() {
                             potatoSeeds: 0,
                             fertilizerBags: 0,
                             wateringCans: 0,
+                            pondCleanTools: 0,
                             chickenFeedBags: 0,
                             fishFeedBags: 0,
                             specialFishFeedBags: 0,
@@ -4923,6 +5172,7 @@ export default function App() {
                           potatoSeeds: 0,
                           fertilizerBags: 0,
                           wateringCans: 0,
+                          pondCleanTools: 0,
                           chickenFeedBags: 0,
                           fishFeedBags: 0,
                           specialFishFeedBags: 0,
@@ -5128,6 +5378,14 @@ export default function App() {
                   className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-cyan-800/60 disabled:opacity-40 text-cyan-200 border border-white/10 cursor-pointer"
                 >
                   +1 Bình tưới lẻ (24V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.buyPondCleanTool(true, 1)}
+                  disabled={resources.gold < Math.round(SUPPLY_PRICES.pondCleanTool * 0.8)}
+                  className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-sky-800/60 disabled:opacity-40 text-sky-200 border border-white/10 cursor-pointer"
+                >
+                  +1 Dụng cụ VS ao ({Math.round(SUPPLY_PRICES.pondCleanTool * 0.8)}V)
                 </button>
               </div>
             </div>
@@ -7384,8 +7642,8 @@ export default function App() {
               {!activeTruck.atLoadingBay ? (
                 <div className="p-3 rounded-lg bg-[#251f14] border border-amber-400/35 space-y-2">
                   <p className="text-amber-200 leading-relaxed">
-                    Hãy cho Tài xế lái Xe Tải vào <strong>Bãi Bốc Hàng</strong> ngay trước Nhà Kho
-                    Đỏ để Nông dân bưng kiện hàng từ kho chất lên xe.
+                    Hãy cho Tài xế lái Xe Tải vào <strong>Bến Bốc Hàng 3 Làn</strong> ngay trước
+                    Nhà Kho Đỏ để <strong>Công nhân khuân vác</strong> bưng kiện hàng từ kho chất lên xe.
                   </p>
                   <button
                     type="button"
@@ -7505,7 +7763,7 @@ export default function App() {
                         }}
                         className="w-full px-4 py-2.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                       >
-                        Xác nhận Bốc Hàng ({draftTotal} kiện — Nông dân sẽ ra bưng lên xe)
+                        Xác nhận Bốc Hàng ({draftTotal} kiện — Công nhân khuân vác sẽ ra bưng lên xe)
                       </button>
                     </div>
                   );
@@ -7895,7 +8153,7 @@ export default function App() {
                             type="button"
                             onClick={() => engineRef.current?.prioritizeVipContract(contract.id)}
                             disabled={
-                              contract.vipPriority || resources.staffCounts.sales === 0
+                              contract.vipPriority || resources.staffCounts.wholesale_sales === 0
                             }
                             className="w-full px-3 py-1.5 rounded-md text-[11px] font-semibold bg-violet-700 hover:bg-violet-600 disabled:opacity-50 text-white cursor-pointer"
                           >
@@ -7903,9 +8161,9 @@ export default function App() {
                               ? 'Đang ưu tiên thực hiện'
                               : 'Ưu tiên thực hiện'}
                           </button>
-                          {resources.staffCounts.sales === 0 && (
+                          {resources.staffCounts.wholesale_sales === 0 && (
                             <div className="text-[10px] text-amber-300">
-                              Cần tuyển Sales để điều phối giao hàng.
+                              Cần tuyển Nhân viên bán sỉ để điều phối giao hàng.
                             </div>
                           )}
                         </div>
@@ -8342,11 +8600,11 @@ export default function App() {
                               }
                               disabled={
                                 resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
-                                resources.staffCounts.sales === 0
+                                resources.staffCounts.wholesale_sales === 0
                               }
                               className="px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-sky-700 hover:bg-sky-600 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                             >
-                              Cử Sales đàm phán
+                              Cử Bán sỉ đàm phán
                             </button>
                           </div>
                         )}
@@ -8514,68 +8772,66 @@ export default function App() {
 
                   <div className="p-3.5 rounded-xl bg-[#1b2820] border border-emerald-400/35 space-y-1">
                     <div className="font-bold text-emerald-300">
-                      Nông Dân (Nón lá)
+                      Nông Dân (Nón lá · KPI +10V/100 EXP)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      Thực hiện <strong>5 bước trồng trọt</strong> (Xới → Gieo → Tưới → Bón → Thu hoạch),
-                      cho <strong>Gà ăn Lúa mì/Ngô</strong>, cho <strong>Bò ăn Rơm hoặc tự cắt Cỏ tươi</strong> tại
-                      Đồng Cỏ, và nuôi <strong>Cá 4 bước</strong> (Vệ sinh ao → Thả giống → Cho ăn → Thu hoạch
-                      đạt 80%–90% lượng thả).
+                      Canh tác 5 bước, cho <strong>Gà ăn Lúa/Ngô</strong>, <strong>Bò ăn Rơm/Cỏ tươi</strong>,
+                      và nuôi <strong>Cá 4 bước</strong> (dùng Dụng cụ vệ sinh ao). Sau mỗi vụ thu hoạch sẽ ghé{' '}
+                      <strong>Nhà Ăn (30s)</strong> rồi <strong>Nghỉ Ngơi (30s)</strong>.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-[#1b2820] border border-orange-400/35 space-y-1">
                     <div className="font-bold text-orange-300">
-                      Công Nhân Xưởng (Mũ cam)
+                      Công Nhân Xưởng & Khuân Vác (Lv.4+)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      Thuê xưởng hằng ngày (40V / 65V / 80V) để tối đa{' '}
-                      <strong>5 Công nhân/xưởng</strong> vận hành Cối Xay Gió, Xưởng Bánh Mì,
-                      Xưởng Phô Mai (tốc độ lên tới <strong>330%</strong>).
+                      <strong>Công nhân xưởng (Mũ cam)</strong> chuyên vận hành 3 xưởng chế biến
+                      (5 người/xưởng). <strong>Khuân vác (Áo gilê)</strong> chuyên bốc hàng lên Xe Tải tại
+                      <strong> Bến 3 làn</strong> và phụ dỡ xe tải dịch vụ.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-[#1b2820] border border-blue-400/35 space-y-1">
                     <div className="font-bold text-blue-300">
-                      Tài Xế Xe Tải (Mũ xanh)
+                      Tài Xế Xe Tải (Mũ xanh · KPI +50V/10 chuyến)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      Điều khiển các dòng xe tải chở hàng (sức chứa 20, 35, 40, 45 hàng) chạy trên
-                      tuyến đường nhựa 2 làn để giao đơn hàng sỉ.
+                      Điều khiển xe tải (20–45 kiện) giao đơn hàng sỉ, và cất xe nhỏ gọn gàng tại{' '}
+                      <strong>Bãi Để Máy Móc</strong>.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-[#1b2820] border border-indigo-400/35 space-y-1">
                     <div className="font-bold text-indigo-300">
-                      Kế Toán (Áo vest)
+                      Kế Toán & Thu Mua (Lv.4+)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      Mở khóa Sổ Thu - Chi chi tiết, giảm <strong>15%</strong> quỹ lương/chi phí
-                      thuê (đất, máy, xưởng), giảm lãi vay ngân hàng còn <strong>7%/ngày</strong> và
-                      tự động nộp thuế giảm <strong>20%</strong>.
+                      <strong>Kế toán</strong> mở Sổ Thu - Chi, giảm <strong>15%</strong> lương/thuê
+                      & <strong>20%</strong> thuế. <strong>Nhân viên thu mua (Mũ tím/vàng)</strong> mua bù
+                      công cụ thiếu & lập <strong>Bảng Đề Xuất Thu Mua đầu ngày (-20%)</strong>.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-[#1b2820] border border-cyan-400/35 space-y-1">
                     <div className="font-bold text-cyan-300">
-                      Quản Lý & Nhân Viên Bán Hàng (Sales)
+                      Bán Lẻ (Lv.3+) & Bán Sỉ (Lv.4+)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      <strong>Quản lý</strong> tự mua bù <strong>200%</strong> vật tư thiếu hụt và{' '}
-                      <strong>tự gọi Thú y</strong> khi chuồng bệnh (luôn giữ quỹ lương ≥ 200V).{' '}
-                      <strong>Sales</strong> tự chốt hợp đồng, điều phối{' '}
-                      <strong>Xe Tải & Tàu Chở Cá</strong> và săn Hợp đồng VIP.
+                      <strong>Bán lẻ</strong> bán hàng dư vượt hạn mức ra Chợ Quê & giao Khu Dân Cư.{' '}
+                      <strong>Bán sỉ</strong> chốt hợp đồng Siêu Thị, Nhà Hàng, Khách Sạn VIP, Thủy Sản,
+                      điều phối Đội Xe Tải & Tàu Cá.
                     </p>
                   </div>
 
                   <div className="p-3.5 rounded-xl bg-[#1b2820] border border-sky-400/35 space-y-1 sm:col-span-2">
                     <div className="font-bold text-sky-300">
-                      Quản Lý Vùng Nuôi Cá (Mũ xanh biển · Mở ở Lv.6)
+                      Quản Lý Trang Trại & Quản Lý Vùng Nuôi Cá (KPI +100V/1.000 EXP)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      Chuyên trách tuần tra cụm <strong>10 Ao Cá phía Nam</strong>: tự lấy cá giống
-                      từ Nhà Kho thả vào ao sạch hoặc gửi đề xuất duyệt mua; cá trưởng thành được giữ
-                      tại ao chờ thu hoạch xuất theo <strong>Tàu Chở Cá</strong> ra Nhà Máy Thủy Sản.
+                      <strong>Quản lý trang trại (Lv.2+)</strong> tuần tra, mua bù 200% vật tư & gọi Thú y.{' '}
+                      <strong>Quản lý vùng nuôi cá (Lv.6+)</strong> làm việc tại Nhà Kho & Khu Nghỉ Thủy Sản,
+                      điều hành 10 Ao Cá phía Nam và xuất <strong>Tàu Chở Cá</strong> ra Nhà Máy.
                     </p>
                   </div>
                 </div>
@@ -8586,13 +8842,13 @@ export default function App() {
                   <div className="p-3.5 rounded-xl bg-[#1b2820] border border-amber-400/35 space-y-1.5">
                     <div className="flex items-center gap-2 font-bold text-amber-300">
                       <Clock className="w-4 h-4 shrink-0" />
-                      <span>Thời Gian, Quỹ Lương & Cứu Trợ Ngân Hàng</span>
+                      <span>Quỹ Lương, Thưởng KPI Tự Động & Ngân Hàng</span>
                     </div>
                     <p className="leading-relaxed text-slate-200">
-                      1 ngày trong game kéo dài <strong>7 phút (420 giây)</strong>. Cuối ngày hệ
-                      thống tự động trừ lương nhân viên và tiền thuê đất/máy móc/xưởng. Nếu thiếu vàng,
-                      nhân viên sẽ <strong>đình công</strong> — bạn có thể vay Ngân Hàng tối đa{' '}
-                      <strong>1.500 vàng</strong> để xoay vòng vốn và trả lương kịp thời.
+                      1 ngày trong game dài <strong>7 phút (420s)</strong>. Cuối ngày trừ lương &
+                      phí thuê đất/máy/xưởng. Ngoài lương cơ bản, nhân sự năng suất cao tự nhận{' '}
+                      <strong className="text-amber-300">Thưởng KPI</strong> (Nông dân +10V/100 EXP,
+                      Quản lý +100V/1.000 EXP trại, Tài xế +50V/10 chuyến xe) ghi rõ trong Sổ Thu - Chi.
                     </p>
                   </div>
 
@@ -8623,11 +8879,11 @@ export default function App() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
                       <div className="p-2 rounded-lg bg-[#141f18] border border-white/10">
                         <div className="font-bold text-amber-300">Lv.2–3</div>
-                        <div className="text-slate-300">Chuồng Gà/Bò, Thú y, Quản lý & Sales</div>
+                        <div className="text-slate-300">Chuồng Gà/Bò, Thú y, Quản lý & Bán lẻ</div>
                       </div>
                       <div className="p-2 rounded-lg bg-[#141f18] border border-white/10">
                         <div className="font-bold text-amber-300">Lv.4</div>
-                        <div className="text-slate-300">3 Xưởng (5 NV), Vận tải & Siêu Thị</div>
+                        <div className="text-slate-300">3 Xưởng, Khuân vác, Bán sỉ & Thu mua</div>
                       </div>
                       <div className="p-2 rounded-lg bg-[#141f18] border border-white/10">
                         <div className="font-bold text-cyan-300">Lv.6</div>
@@ -8814,6 +9070,24 @@ export default function App() {
                                         )
                                       </span>
                                     )}
+                                    {f.profession === 'farmer' && (
+                                      <span className="text-amber-300 ml-1.5 font-mono-num">
+                                        · KPI {f.kpiExpProgress ?? 0}/{FARMER_KPI_EXP_STEP}
+                                      </span>
+                                    )}
+                                    {f.profession === 'driver' && (
+                                      <span className="text-sky-300 ml-1.5 font-mono-num">
+                                        · {f.driverDeliveredTrips ?? 0} chuyến (KPI{' '}
+                                        {(f.driverDeliveredTrips ?? 0) % DRIVER_KPI_TRIPS_STEP}/
+                                        {DRIVER_KPI_TRIPS_STEP})
+                                      </span>
+                                    )}
+                                    {isSalesProfession(f.profession) && (
+                                      <span className="text-cyan-300 ml-1.5 font-mono-num">
+                                        · Lv.{f.salesLevel ?? 1} (+{f.salesNegotiationBonusPct ?? 0}% ·
+                                        HH {(f.salesCommissionAccrued ?? 0).toLocaleString()}V)
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -8851,7 +9125,7 @@ export default function App() {
                                     })}
                                   </div>
                                 </div>
-                              ) : f.profession === 'sales' ? (
+                              ) : isSalesProfession(f.profession) ? (
                                 <div className="space-y-1">
                                   <div>{f.assignmentText}</div>
                                   <button
@@ -8861,6 +9135,19 @@ export default function App() {
                                   >
                                     <Warehouse className="w-3 h-3" />
                                     <span>Hạn mức Kho An toàn</span>
+                                  </button>
+                                </div>
+                              ) : f.profession === 'buyer' &&
+                                resources.buyerProposal?.status === 'pending' ? (
+                                <div className="space-y-1">
+                                  <div>{f.assignmentText}</div>
+                                  <button
+                                    type="button"
+                                    onClick={openBuyerProposalModal}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-400/45 text-[10px] font-semibold text-purple-200 cursor-pointer"
+                                  >
+                                    <ClipboardList className="w-3 h-3" />
+                                    <span>Mở Đề Xuất Thu Mua</span>
                                   </button>
                                 </div>
                               ) : (
@@ -9061,6 +9348,215 @@ export default function App() {
               })()}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Daily Buyer Procurement Proposal Modal (Bảng Đề Xuất Thu Mua Đầu Ngày) */}
+      {buyerProposalOpen && resources.buyerProposal && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setBuyerProposalOpen(false)}
+        >
+          {(() => {
+            const proposal = resources.buyerProposal!;
+            const savings = Math.max(
+              0,
+              proposal.totalOriginalCost - proposal.totalWholesaleCost,
+            );
+            const insufficientGold = resources.gold < proposal.totalWholesaleCost;
+            const isPending = proposal.status === 'pending';
+
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-[820px] max-w-[96vw] max-h-[86vh] flex flex-col rounded-xl bg-[#1a1524]/98 border border-purple-400/50 shadow-2xl overflow-hidden text-xs"
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#140f1d]">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-purple-600/25 border border-purple-400/40 flex items-center justify-center">
+                      <ClipboardList className="w-4 h-4 text-purple-300" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-bold text-white">
+                          Bảng Đề Xuất Thu Mua Đầu Ngày — Ngày {proposal.day}
+                        </h2>
+                        <span className="px-2 py-0.5 rounded bg-emerald-900/70 border border-emerald-400/45 text-[10px] font-bold text-emerald-200">
+                          Giá sỉ -{proposal.discountPct}%
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-300">
+                        Lập bởi <strong className="text-purple-200">{proposal.buyerName}</strong> ·
+                        Quét{' '}
+                        <span className="font-mono-num text-emerald-300">
+                          {proposal.activePlotsCount} ô đất
+                        </span>
+                        ,{' '}
+                        <span className="font-mono-num text-amber-300">
+                          {proposal.activePensCount} chuồng trại
+                        </span>
+                        ,{' '}
+                        <span className="font-mono-num text-cyan-300">
+                          {proposal.activeFishPondsCount} ao cá
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBuyerProposalOpen(false)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                    title="Đóng (ESC)"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Body */}
+                <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-purple-950/45 border border-purple-400/30 text-[11px] text-purple-100">
+                    <div className="flex items-center gap-2">
+                      <Truck className="w-4 h-4 text-purple-300 shrink-0" />
+                      <span>
+                        Sau khi duyệt chi, Nhân Viên Thu Mua sẽ tới Trung Tâm Vật Tư Nông Nghiệp đặt
+                        đơn giá sỉ và Xe tải giao hàng sẽ chở vật tư về tập kết tại Nhà Kho.
+                      </span>
+                    </div>
+                    {proposal.status === 'buying' || proposal.status === 'approved' ? (
+                      <span className="px-2 py-0.5 rounded bg-sky-900/70 border border-sky-400/40 text-sky-200 font-semibold shrink-0">
+                        Đã duyệt chi — Đang giao dịch
+                      </span>
+                    ) : proposal.status === 'dismissed' ? (
+                      <span className="px-2 py-0.5 rounded bg-slate-800 border border-white/15 text-slate-300 font-semibold shrink-0">
+                        Đã bỏ qua
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {proposal.items.length === 0 ? (
+                    <div className="p-6 rounded-xl bg-[#221c30] border border-white/10 text-center text-slate-300">
+                      Kho vật tư hiện đã đủ định mức vận hành cho ngày hôm nay.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-white/10 bg-[#15111d]">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-white/10 bg-[#1e182b] text-[11px] uppercase tracking-wide text-slate-300">
+                            <th className="py-2.5 px-3">Vật tư & Định mức</th>
+                            <th className="py-2.5 px-2.5 text-right">Cần/ngày</th>
+                            <th className="py-2.5 px-2.5 text-right">Tồn kho</th>
+                            <th className="py-2.5 px-2.5 text-right">Đặt mua</th>
+                            <th className="py-2.5 px-2.5 text-right">Đơn giá sỉ</th>
+                            <th className="py-2.5 px-3 text-right">Thành tiền</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/8">
+                          {proposal.items.map((item) => (
+                            <tr key={item.key} className="hover:bg-white/[0.03]">
+                              <td className="py-2.5 px-3">
+                                <div className="font-semibold text-white">{item.label}</div>
+                                <div className="text-[11px] text-slate-400">{item.reason}</div>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono-num text-slate-200 whitespace-nowrap">
+                                {item.requiredQty} {item.unit}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono-num text-sky-300 whitespace-nowrap">
+                                {item.inStockQty} {item.unit}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono-num font-bold text-purple-200 whitespace-nowrap">
+                                +{item.buyQty} {item.unit}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-right font-mono-num whitespace-nowrap">
+                                <span className="text-slate-500 line-through mr-1">
+                                  {item.unitPriceOriginal}V
+                                </span>
+                                <span className="text-emerald-300 font-semibold">
+                                  {item.unitPriceWholesale}V
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono-num font-bold text-amber-300 whitespace-nowrap">
+                                {item.totalCost.toLocaleString('vi-VN')}V
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {isPending && insufficientGold && (
+                    <div className="p-2.5 rounded-lg bg-rose-950/70 border border-rose-400/50 text-rose-200 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>
+                        Ngân quỹ hiện tại ({resources.gold.toLocaleString('vi-VN')}V) chưa đủ thanh
+                        toán hóa đơn {proposal.totalWholesaleCost.toLocaleString('vi-VN')}V. Bạn có thể
+                        bán nông sản hoặc thu gọn quy mô rồi duyệt lại sau.
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-white/10 bg-[#140f1d]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-1.5 text-slate-300">
+                      <Coins className="w-4 h-4 text-amber-400" />
+                      <span>Tổng chi:</span>
+                      <span className="font-mono-num text-slate-400 line-through">
+                        {proposal.totalOriginalCost.toLocaleString('vi-VN')}V
+                      </span>
+                      <strong className="font-mono-num text-amber-300 text-sm">
+                        {proposal.totalWholesaleCost.toLocaleString('vi-VN')}V
+                      </strong>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-400/40 text-[11px] font-semibold text-emerald-300 font-mono-num">
+                      Tiết kiệm {savings.toLocaleString('vi-VN')}V (-{proposal.discountPct}%)
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {isPending && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          engineRef.current?.dismissBuyerProposal(proposal.id);
+                          setBuyerProposalOpen(false);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-200 font-semibold cursor-pointer"
+                      >
+                        Bỏ qua hôm nay
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setBuyerProposalOpen(false)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold cursor-pointer"
+                    >
+                      {isPending ? 'Để sau' : 'Đóng'}
+                    </button>
+                    {isPending && (
+                      <button
+                        type="button"
+                        disabled={insufficientGold || proposal.items.length === 0}
+                        onClick={() => {
+                          if (engineRef.current?.approveBuyerProposal(proposal.id)) {
+                            setBuyerProposalOpen(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-bold cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>
+                          Duyệt chi ({proposal.totalWholesaleCost.toLocaleString('vi-VN')}V)
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

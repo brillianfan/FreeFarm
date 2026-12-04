@@ -26,6 +26,15 @@ export class Building {
   // Special station attached to Red Barn
   public readonly accountantDeskPoint: THREE.Vector3;
 
+  // Dining seats when type === 'canteen'
+  private canteenSeats: Array<{
+    index: number;
+    approachPoint: THREE.Vector3;
+    seatPos: THREE.Vector3;
+    facingYaw: number;
+    occupiedBy: string | null;
+  }> = [];
+
   private highlightRing: THREE.Mesh;
   private bankCoinGroup: THREE.Group | null = null;
   private taxScaleGroup: THREE.Group | null = null;
@@ -56,6 +65,12 @@ export class Building {
 
     if (this.type === 'barn') {
       this.buildRedBarn();
+    } else if (this.type === 'office') {
+      this.buildExecutiveOffice();
+    } else if (this.type === 'canteen') {
+      this.buildCanteen(config.position, config.rotationY ?? 0);
+    } else if (this.type === 'fish_warehouse') {
+      this.buildFishWarehouse();
     } else if (this.type === 'market') {
       this.buildRuralMarket();
     } else if (this.type === 'labor_center') {
@@ -94,7 +109,9 @@ export class Building {
           : this.type === 'labor_center' ||
               this.type === 'vet_center' ||
               this.type === 'bank' ||
-              this.type === 'tax_office'
+              this.type === 'tax_office' ||
+              this.type === 'office' ||
+              this.type === 'canteen'
             ? 4.1
             : 3.1;
     const ringGeo = new THREE.RingGeometry(ringInner, ringInner + 0.34, 36);
@@ -112,6 +129,12 @@ export class Building {
     const hitSize =
       this.type === 'barn'
         ? new THREE.BoxGeometry(6.8, 5.4, 6.4)
+        : this.type === 'fish_warehouse'
+          ? new THREE.BoxGeometry(6.2, 4.4, 5.6)
+          : this.type === 'office'
+            ? new THREE.BoxGeometry(7.0, 4.6, 5.2)
+            : this.type === 'canteen'
+              ? new THREE.BoxGeometry(7.2, 4.2, 6.2)
         : this.type === 'supermarket'
           ? new THREE.BoxGeometry(13.2, 6.6, 8.8)
           : this.type === 'seafood_plant'
@@ -160,8 +183,12 @@ export class Building {
           ? 5.6
           : this.type === 'fine_dining' || this.type === 'residential_area'
             ? 5.2
-        : this.type === 'barn'
+        : this.type === 'barn' || this.type === 'fish_warehouse'
           ? 3.8
+          : this.type === 'office'
+            ? 4.0
+            : this.type === 'canteen'
+              ? 4.2
           : this.type === 'market' || this.type === 'agri_center' || this.type === 'transport_company'
             ? 5.0
             : 4.5;
@@ -1585,6 +1612,302 @@ export class Building {
       box.castShadow = true;
       this.group.add(box);
     });
+  }
+
+  /**
+   * Văn Phòng Điều Hành (Executive Farm Office for Accountant, Managers, Buyer & Sales teams)
+   */
+  private buildExecutiveOffice(): void {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.86 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.56 });
+    const slateMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.44, metalness: 0.28 });
+    const indigoMat = new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.42, metalness: 0.24 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      roughness: 0.12,
+      metalness: 0.42,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const timberMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.78 });
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.2, 5.2), concreteMat);
+    plinth.position.set(0, 0.1, 0);
+    plinth.receiveShadow = true;
+    this.group.add(plinth);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(6.0, 2.85, 3.8), wallMat);
+    body.position.set(0, 1.62, -0.35);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    this.group.add(body);
+
+    const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(6.14, 0.48, 3.94), slateMat);
+    baseTrim.position.set(0, 0.44, -0.35);
+    this.group.add(baseTrim);
+
+    const roofLower = new THREE.Mesh(new THREE.BoxGeometry(6.55, 0.3, 4.4), slateMat);
+    roofLower.position.set(0, 3.16, -0.35);
+    roofLower.castShadow = true;
+    const roofUpper = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.52, 2.8), indigoMat);
+    roofUpper.position.set(0, 3.55, -0.35);
+    roofUpper.castShadow = true;
+    this.group.add(roofLower, roofUpper);
+
+    // Front glass lobby & awning
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 1.3), indigoMat);
+    awning.position.set(0, 2.42, 1.98);
+    awning.rotation.x = 0.12;
+    awning.castShadow = true;
+    const portal = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.05, 0.16), glassMat);
+    portal.position.set(0, 1.22, 1.56);
+    this.group.add(awning, portal);
+
+    [-1.95, 1.95].forEach((wx) => {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.15, 0.16), glassMat);
+      win.position.set(wx, 1.72, 1.56);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.1, 0.24), timberMat);
+      sill.position.set(wx, 1.12, 1.58);
+      this.group.add(win, sill);
+    });
+
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(5.2, 0.78, 0.18),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#1e1b4b', '#fbbf24', 'VĂN PHÒNG ĐIỀU HÀNH', '#ffffff'),
+        roughness: 0.42,
+      }),
+    );
+    sign.position.set(0, 3.65, 1.78);
+    sign.castShadow = true;
+    this.group.add(sign);
+  }
+
+  /**
+   * Nhà Ăn Nhân Viên (Staff Canteen with open dining patio & 6 reserved seats)
+   */
+  private buildCanteen(worldPos: THREE.Vector3, rotationY: number): void {
+    const plazaMat = new THREE.MeshStandardMaterial({
+      map: this.createBrickPlazaTexture('#f1e4d1'),
+      roughness: 0.86,
+    });
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.7 });
+    const terracottaMat = new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.58 });
+    const counterMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.68 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0xa16207, roughness: 0.75 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.72 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xfde68a,
+      roughness: 0.18,
+      transparent: true,
+      opacity: 0.72,
+    });
+
+    // Paved floor covering kitchen & front open dining patio
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.12, 6.2), plazaMat);
+    floor.position.set(0, 0.06, 0.6);
+    floor.receiveShadow = true;
+    this.group.add(floor);
+
+    // Kitchen cabin on -Z back side
+    const kitchen = new THREE.Mesh(new THREE.BoxGeometry(6.0, 2.65, 2.3), creamMat);
+    kitchen.position.set(0, 1.44, -1.25);
+    kitchen.castShadow = true;
+    kitchen.receiveShadow = true;
+    this.group.add(kitchen);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.34, 2.7), terracottaMat);
+    roof.position.set(0, 2.92, -1.25);
+    roof.castShadow = true;
+    const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.1, 8), steelMat);
+    chimney.position.set(-2.1, 3.55, -1.4);
+    chimney.castShadow = true;
+    this.group.add(roof, chimney);
+
+    // Serving counter window facing patio
+    const servingCounter = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.98, 0.6), counterMat);
+    servingCounter.position.set(0, 0.6, -0.02);
+    servingCounter.castShadow = true;
+    const serveWindow = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.95, 0.14), glassMat);
+    serveWindow.position.set(0, 1.68, -0.1);
+    this.group.add(servingCounter, serveWindow);
+
+    // Striped dining patio canopy extending over local +Z tables
+    for (let i = 0; i < 6; i++) {
+      const panelMat = i % 2 === 0 ? terracottaMat : creamMat;
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.12, 3.1), panelMat);
+      panel.position.set((i - 2.5) * 1.02, 2.68, 1.45);
+      panel.rotation.x = 0.14;
+      panel.castShadow = true;
+      this.group.add(panel);
+    }
+
+    [-2.85, 2.85].forEach((px) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.45, 8), counterMat);
+      post.position.set(px, 1.32, 2.85);
+      post.castShadow = true;
+      this.group.add(post);
+    });
+
+    // Two dining tables + 6 stools (3 seats around each table)
+    const tableXs = [-1.45, 1.45];
+    tableXs.forEach((tx) => {
+      const top = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.08, 0.85), woodMat);
+      top.position.set(tx, 0.72, 1.55);
+      top.castShadow = true;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.68, 8), steelMat);
+      leg.position.set(tx, 0.36, 1.55);
+      this.group.add(top, leg);
+
+      [
+        [-0.38, 1.02],
+        [0.38, 1.02],
+        [0, 2.08],
+      ].forEach(([ox, sz]) => {
+        const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.16, 0.42, 8), terracottaMat);
+        stool.position.set(tx + ox, 0.33, sz);
+        stool.castShadow = true;
+        this.group.add(stool);
+      });
+    });
+
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(5.0, 0.76, 0.18),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#7c2d12', '#fde047', 'NHÀ ĂN NHÂN VIÊN', '#ffffff'),
+        roughness: 0.45,
+      }),
+    );
+    sign.position.set(0, 3.45, 0.05);
+    sign.castShadow = true;
+    this.group.add(sign);
+
+    const rotAxis = new THREE.Vector3(0, 1, 0);
+    const localSeatSpecs: Array<{ ax: number; az: number; sx: number; sz: number; yaw: number }> = [
+      { ax: -1.85, az: 0.55, sx: -1.83, sz: 1.02, yaw: 0 },
+      { ax: -1.05, az: 0.55, sx: -1.07, sz: 1.02, yaw: 0 },
+      { ax: -1.45, az: 2.55, sx: -1.45, sz: 2.08, yaw: Math.PI },
+      { ax: 1.05, az: 0.55, sx: 1.07, sz: 1.02, yaw: 0 },
+      { ax: 1.85, az: 0.55, sx: 1.83, sz: 1.02, yaw: 0 },
+      { ax: 1.45, az: 2.55, sx: 1.45, sz: 2.08, yaw: Math.PI },
+    ];
+    this.canteenSeats = localSeatSpecs.map((spec, index) => ({
+      index,
+      approachPoint: worldPos
+        .clone()
+        .add(new THREE.Vector3(spec.ax, 0, spec.az).applyAxisAngle(rotAxis, rotationY)),
+      seatPos: worldPos
+        .clone()
+        .add(new THREE.Vector3(spec.sx, 0, spec.sz).applyAxisAngle(rotAxis, rotationY)),
+      facingYaw: spec.yaw + rotationY,
+      occupiedBy: null,
+    }));
+  }
+
+  public reserveCanteenSeat(farmerId: string): {
+    seatIndex: number;
+    approachPoint: THREE.Vector3;
+    seatPos: THREE.Vector3;
+    facingYaw: number;
+  } {
+    const existing = this.canteenSeats.find((s) => s.occupiedBy === farmerId);
+    if (existing) {
+      return {
+        seatIndex: existing.index,
+        approachPoint: existing.approachPoint.clone(),
+        seatPos: existing.seatPos.clone(),
+        facingYaw: existing.facingYaw,
+      };
+    }
+    const free = this.canteenSeats.find((s) => s.occupiedBy === null);
+    if (free) {
+      free.occupiedBy = farmerId;
+      return {
+        seatIndex: free.index,
+        approachPoint: free.approachPoint.clone(),
+        seatPos: free.seatPos.clone(),
+        facingYaw: free.facingYaw,
+      };
+    }
+    const fallback = this.interactPoint.clone().add(new THREE.Vector3(0.5, 0, 0.2));
+    return {
+      seatIndex: -1,
+      approachPoint: fallback.clone(),
+      seatPos: fallback,
+      facingYaw: this.group.rotation.y,
+    };
+  }
+
+  public releaseCanteenSeat(farmerId: string): void {
+    for (const s of this.canteenSeats) {
+      if (s.occupiedBy === farmerId) s.occupiedBy = null;
+    }
+  }
+
+  public releaseAllCanteenSeats(): void {
+    for (const s of this.canteenSeats) {
+      s.occupiedBy = null;
+    }
+  }
+
+  /**
+   * Nhà Kho Vùng Nuôi Cá (Aquaculture Warehouse adjacent to South Fish Ponds)
+   */
+  private buildFishWarehouse(): void {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.88 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.62 });
+    const tealRoofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.42, metalness: 0.26 });
+    const blueDoorMat = new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.5 });
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.36 });
+    const drumMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.48 });
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.24, 5.2), concreteMat);
+    plinth.position.y = 0.12;
+    plinth.receiveShadow = true;
+    this.group.add(plinth);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(5.0, 2.45, 4.6), whiteMat);
+    body.position.set(0, 1.46, -0.1);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    this.group.add(body);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.38, 5.1), tealRoofMat);
+    roof.position.set(0, 2.86, -0.1);
+    roof.castShadow = true;
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.46, 2.2), tealRoofMat);
+    ridge.position.set(0, 3.22, -0.1);
+    ridge.castShadow = true;
+    this.group.add(roof, ridge);
+
+    // Front double warehouse door (+Z local -> facing North feeder road)
+    const door = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.95, 0.16), blueDoorMat);
+    door.position.set(0, 1.2, 2.22);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.14, 1.1), tealRoofMat);
+    canopy.position.set(0, 2.38, 2.55);
+    canopy.rotation.x = 0.15;
+    canopy.castShadow = true;
+    this.group.add(door, canopy);
+
+    // Feed drums & fish crates beside porch
+    const drum1 = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.72, 10), drumMat);
+    drum1.position.set(-1.85, 0.6, 2.15);
+    drum1.castShadow = true;
+    const crate1 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.46, 0.54), crateMat);
+    crate1.position.set(1.75, 0.47, 2.18);
+    crate1.castShadow = true;
+    this.group.add(drum1, crate1);
+
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.72, 0.18),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#134e4a', '#5eead4', 'KHO VÙNG NUÔI CÁ', '#ffffff'),
+        roughness: 0.45,
+      }),
+    );
+    sign.position.set(0, 3.35, 2.45);
+    sign.castShadow = true;
+    this.group.add(sign);
   }
 
   public setLockedRequiredLevel(level: number | null): void {

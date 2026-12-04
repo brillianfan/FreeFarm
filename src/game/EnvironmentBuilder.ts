@@ -4,6 +4,8 @@ import {
   BARN_LOADING_BAY,
   EAST_ROAD,
   EAST_TOWN_BAYS,
+  FARM_ZONE_BUILDINGS,
+  MACHINERY_YARD,
   SEAFOOD_ROAD_SPUR,
 } from './EastTownLayout';
 import { NavigationGrid } from './Pathfinder';
@@ -116,23 +118,109 @@ export class EnvironmentBuilder {
     addRoadStrip(26.5, -25.0, 5.2, 2.4, 0.026);
     addRoadStrip(36.5, -25.0, 4.8, 2.4, 0.026);
 
-    // South Fish Pond access roads: bridges + continuous East-West feeder along z=26.8 + 5 spurs for 10 ponds
+    // South Fish Pond access roads: bridges + continuous East-West feeder along z=26.8 + 5 spurs + West Aquaculture warehouse road
     addRoadStrip(14.5, 8.2, 3.2, 3.6, 0.026);
     addRoadStrip(28.0, 8.2, 3.2, 3.6, 0.026);
-    addRoadStrip(41.5, 26.8, 59.0, 3.2, 0.026);
+    addRoadStrip(37.0, 26.8, 70.0, 3.2, 0.026);
     [14.5, 28.0, 41.5, 55.0, 68.5].forEach((px) => {
       const topZ = px <= 28.0 ? 22.8 : 26.8;
       const botZ = 37.8;
       addRoadStrip(px, (topZ + botZ) / 2, 3.2, botZ - topZ, 0.026);
     });
-    navGrid?.markWalkableRect(41.5, 26.8, 59.0, 3.2);
+    // Aquaculture Warehouse & Fish Rest Area south walkways
+    addRoadStrip(8.4, 34.6, 2.2, 15.8, 0.026);
+    addRoadStrip(6.4, FARM_ZONE_BUILDINGS.fishRestArea.z + 2.6, 4.8, 2.2, 0.026);
+    // Walkways connecting Office & Canteen to main dirt roads
+    addRoadStrip(FARM_ZONE_BUILDINGS.office.x, 7.6, 3.0, 2.8, 0.025);
+    addRoadStrip(31.6, 10.6, 9.6, 2.4, 0.025);
+    navGrid?.markWalkableRect(37.0, 26.8, 70.0, 3.2);
+    navGrid?.markWalkableRect(8.4, 34.6, 2.4, 16.0);
+    navGrid?.markWalkableRect(6.4, FARM_ZONE_BUILDINGS.fishRestArea.z + 2.6, 5.2, 2.4);
+    navGrid?.markWalkableRect(FARM_ZONE_BUILDINGS.office.x, 7.6, 3.2, 3.2);
+    navGrid?.markWalkableRect(31.6, 10.6, 9.8, 2.6);
     this.buildAsphaltHighwayAndBays(scene, maxAnisotropy, navGrid);
+    this.buildMachineryYard(scene, maxAnisotropy, navGrid);
     this.buildPastureZone(scene, maxAnisotropy, navGrid);
     this.buildSouthCanal(scene, navGrid);
     this.buildWoodenFences(scene, navGrid);
     this.buildRoadMarkers(scene, navGrid);
 
     return groundMesh;
+  }
+
+  private static buildMachineryYard(
+    scene: THREE.Scene,
+    maxAnisotropy: number,
+    navGrid?: NavigationGrid,
+  ): void {
+    const { x: cx, z: cz, width, depth } = MACHINERY_YARD;
+    const roadTex = this.createDirtRoadTexture(maxAnisotropy);
+    const walkwayMat = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      roughness: 0.95,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    // Connecting dirt apron North into main East dirt road (z=5.5)
+    const apronGeo = new THREE.PlaneGeometry(4.2, 2.6);
+    apronGeo.rotateX(-Math.PI / 2);
+    const apron = new THREE.Mesh(apronGeo, walkwayMat);
+    apron.position.set(cx, 0.025, cz - depth / 2 - 0.9);
+    apron.receiveShadow = true;
+    scene.add(apron);
+
+    // Concrete equipment pad
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(width, 0.06, depth), concreteMat);
+    pad.position.set(cx, 0.03, cz);
+    pad.receiveShadow = true;
+    scene.add(pad);
+
+    const yellowPaintMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
+    const whitePaintMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 });
+
+    // Yellow border & painted stalls (2 rows x 3 columns)
+    const borderW = new THREE.Mesh(new THREE.BoxGeometry(width - 0.16, 0.02, 0.12), yellowPaintMat);
+    borderW.position.set(cx, 0.064, cz + depth / 2 - 0.12);
+    const borderL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, depth - 0.16), yellowPaintMat);
+    borderL.position.set(cx - width / 2 + 0.12, 0.064, cz);
+    const borderR = borderL.clone();
+    borderR.position.x = cx + width / 2 - 0.12;
+    scene.add(borderW, borderL, borderR);
+
+    [-1.05, 1.05].forEach((offsetX) => {
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, depth - 0.7), whitePaintMat);
+      divider.position.set(cx + offsetX, 0.064, cz);
+      scene.add(divider);
+    });
+
+    // Signpost at NW corner of Machinery Yard: "BÃI ĐỂ MÁY MÓC"
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.85, 8), postMat);
+    signPost.position.set(cx - width / 2 + 0.25, 0.92, cz - depth / 2 + 0.25);
+    signPost.castShadow = true;
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(2.3, 0.56, 0.1),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('BÃI ĐỂ MÁY MÓC', '#1e293b', '#38bdf8'),
+        roughness: 0.45,
+      }),
+    );
+    signBoard.position.set(cx - width / 2 + 0.25, 1.92, cz - depth / 2 + 0.25);
+    scene.add(signPost, signBoard);
+
+    if (navGrid) {
+      navGrid.markWalkableRect(cx, cz, width + 0.6, depth + 0.6);
+      navGrid.markWalkableRect(cx, cz - depth / 2 - 0.9, 4.4, 2.8);
+    }
   }
 
   private static buildPastureZone(
@@ -412,7 +500,7 @@ export class EnvironmentBuilder {
       scene.add(southCurb);
     });
 
-    // 2. Two-Lane Loading Bay beside Red Barn (x=10.1..15.9, z=-1.95..+2.75)
+    // 2. Three-Lane Loading Bay beside Red Barn (x=12.0..19.6, z=-3.2..+3.7)
     const loadBay = new THREE.Mesh(
       new THREE.BoxGeometry(BARN_LOADING_BAY.width, 0.06, BARN_LOADING_BAY.depth),
       padAsphaltMat,
@@ -421,7 +509,13 @@ export class EnvironmentBuilder {
     loadBay.receiveShadow = true;
     scene.add(loadBay);
 
-    // Yellow loading bay outline markings + dashed white 2-lane divider
+    // Service Delivery Truck Unloading Apron in front of Red Barn (x=9.2, z=1.4)
+    const svcUnloadPad = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.055, 2.8), padAsphaltMat);
+    svcUnloadPad.position.set(9.2, 0.028, 1.4);
+    svcUnloadPad.receiveShadow = true;
+    scene.add(svcUnloadPad);
+
+    // Yellow loading bay outline markings + 2 dashed white lane dividers (3 lanes: 0 | 1 | 2)
     const lbEdgeZ = BARN_LOADING_BAY.depth / 2 - 0.14;
     const bayStripeTop = new THREE.Mesh(
       new THREE.BoxGeometry(BARN_LOADING_BAY.width - 0.4, 0.02, 0.14),
@@ -444,24 +538,26 @@ export class EnvironmentBuilder {
     );
     scene.add(bayStripeTop, bayStripeBot, bayStripeLeft);
 
-    for (let d = 0; d < 5; d++) {
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.02, 0.11), whitePaintMat);
-      dash.position.set(BARN_LOADING_BAY.x - 2.6 + d * 1.3, 0.066, 0.4);
-      scene.add(dash);
-    }
+    [-0.875, 1.375].forEach((dividerZ) => {
+      for (let d = 0; d < 5; d++) {
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.02, 0.11), whitePaintMat);
+        dash.position.set(BARN_LOADING_BAY.x - 2.6 + d * 1.3, 0.066, dividerZ);
+        scene.add(dash);
+      }
+    });
 
-    // Loading Bay Signpost (clear of road)
+    // Loading Bay Signpost (clear of road and Accountant nook)
     const loadPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.9, 8), postMat);
-    loadPost.position.set(10.0, 0.95, -2.65);
+    loadPost.position.set(12.0, 0.95, -3.55);
     loadPost.castShadow = true;
     const loadBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(2.1, 0.56, 0.1),
+      new THREE.BoxGeometry(2.2, 0.56, 0.1),
       new THREE.MeshStandardMaterial({
-        map: this.createBaySignTexture('BÃI BỐC 2 LÀN', '#1e293b', '#facc15'),
+        map: this.createBaySignTexture('BÃI BỐC 3 LÀN', '#1e293b', '#facc15'),
         roughness: 0.45,
       }),
     );
-    loadBoard.position.set(10.0, 1.95, -2.65);
+    loadBoard.position.set(12.0, 1.95, -3.55);
     scene.add(loadPost, loadBoard);
 
     // 3. Transport Company Driveway & 4-stall Truck Parking Apron (x=46.8..60.2, z=0.6..5.4)
@@ -616,9 +712,11 @@ export class EnvironmentBuilder {
     navGrid.markTruckRoadRect(
       BARN_LOADING_BAY.x,
       BARN_LOADING_BAY.z,
-      BARN_LOADING_BAY.width + 0.6,
-      BARN_LOADING_BAY.depth + 0.4,
+      BARN_LOADING_BAY.width + 1.0,
+      BARN_LOADING_BAY.depth + 0.6,
     );
+    // Service Delivery Truck connector from EAST_ROAD (x=10) to Barn Unload Pad (9.2, 1.4)
+    navGrid.markTruckRoadRect(10.6, 0.4, 5.2, 5.0);
     navGrid.markTruckRoadRect(53.5, 2.3, 14.2, 6.2);
     Object.entries(EAST_TOWN_BAYS).forEach(([bayKey, { x, z, width, depth }]) => {
       navGrid.markTruckRoadRect(x, z, width + 0.5, depth + 0.5);

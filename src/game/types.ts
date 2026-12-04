@@ -9,10 +9,13 @@ export type ProcessingRecipeId = 'flour' | 'bread' | 'cheese';
 export type ProfessionType =
   | 'farmer'
   | 'worker'
+  | 'porter'
   | 'driver'
   | 'accountant'
   | 'manager'
-  | 'sales'
+  | 'buyer'
+  | 'retail_sales'
+  | 'wholesale_sales'
   | 'fish_manager';
 export type ManagerZone = 'crops' | 'livestock' | 'aquaculture_factory';
 export const MANAGER_ZONE_ORDER: ManagerZone[] = ['crops', 'livestock', 'aquaculture_factory'];
@@ -22,10 +25,27 @@ export const MANAGER_ZONE_LABELS: Record<ManagerZone, string> = {
   aquaculture_factory: 'Khu Ao cá & Xưởng',
 };
 export const MANAGER_MAX_COUNT = 3;
-export const SALES_MAX_COUNT = 2;
+export const BUYER_MAX_COUNT = 1;
+export const RETAIL_SALES_MAX_COUNT = 2;
+export const WHOLESALE_SALES_MAX_COUNT = 2;
+export const SALES_MAX_COUNT = 4;
 export const FISH_MANAGER_MAX_COUNT = 1;
 export const SALES_LEVEL_THRESHOLDS = [0, 1500, 4500, 10000, 20000] as const;
 export const SALES_COMMISSION_RATE = 0.02;
+
+export const FARMER_KPI_EXP_STEP = 100;
+export const FARMER_KPI_BONUS_GOLD = 10;
+export const MANAGER_KPI_FARM_EXP_STEP = 1000;
+export const MANAGER_KPI_BONUS_GOLD = 100;
+export const DRIVER_KPI_TRIPS_STEP = 10;
+export const DRIVER_KPI_BONUS_GOLD = 50;
+export const BUYER_WHOLESALE_DISCOUNT = 0.2;
+
+export function isSalesProfession(
+  profession?: ProfessionType | null,
+): profession is 'retail_sales' | 'wholesale_sales' {
+  return profession === 'retail_sales' || profession === 'wholesale_sales';
+}
 
 export function getSalesLevel(totalRevenue: number): 1 | 2 | 3 | 4 | 5 {
   if (totalRevenue >= SALES_LEVEL_THRESHOLDS[4]) return 5;
@@ -40,6 +60,9 @@ export function getSalesNegotiationBonus(level: number): number {
 }
 export type BuildingType =
   | 'barn'
+  | 'office'
+  | 'canteen'
+  | 'fish_warehouse'
   | 'market'
   | 'labor_center'
   | 'agri_center'
@@ -470,14 +493,21 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 45,
     dailyWage: 18,
     hatDesc: 'Mũ bảo hộ cam',
-    roleDesc: 'Vận hành Cối Xay Gió, Xưởng Bánh Mì & Phô Mai (tối đa 5 người/xưởng); khi rảnh hỗ trợ bốc hàng lên Xe Tải',
+    roleDesc: 'Vận hành chuyên biệt tại Cối Xay Gió, Xưởng Bánh Mì & Phô Mai (tối đa 5 người/xưởng)',
+  },
+  porter: {
+    label: 'Công nhân khuân vác',
+    brokerageFee: 35,
+    dailyWage: 16,
+    hatDesc: 'Áo gilê bảo hộ · Mũ vải',
+    roleDesc: 'Bốc xếp từng kiện hàng từ Nhà Kho lên Xe Tải tại Bến 3 làn & hỗ trợ dỡ hàng vật tư khi xe tải dịch vụ về kho',
   },
   driver: {
     label: 'Tài xế xe tải',
     brokerageFee: 55,
     dailyWage: 22,
     hatDesc: 'Mũ lưỡi trai xanh',
-    roleDesc: 'Vận chuyển nông sản ra Chợ Quê nhanh & lái Máy cày/máy xới',
+    roleDesc: 'Vận chuyển nông sản ra Chợ Quê nhanh & lái Xe Tải / Máy cày',
   },
   accountant: {
     label: 'Kế toán',
@@ -491,21 +521,35 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 150,
     dailyWage: 35,
     hatDesc: 'Sơ mi trắng · Cà vạt · Sổ ghi chép',
-    roleDesc: 'Tuần tra từng khu vực, tự mua bổ sung 200% vật tư thiếu & tự gọi Thú y khi chuồng bệnh (giữ quỹ lương ≥ 200V) · Tối đa 3 người',
+    roleDesc: 'Tuần tra từng khu vực, tự mua bổ sung vật tư thiếu & gọi Thú y khi chuồng bệnh (Lv.2+) · Tối đa 3 người',
   },
-  sales: {
-    label: 'Nhân viên bán hàng',
-    brokerageFee: 90,
-    dailyWage: 24,
-    hatDesc: 'Sơ mi trắng · Thẻ nhân viên · Bảng kẹp hồ sơ',
-    roleDesc: 'Tự bán hàng dư vượt hạn mức an toàn ra Chợ Quê & tự chốt/giao Hợp đồng Siêu Thị/Thủy Sản (từ Lv.4) · Tối đa 2 người',
+  buyer: {
+    label: 'Nhân viên thu mua',
+    brokerageFee: 120,
+    dailyWage: 30,
+    hatDesc: 'Mũ lưỡi trai tím/vàng · Áo tím',
+    roleDesc: 'Kiểm tra công cụ thiếu (bình tưới, dụng cụ vệ sinh ao, xe/máy) & lập Bảng Đề Xuất Thu Mua đầu ngày (-20% giá sỉ, Lv.4+) · Tối đa 1 người',
+  },
+  retail_sales: {
+    label: 'Nhân viên bán lẻ',
+    brokerageFee: 85,
+    dailyWage: 22,
+    hatDesc: 'Áo xanh da trời · Tạp dề & Bảng giá',
+    roleDesc: 'Theo dõi hạn mức Nhà Kho, tự bán hàng dư ra Chợ Quê & xử lý đơn nhu yếu phẩm Khu Dân Cư (Lv.3+) · Tối đa 2 người',
+  },
+  wholesale_sales: {
+    label: 'Nhân viên bán sỉ',
+    brokerageFee: 130,
+    dailyWage: 30,
+    hatDesc: 'Vest xanh đen · Cà vạt · Cặp hồ sơ',
+    roleDesc: 'Đàm phán hợp đồng B2B/VIP & Thủy sản (Siêu Thị, Nhà Hàng, Khách Sạn 5 Sao, Nhà Máy Cá), điều phối Đội Xe Tải & Tàu Cá (Lv.4+) · Tối đa 2 người',
   },
   fish_manager: {
     label: 'Quản Lý Vùng Nuôi Cá',
     brokerageFee: 160,
     dailyWage: 36,
     hatDesc: 'Mũ tai bèo / bảo hộ xanh biển',
-    roleDesc: 'Tuần tra 10 Ao Cá phía Nam, gửi báo cáo đề xuất mua cá giống khi ao sạch trống, trực tiếp mua & thả giống xuống ao (Lv.6+)',
+    roleDesc: 'Tuần tra 10 Ao Cá phía Nam, gửi đề xuất mua cá giống khi ao sạch trống, trực tiếp mua & thả giống xuống ao (Lv.6+)',
   },
 };
 
@@ -658,6 +702,7 @@ export const VEHICLE_CONFIG: Record<
 
 export const SUPPLY_PRICES = {
   wateringCan: 30,
+  pondCleanTool: 35,
   fertilizer: 10,
   chickenFeed: 12,
   chickenFeedSell: 8,
@@ -773,8 +818,8 @@ export const FARM_LEVEL_TITLES: Record<number, string> = {
 export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   1: 'Tối đa 4 ô đất trồng, Chợ Quê, Nhà Kho, Nông dân, Kế toán, Ngân Hàng & Chi Cục Thuế',
   2: 'Tối đa 5 ô đất (+1 ô), mở khóa Cà rốt, Chuồng Gà & Quản lý trang trại',
-  3: 'Tối đa 6 ô đất (+1 ô), mở khóa Cà chua, Chuồng Bò, Thú y & Nhân viên bán hàng',
-  4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến (thuê xưởng), Công nhân xưởng, Tài xế, Vận tải & Siêu Thị',
+  3: 'Tối đa 6 ô đất (+1 ô), mở khóa Cà chua, Chuồng Bò, Thú y & Nhân viên bán lẻ',
+  4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến, Công nhân xưởng, Khuân vác, Tài xế, Vận tải, Nhân viên bán sỉ, Thu mua & Siêu Thị',
   5: 'Tối đa 8 ô đất (+1 ô), mở khóa Khoai tây',
   6: 'Tối đa 9 ô đất (+1 ô), mở khóa 10 Lô Ao Cá, Tàu Chở Cá, Nhà Máy Thủy Sản & Quản Lý Vùng Nuôi Cá',
   7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
@@ -851,6 +896,7 @@ export function getFarmLevelInfo(farmXp: number): {
 export type FinanceIncomeCategory = 'market_retail' | 'supermarket_wholesale' | 'bank_loan';
 export type FinanceExpenseCategory =
   | 'wages'
+  | 'kpi_bonus'
   | 'vehicle_rent'
   | 'land_rent'
   | 'factory_rent'
@@ -956,7 +1002,7 @@ export interface VehicleSummary {
   atLoadingBay?: boolean;
   atUnloadingZone?: boolean;
   atSeafoodPlant?: boolean;
-  assignedLane?: 0 | 1;
+  assignedLane?: 0 | 1 | 2;
   assignedContractId?: string | null;
   truckState?: TruckLogisticsState;
   targetDestination?: TruckTargetDestination | null;
@@ -1007,12 +1053,55 @@ export interface AgriSupplyOrder {
   potatoSeeds?: number;
   fertilizerBags?: number;
   wateringCans?: number;
+  pondCleanTools?: number;
   chickenFeedBags?: number;
   fishFeedBags?: number;
   specialFishFeedBags?: number;
   strawStored?: number;
   pangasiusFry?: number;
   carpFry?: number;
+}
+
+export type BuyerSupplyKey =
+  | 'wheatSeeds'
+  | 'cornSeeds'
+  | 'carrotSeeds'
+  | 'tomatoSeeds'
+  | 'potatoSeeds'
+  | 'fertilizerBags'
+  | 'chickenFeedBags'
+  | 'strawStored'
+  | 'fishFeedBags'
+  | 'specialFishFeedBags'
+  | 'pangasiusFry'
+  | 'carpFry';
+
+export interface BuyerProposalItem {
+  key: BuyerSupplyKey;
+  label: string;
+  unit: string;
+  requiredQty: number;
+  inStockQty: number;
+  buyQty: number;
+  unitPriceOriginal: number;
+  unitPriceWholesale: number;
+  totalCost: number;
+  reason: string;
+}
+
+export interface BuyerDailyProposal {
+  id: string;
+  day: number;
+  buyerId: string;
+  buyerName: string;
+  status: 'pending' | 'approved' | 'buying' | 'dismissed';
+  items: BuyerProposalItem[];
+  totalOriginalCost: number;
+  totalWholesaleCost: number;
+  discountPct: number;
+  activePlotsCount: number;
+  activePensCount: number;
+  activeFishPondsCount: number;
 }
 
 export type ServiceTruckState =
@@ -1041,6 +1130,8 @@ export interface GameResources {
   wateringCansTotal: number;
   wateringCansAvailable: number;
   wateringCansInUse: number;
+  pondCleanToolsTotal: number;
+  pondCleanToolsAvailable: number;
   fertilizerBags: number;
   strawStored: number;
   freshGrassStored: number;
@@ -1066,6 +1157,7 @@ export interface GameResources {
   fishFryProposals: FishFryProposal[];
   fishManagerQueueCount: number;
   fishManagerQueuedCost: number;
+  buyerProposal: BuyerDailyProposal | null;
   chickenCount: number;
   cowCount: number;
   fishCount: number;
@@ -1157,6 +1249,9 @@ export interface FarmerSummary {
   salesNegotiationBonusPct?: number;
   salesCommissionAccrued?: number;
   unitXp: number;
+  kpiExpProgress?: number;
+  driverDeliveredTrips?: number;
+  postHarvestPhase?: 'none' | 'canteen' | 'rest';
   prevLevelXp: number;
   nextLevelXp: number | null;
   workSpeedPct: number;
@@ -1387,6 +1482,13 @@ export interface SavedFarmerData {
   salesVipMarketingRemaining?: number;
   totalSalesRevenue?: number;
   salesCommissionAccrued?: number;
+  kpiExpProgress?: number;
+  driverDeliveredTrips?: number;
+  postHarvestPhase?: 'none' | 'canteen' | 'rest';
+  buyerPendingProposalId?: string | null;
+  porterTargetTruckId?: string | null;
+  porterCarryingItem?: TruckCargoKey | null;
+  porterCarryingQty?: number;
 }
 
 export interface SavedLeavingFarmerData {
@@ -1438,7 +1540,7 @@ export interface SavedVehicleData {
   truckCargo?: Partial<Record<TruckCargoKey, number>>;
   pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>;
   truckTier?: TruckTier;
-  assignedLane?: 0 | 1;
+  assignedLane?: 0 | 1 | 2;
   assignedContractId?: string | null;
   truckState?: TruckLogisticsState;
   targetDestination?: TruckTargetDestination | null;
@@ -1527,9 +1629,30 @@ export interface SavedExpansionLotData {
 }
 
 export interface SavedGameState {
-  version: 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23;
+  version:
+    | 5
+    | 6
+    | 7
+    | 8
+    | 9
+    | 10
+    | 11
+    | 12
+    | 13
+    | 14
+    | 15
+    | 16
+    | 17
+    | 18
+    | 19
+    | 20
+    | 21
+    | 22
+    | 23
+    | 24;
   savedAt: number;
   farmXp?: number;
+  farmExpKpiMilestone?: number;
   reserveLimits?: Partial<ReserveLimits>;
   hireCandidates?: Partial<Record<'farmer' | 'worker', UnitCandidateOffer>>;
   gold: number;
@@ -1539,6 +1662,7 @@ export interface SavedGameState {
   tomatoSeeds?: number;
   potatoSeeds?: number;
   wateringCansTotal: number;
+  pondCleanToolsTotal?: number;
   fertilizerBags: number;
   strawStored: number;
   freshGrassStored?: number;
@@ -1546,6 +1670,7 @@ export interface SavedGameState {
   fishFeedBags?: number;
   specialFishFeedBags?: number;
   fishFryProposals?: FishFryProposal[];
+  buyerProposal?: BuyerDailyProposal | null;
   wheatStored: number;
   cornStored: number;
   carrotStored?: number;

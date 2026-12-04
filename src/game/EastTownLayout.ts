@@ -6,15 +6,30 @@ export const EAST_ROAD = {
 };
 
 export const BARN_LOADING_BAY = {
-  x: 13.8,
-  z: 0.4,
-  width: 7.4,
-  depth: 5.2,
+  x: 15.8,
+  z: 0.25,
+  width: 7.6,
+  depth: 6.9,
   lanes: [
-    { x: 13.8, z: -0.75 },
-    { x: 13.8, z: 1.55 },
+    { x: 15.8, z: -2.0 },
+    { x: 15.8, z: 0.25 },
+    { x: 15.8, z: 2.5 },
   ] as const,
 };
+
+export const MACHINERY_YARD = {
+  x: 8.9,
+  z: 10.6,
+  width: 6.4,
+  depth: 4.4,
+} as const;
+
+export const FARM_ZONE_BUILDINGS = {
+  office: { x: 21.2, z: 12.2, rotationY: Math.PI },
+  canteen: { x: 35.2, z: 15.2, rotationY: Math.PI },
+  fishWarehouse: { x: 4.5, z: 32.0, rotationY: Math.PI },
+  fishRestArea: { x: 4.5, z: 39.8 },
+} as const;
 
 export const EAST_TOWN_BUILDINGS = {
   supermarket: { x: 76.5, z: -11.65, rotationY: 0 },
@@ -82,7 +97,7 @@ export function getEastTownDeliveryBay(targetArea: EastTownDeliveryArea) {
   }
 }
 
-export function getLoadingBayLanePosition(lane: 0 | 1): { x: number; z: number } {
+export function getLoadingBayLanePosition(lane: 0 | 1 | 2): { x: number; z: number } {
   return BARN_LOADING_BAY.lanes[lane] ?? BARN_LOADING_BAY.lanes[0];
 }
 
@@ -99,23 +114,24 @@ export function getEastTownExitRotationY(targetArea: EastTownDeliveryArea): numb
 
 export function getEastTownDeliveryLane(
   targetArea: EastTownDeliveryArea,
-  lane: 0 | 1,
+  lane: 0 | 1 | 2,
 ): { x: number; z: number } {
+  const safeLane = (lane % 2) as 0 | 1;
   const bay = getEastTownDeliveryBay(targetArea);
   if (targetArea === 'seafood_plant') {
     return {
-      x: lane === 0 ? bay.x - 2.3 : bay.x + 2.3,
+      x: safeLane === 0 ? bay.x - 2.3 : bay.x + 2.3,
       z: bay.z + 0.1,
     };
   }
   if (targetArea === 'residential_area') {
     return {
       x: bay.x,
-      z: lane === 0 ? bay.z + 1.15 : bay.z - 1.15,
+      z: safeLane === 0 ? bay.z + 1.15 : bay.z - 1.15,
     };
   }
   return {
     x: bay.x,
-    z: lane === 0 ? bay.z - 1.15 : bay.z + 1.15,
+    z: safeLane === 0 ? bay.z - 1.15 : bay.z + 1.15,
   };
 }

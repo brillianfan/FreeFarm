@@ -10,6 +10,7 @@ function mergeSupplyOrders(target: AgriSupplyOrder, add: AgriSupplyOrder): void 
   if (add.potatoSeeds) target.potatoSeeds = (target.potatoSeeds ?? 0) + add.potatoSeeds;
   if (add.fertilizerBags) target.fertilizerBags = (target.fertilizerBags ?? 0) + add.fertilizerBags;
   if (add.wateringCans) target.wateringCans = (target.wateringCans ?? 0) + add.wateringCans;
+  if (add.pondCleanTools) target.pondCleanTools = (target.pondCleanTools ?? 0) + add.pondCleanTools;
   if (add.chickenFeedBags) target.chickenFeedBags = (target.chickenFeedBags ?? 0) + add.chickenFeedBags;
   if (add.fishFeedBags) target.fishFeedBags = (target.fishFeedBags ?? 0) + add.fishFeedBags;
   if (add.specialFishFeedBags) {
@@ -30,6 +31,7 @@ export function countSupplyOrderItems(order: AgriSupplyOrder | null | undefined)
     (order.potatoSeeds ?? 0) +
     (order.fertilizerBags ?? 0) +
     (order.wateringCans ?? 0) +
+    (order.pondCleanTools ?? 0) +
     (order.chickenFeedBags ?? 0) +
     (order.fishFeedBags ?? 0) +
     (order.specialFishFeedBags ?? 0) +
@@ -49,7 +51,7 @@ export class ServiceDeliveryTruck {
   public readonly group: THREE.Group;
   public readonly parkPos = new THREE.Vector3(49.5, 0, -4.6);
   public readonly parkRotationY = 0; // Faces +Z directly onto the main asphalt highway
-  public readonly barnBayPos = new THREE.Vector3(12.5, 0, -0.5);
+  public readonly barnBayPos = new THREE.Vector3(9.2, 0, 1.4);
 
   public state: ServiceTruckState = 'parked';
   public activeCargo: AgriSupplyOrder | null = null;
@@ -272,6 +274,7 @@ export class ServiceDeliveryTruck {
       { key: 'potatoSeeds', color: 0xa16207 },
       { key: 'fertilizerBags', color: 0x92400e },
       { key: 'wateringCans', color: 0x38bdf8 },
+      { key: 'pondCleanTools', color: 0x06b6d4 },
       { key: 'chickenFeedBags', color: 0xf59e0b },
       { key: 'fishFeedBags', color: 0x0284c7 },
       { key: 'specialFishFeedBags', color: 0x14b8a6 },
@@ -369,6 +372,7 @@ export class ServiceDeliveryTruck {
       potatoSeeds: 0,
       fertilizerBags: 0,
       wateringCans: 0,
+      pondCleanTools: 0,
       chickenFeedBags: 0,
       fishFeedBags: 0,
       specialFishFeedBags: 0,
@@ -385,6 +389,7 @@ export class ServiceDeliveryTruck {
       totals.potatoSeeds += o.potatoSeeds ?? 0;
       totals.fertilizerBags += o.fertilizerBags ?? 0;
       totals.wateringCans += o.wateringCans ?? 0;
+      totals.pondCleanTools += o.pondCleanTools ?? 0;
       totals.chickenFeedBags += o.chickenFeedBags ?? 0;
       totals.fishFeedBags += o.fishFeedBags ?? 0;
       totals.specialFishFeedBags += o.specialFishFeedBags ?? 0;
@@ -406,6 +411,7 @@ export class ServiceDeliveryTruck {
     if (order.potatoSeeds && order.potatoSeeds > 0) clean.potatoSeeds = Math.floor(order.potatoSeeds);
     if (order.fertilizerBags && order.fertilizerBags > 0) clean.fertilizerBags = Math.floor(order.fertilizerBags);
     if (order.wateringCans && order.wateringCans > 0) clean.wateringCans = Math.floor(order.wateringCans);
+    if (order.pondCleanTools && order.pondCleanTools > 0) clean.pondCleanTools = Math.floor(order.pondCleanTools);
     if (order.chickenFeedBags && order.chickenFeedBags > 0) clean.chickenFeedBags = Math.floor(order.chickenFeedBags);
     if (order.fishFeedBags && order.fishFeedBags > 0) clean.fishFeedBags = Math.floor(order.fishFeedBags);
     if (order.specialFishFeedBags && order.specialFishFeedBags > 0) {
@@ -489,7 +495,7 @@ export class ServiceDeliveryTruck {
       const arrived = this.moveAlongPath(simDelta);
       if (arrived) {
         this.state = 'unloading_at_barn';
-        this.waitTimer = 1.05;
+        this.waitTimer = 3.2;
       }
       return;
     }
@@ -523,6 +529,11 @@ export class ServiceDeliveryTruck {
         this.state = 'parked';
       }
     }
+  }
+
+  public assistUnload(speedSeconds = 1.35): void {
+    if (this.state !== 'unloading_at_barn') return;
+    this.waitTimer = Math.max(0, this.waitTimer - speedSeconds);
   }
 
   public serialize(): SavedServiceTruckData {

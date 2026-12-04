@@ -9,15 +9,21 @@ export interface RestSeatSlot {
   occupiedBy: string | null;
 }
 
+export interface RestAreaOptions {
+  id?: string;
+  name?: string;
+  style?: 'main' | 'fish';
+}
+
 /**
- * RestArea - Cozy shaded gazebo beside the Red Barn featuring a thatched roof,
- * wooden benches, a small tea table with teapot & cups, and a broad shade tree.
- * Registers static obstacle cells on the 1x1 A* NavigationGrid while leaving clear
- * walkways to each bench seat.
+ * RestArea - Cozy shaded gazebo beside the Red Barn (and optional waterside Aquaculture Rest Area)
+ * featuring a thatched roof, wooden benches, a small tea table with teapot & cups, and a shade tree.
+ * Registers static obstacle cells on the 1x1 A* NavigationGrid while leaving clear walkways.
  */
 export class RestArea {
-  public readonly id = 'rest-area-main';
-  public readonly name = 'Khu Nghỉ Ngơi';
+  public readonly id: string;
+  public readonly name: string;
+  public readonly style: 'main' | 'fish';
   public readonly group: THREE.Group;
   public readonly position: THREE.Vector3;
   public readonly interactPoint: THREE.Vector3;
@@ -26,7 +32,10 @@ export class RestArea {
   private lanternGlowMat: THREE.MeshStandardMaterial;
   private animTime = 0;
 
-  constructor(position: THREE.Vector3) {
+  constructor(position: THREE.Vector3, options?: RestAreaOptions) {
+    this.id = options?.id ?? 'rest-area-main';
+    this.name = options?.name ?? 'Khu Nghỉ Ngơi';
+    this.style = options?.style ?? 'main';
     this.position = position.clone();
     this.group = new THREE.Group();
     this.group.position.copy(position);
@@ -55,17 +64,17 @@ export class RestArea {
       metalness: 0.03,
     });
     const thatchMat1 = new THREE.MeshStandardMaterial({
-      color: 0xc89e4b,
-      roughness: 0.94,
-      metalness: 0.0,
+      color: this.style === 'fish' ? 0x0284c7 : 0xc89e4b,
+      roughness: this.style === 'fish' ? 0.52 : 0.94,
+      metalness: this.style === 'fish' ? 0.16 : 0.0,
     });
     const thatchMat2 = new THREE.MeshStandardMaterial({
-      color: 0xa67c33,
-      roughness: 0.95,
-      metalness: 0.0,
+      color: this.style === 'fish' ? 0x0369a1 : 0xa67c33,
+      roughness: this.style === 'fish' ? 0.56 : 0.95,
+      metalness: this.style === 'fish' ? 0.18 : 0.0,
     });
     const ceramicMat = new THREE.MeshStandardMaterial({
-      color: 0x3b8c66,
+      color: this.style === 'fish' ? 0x0ea5e9 : 0x3b8c66,
       roughness: 0.25,
       metalness: 0.08,
     });

@@ -5,7 +5,7 @@ import { SavedGameState } from './types';
  * and reset logic for the complete farm, livestock, HR payroll, and service centers state.
  */
 export class SaveManager {
-  public readonly saveKey = 'lowpoly_farm_3d_mvp_save_v23';
+  public readonly saveKey = 'lowpoly_farm_3d_mvp_save_v24';
   private readonly legacyKeys = [
     'lowpoly_farm_3d_mvp_save_v1',
     'lowpoly_farm_3d_mvp_save_v2',
@@ -29,6 +29,7 @@ export class SaveManager {
     'lowpoly_farm_3d_mvp_save_v20',
     'lowpoly_farm_3d_mvp_save_v21',
     'lowpoly_farm_3d_mvp_save_v22',
+    'lowpoly_farm_3d_mvp_save_v23',
   ];
 
   public save(state: SavedGameState): boolean {
@@ -44,6 +45,7 @@ export class SaveManager {
     try {
       const raw =
         window.localStorage.getItem(this.saveKey) ??
+        window.localStorage.getItem('lowpoly_farm_3d_mvp_save_v23') ??
         window.localStorage.getItem('lowpoly_farm_3d_mvp_save_v22') ??
         window.localStorage.getItem('lowpoly_farm_3d_mvp_save_v21') ??
         window.localStorage.getItem('lowpoly_farm_3d_mvp_save_v20') ??
@@ -84,7 +86,8 @@ export class SaveManager {
           data.version !== 20 &&
           data.version !== 21 &&
           data.version !== 22 &&
-          data.version !== 23) ||
+          data.version !== 23 &&
+          data.version !== 24) ||
         !Array.isArray(data.plots) ||
         !Array.isArray(data.farmers) ||
         !Array.isArray(data.pens)

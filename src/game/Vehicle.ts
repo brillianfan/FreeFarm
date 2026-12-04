@@ -709,7 +709,7 @@ export class HandTiller extends Vehicle {
  */
 export class Truck extends Vehicle {
   public readonly truckTier: TruckTier;
-  public assignedLane: 0 | 1 = 0;
+  public assignedLane: 0 | 1 | 2 = 0;
   public assignedContractId: string | null = null;
   public truckState: TruckLogisticsState = 'IDLE';
   public targetDestination: TruckTargetDestination | null = null;
@@ -902,7 +902,7 @@ export class Truck extends Vehicle {
     truckCargo?: Partial<Record<TruckCargoKey, number>>,
     pendingLoadOrder?: Partial<Record<TruckCargoKey, number>>,
     paintColor?: string,
-    assignedLane?: 0 | 1,
+    assignedLane?: 0 | 1 | 2,
     assignedContractId?: string | null,
     truckState?: TruckLogisticsState,
     targetDestination?: TruckTargetDestination | null,
@@ -913,7 +913,7 @@ export class Truck extends Vehicle {
     if (paintColor) {
       this.setPaintColor(paintColor);
     }
-    this.assignedLane = assignedLane === 1 ? 1 : 0;
+    this.assignedLane = assignedLane === 2 ? 2 : assignedLane === 1 ? 1 : 0;
     this.assignedContractId = assignedContractId ?? null;
     for (const def of TRUCK_CARGO_ITEMS) {
       this.truckCargo[def.key] = Math.max(0, Math.floor(truckCargo?.[def.key] ?? 0));
