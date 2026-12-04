@@ -405,6 +405,8 @@ export default function App() {
     carpStored: 0,
     pangasiusFryStored: 0,
     carpFryStored: 0,
+    availableFishFryCapacity: 0,
+    cleanEmptyPondCount: 0,
     reservedPangasius: 0,
     reservedCarp: 0,
     fishFryProposals: [],

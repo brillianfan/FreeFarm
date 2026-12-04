@@ -8758,7 +8758,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         if (f.assignedTruckId === vehicle.id) {
           f.assignedTruckId = null;
           if (f.taskState === 'driverBoardingTruck') {
-            f.pendingTruckDispatch = null;
+            f.clearPendingTruckDispatch();
             if (!f.isBusyEating && !f.isOnStrike) {
               f.startDriverWaitAtRestArea(this);
             }
@@ -11760,6 +11760,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       0,
     );
     const fishManagerQueuedCost = this.getReservedFishManagerPurchaseCost();
+    const fishFryCapacity = this.getAvailableFishFryCapacity();
 
     this.callbacks.onStateChange({
       gold: this.gold,
@@ -11793,6 +11794,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       carpStored: this.carpStored,
       pangasiusFryStored: this.pangasiusFryStored,
       carpFryStored: this.carpFryStored,
+      availableFishFryCapacity: fishFryCapacity.totalCapacity,
+      cleanEmptyPondCount: fishFryCapacity.cleanEmptyPonds,
       reservedPangasius: reservedFish.pangasius,
       reservedCarp: reservedFish.carp,
       fishFryProposals: this.fishFryProposals.map((p) => ({ ...p })),

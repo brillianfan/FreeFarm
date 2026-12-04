@@ -3517,6 +3517,10 @@ export class Farmer extends Unit {
     });
   }
 
+  public clearPendingTruckDispatch(): void {
+    this.pendingTruckDispatch = null;
+  }
+
   public startDriverCanteenMeal(
     world: WorldBridge,
     duration = DRIVER_CANTEEN_EAT_DURATION,
