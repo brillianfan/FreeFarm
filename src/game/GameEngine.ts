@@ -31,8 +31,8 @@ import { RestArea } from './RestArea';
 import { SaveManager } from './SaveManager';
 import { countSupplyOrderItems, ServiceDeliveryTruck } from './ServiceTruck';
 import {
-  ACCOUNTANT_DISCOUNT_RATE,
   AgriSupplyOrder,
+  ACCOUNTANT_DISCOUNT_RATE,
   BANK_ACCOUNTANT_INTEREST_RATE,
   BANK_BASE_INTEREST_RATE,
   BANK_LOAN_TERM_DAYS,
@@ -41,7 +41,9 @@ import {
   BankSummary,
   BARN_EXP_VALUES,
   BUYER_MAX_COUNT,
-  BUYER_WHOLESALE_DISCOUNT,
+  getBuyerDiscountRate,
+  getBuyerProcurementPrice,
+  AQUACULTURE_LOT_PRICE_GROWTH,
   BuyerDailyProposal,
   BuyerProposalItem,
   BuyerSupplyKey,
@@ -65,6 +67,8 @@ import {
   FinanceSummary,
   FISH_CONFIG,
   FISH_EXP_PER_FISH,
+  FISH_BOAT_BUY_PRICE,
+  FISH_BOAT_RENT_DAILY,
   FISH_LOT_BUY_PRICE,
   FISH_LOT_RENT_DAILY,
   FISH_MANAGER_MAX_COUNT,
@@ -77,8 +81,10 @@ import {
   FishSpecies,
   FloatingTextTone,
   GameCallbacks,
+  getAccountantDiscountRate as getAccountantLevelDiscount,
   getFarmLevelInfo,
   getMaxFarmPlotsForLevel,
+  getWholesalePrice,
   getUnitNextLevelXp,
   getUnitXpForLevel,
   getVipLevelBonusRate,
@@ -125,7 +131,6 @@ import {
   WHOLESALE_SALES_MAX_COUNT,
   SEAFOOD_LARGE_LOT_BONUS,
   SEAFOOD_LARGE_LOT_MIN_QTY,
-  SEAFOOD_WHOLESALE_MULTIPLIER,
   SeizedAssetInfo,
   ServiceModalType,
   SupermarketContract,
@@ -234,6 +239,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private vehicles: Vehicle[] = [];
   private serviceTruck!: ServiceDeliveryTruck;
   private fishBoat!: FishBoat;
+  private fishBoatOwned = false;
+  private fishBoatRented = false;
+  private fishBoatFreeRentalThroughDay = 0;
+  private fishBoatFreeRentalGiftGranted = false;
   private boss!: Boss;
   private veterinarian!: Veterinarian;
   private farmers: Farmer[] = [];
@@ -267,6 +276,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private chickenFeedBags = 0;
   private fishFeedBags = 0;
   private specialFishFeedBags = 0;
+  private fishMedicineBottles = 0;
   private fishFryProposals: FishFryProposal[] = [];
   private nextFishProposalSeq = 1;
   private buyerProposal: BuyerDailyProposal | null = null;
@@ -964,6 +974,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     // 10c. East River Live-Fish Cargo Boat (Tàu Chở Cá Sông Đông)
     this.fishBoat = new FishBoat(maxAniso);
+    this.fishBoat.group.visible = false;
     this.scene.add(this.fishBoat.group);
 
     // 11. Shaded Rest Area (Khu Nghỉ Ngơi) beside Red Barn & Fish Rest Area beside South Ponds
@@ -1101,6 +1112,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     lots: Array<{ status: LandExpansionStatus; priceTier?: number | null }>,
     baseRent: number,
     baseBuy: number,
+    priceGrowth = LIVESTOCK_LOT_PRICE_GROWTH,
   ): { rentDaily: number; buyPrice: number; priceTier: number } {
     const target = lots[index];
     const priceTier =
@@ -1110,7 +1122,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           lots
             .slice(0, index)
             .filter((lot) => lot.status !== 'locked').length;
-    const multiplier = LIVESTOCK_LOT_PRICE_GROWTH ** priceTier;
+    const multiplier = priceGrowth ** priceTier;
     return {
       rentDaily: Math.round(baseRent * multiplier),
       buyPrice: Math.round(baseBuy * multiplier),
@@ -1247,7 +1259,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const vehicleRent = this.vehicles.reduce(
       (sum, v) => sum + (v.isRented ? v.dailyRent : 0),
       0,
-    );
+    ) +
+      (this.fishBoatRented && this.gameDay > this.fishBoatFreeRentalThroughDay
+        ? FISH_BOAT_RENT_DAILY
+        : 0);
     const plotRent = this.plots.reduce(
       (sum, p) => sum + (!p.isStarter && p.ownershipStatus === 'rented' ? this.getPlotRentPrice() : 0),
       0,
@@ -1265,7 +1280,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       (sum, pond, index) =>
         sum +
         (pond.status === 'rented'
-          ? this.getLotPrices(index, this.fishPonds, FISH_LOT_RENT_DAILY, FISH_LOT_BUY_PRICE)
+          ? this.getLotPrices(
+              index,
+              this.fishPonds,
+              FISH_LOT_RENT_DAILY,
+              FISH_LOT_BUY_PRICE,
+              AQUACULTURE_LOT_PRICE_GROWTH,
+            )
               .rentDaily
           : 0),
       0,
@@ -1275,14 +1296,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       (sum, proc) => sum + (proc.isRented ? proc.dailyRent : 0),
       0,
     );
-    const hasAccountant = this.farmers.some(
-      (f) => f.profession === 'accountant' && !f.isOnStrike,
+    const accountant = this.farmers.find(
+      (f) => f.profession === 'accountant' && !f.isOnStrike && !f.isDismissing(),
     );
-    const factor = hasAccountant ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
-    const netWages = Math.round(rawWages * factor);
-    const netRent = Math.round(vehicleRent * factor);
-    const netLandRent = Math.round(landRent * factor);
-    const netFactoryRent = Math.round(factoryRent * factor);
+    const hasAccountant = Boolean(accountant);
+    const wageFactor = accountant ? 1 - getAccountantLevelDiscount(accountant.level) : 1;
+    const operatingCostFactor = accountant ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const netWages = Math.round(rawWages * wageFactor);
+    const netRent = Math.round(vehicleRent * operatingCostFactor);
+    const netLandRent = Math.round(landRent * operatingCostFactor);
+    const netFactoryRent = Math.round(factoryRent * operatingCostFactor);
     const salesCommission = this.farmers.reduce(
       (sum, f) => sum + (isSalesProfession(f.profession) ? f.salesCommissionAccrued : 0),
       0,
@@ -1311,11 +1334,19 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   private processEndOfDayPayroll(): void {
+    const payrollDiscountRate = this.getActiveAccountantPayrollDiscount();
     const { netWages, netRent, netLandRent, netFactoryRent, totalDueToday, hasAccountant, salesCommission } =
       this.computePayrollBreakdown();
+    for (const accountant of this.farmers) {
+      if (accountant.profession === 'accountant' && !accountant.isOnStrike && !accountant.isDismissing()) {
+        accountant.gainWorkXp(1, this);
+      }
+    }
     const prevWageDebt = this.wageDebt;
     const totalOwed = prevWageDebt + totalDueToday;
-    const accTag = hasAccountant ? ' (-15% Kế toán)' : '';
+    const accTag = hasAccountant
+      ? ` (-${Math.round(payrollDiscountRate * 100)}% quỹ lương; -${Math.round(ACCOUNTANT_DISCOUNT_RATE * 100)}% vận hành)`
+      : '';
 
     if (totalOwed > 0) {
       if (this.gold >= totalOwed) {
@@ -2233,6 +2264,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public recordDriverDeliveryKpi(driver: Farmer): void {
+    driver.gainWorkXp(1, this);
     driver.driverDeliveredTrips += 1;
     if (driver.driverDeliveredTrips % DRIVER_KPI_TRIPS_STEP === 0) {
       const pay = Math.min(this.gold, DRIVER_KPI_BONUS_GOLD);
@@ -2311,6 +2343,19 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   private applyFarmProgressionLocks(): void {
     const lv = this.getFarmLevel();
+    if (lv >= FISH_POND_REQUIRED_LEVEL && !this.fishBoatFreeRentalGiftGranted) {
+      this.fishBoatFreeRentalGiftGranted = true;
+      this.fishBoatRented = true;
+      this.fishBoatFreeRentalThroughDay = this.gameDay;
+      this.fishBoat.group.visible = true;
+      this.spawnFloatingText(
+        this.fishBoat.group.position.clone().add(new THREE.Vector3(0, 3.2, 0)),
+        'Mở khóa Lv.6: tặng thuê Tàu Chở Cá miễn phí trong ngày đầu!',
+        'water',
+      );
+      this.skipSaveOnUnload = false;
+    }
+    this.fishBoat.group.visible = this.isFishBoatAvailable();
     for (const pen of this.pens) {
       pen.setProgressionLocked(lv < pen.requiredFarmLevel);
     }
@@ -2865,7 +2910,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         break;
     }
 
-    const totalGold = actualQty * unitPrice;
+    const salesUnit = this.findActiveSalesUnit('retail_sales');
+    const saleMultiplier = this.getSalesPriceMultiplier(salesUnit);
+    const totalGold = Math.round(actualQty * unitPrice * saleMultiplier);
+    this.recordSalesTransaction(salesUnit, totalGold);
     this.gold += totalGold;
     this.recordFinance(
       'income',
@@ -3193,7 +3241,36 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public isFishBoatLoadingAtPier(): boolean {
-    return this.fishBoat.state === 'LOADING_FISH';
+    return this.isFishBoatAvailable() && this.fishBoat.state === 'LOADING_FISH';
+  }
+
+  public treatFishPond(pond: FishPond): boolean {
+    if (!pond.hasDisease) return false;
+    if (this.fishMedicineBottles <= 0) {
+      const buyer = this.farmers.find(
+        (f) => f.profession === 'buyer' && !f.isOnStrike && !f.isDismissing(),
+      );
+      if (!buyer) return false;
+      const unitCost = getBuyerProcurementPrice(SUPPLY_PRICES.fishMedicine, buyer.level);
+      if (this.gold < unitCost) return false;
+      this.gold -= unitCost;
+      this.fishMedicineBottles += 1;
+      buyer.gainWorkXp(1, this);
+      this.recordFinance(
+        'expense',
+        'supplies_livestock',
+        'Thu mua thuốc chữa bệnh cá',
+        unitCost,
+        `Nhân viên Thu mua đặt 1 lọ thuốc cá (${unitCost}V)`,
+      );
+    }
+    this.fishMedicineBottles -= 1;
+    pond.treatDisease();
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitExpansion();
+    this.emitInspector();
+    return true;
   }
 
   public getFishBoatNeededSpecies(): { pangasius: number; carp: number } {
@@ -3313,7 +3390,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         : this.farmers.find(
             (f) => f.profession === 'wholesale_sales' && !f.isOnStrike && !f.isDismissing(),
           ) ?? null;
-      const negotiationBonus = salesUnit?.salesNegotiationBonusPct ?? 0;
+      const levelBonus = 1 + Math.max(0, (salesUnit?.level ?? 1) - 1) * 0.05;
+      const saleMultiplier = this.getSalesPriceMultiplier(salesUnit);
 
       for (const req of contract.requirements) {
         const needed = Math.max(0, req.required - req.delivered);
@@ -3328,7 +3406,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         deliverySalesUnit ??= salesUnit;
         req.delivered += take;
         const unitPrice = this.getSeafoodWholesalePrice(req.item as FishSpecies);
-        const itemGold = Math.round(take * unitPrice * (1 + negotiationBonus));
+        const itemGold = Math.round(take * unitPrice * saleMultiplier);
         totalGold += itemGold;
         contract.deliveredValueGold = (contract.deliveredValueGold ?? 0) + itemGold;
       }
@@ -3346,7 +3424,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             ? Math.round((contract.deliveredValueGold ?? 0) * contract.largeLotBonusRate)
             : 0;
         const contractBonus =
-          Math.round(contract.bonusGold * salesVipFactor * farmVipFactor) + largeLotBonus;
+          Math.round(contract.bonusGold * salesVipFactor * farmVipFactor * levelBonus) +
+          Math.round(largeLotBonus * levelBonus);
         totalBonusGold += contractBonus;
         this.recordFinance(
           'income',
@@ -3360,14 +3439,19 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       }
     }
 
-    // Any remaining live fish aboard gets sold directly to Seafood Processing Plant at +25% wholesale
+    // Any remaining live fish aboard is sold at the configured plant price.
     let surplusGold = 0;
     for (const sp of ['pangasius', 'carp'] as FishSpecies[]) {
       const qty = sp === 'carp' ? boat.cargoCarp : boat.cargoPangasius;
       if (qty <= 0) continue;
       if (sp === 'carp') boat.cargoCarp = 0;
       else boat.cargoPangasius = 0;
-      surplusGold += qty * this.getSeafoodWholesalePrice(sp);
+      const salesUnit =
+        deliverySalesUnit ?? this.findActiveSalesUnit('wholesale_sales');
+      deliverySalesUnit ??= salesUnit;
+      surplusGold += Math.round(
+        qty * this.getSeafoodWholesalePrice(sp) * this.getSalesPriceMultiplier(salesUnit),
+      );
       soldNotes.push(`${qty} ${FISH_CONFIG[sp].label}`);
     }
     if (surplusGold > 0 && totalBatchFish >= SEAFOOD_LARGE_LOT_MIN_QTY) {
@@ -3393,8 +3477,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         'Bán sỉ Nhà Máy Thủy Sản (Đường thủy)',
         totalGold,
         soldNotes.length > 0
-          ? `Tàu xuất bến giao ${soldNotes.join(', ')} (+25%)`
-          : 'Tàu Chở Cá giao hợp đồng Thủy Sản (+25%)',
+          ? `Tàu xuất bến giao ${soldNotes.join(', ')}`
+          : 'Tàu Chở Cá giao hợp đồng Thủy Sản',
       );
     }
     if (totalBonusGold > 0) {
@@ -3424,6 +3508,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.spawnFloatingText(
         this.fishBoat.group.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
         `Tàu Chở Cá mở khóa ở Trang trại Lv.${FISH_POND_REQUIRED_LEVEL}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (!this.isFishBoatAvailable()) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.fishBoat.group.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        'Hãy thuê hoặc mua Tàu Chở Cá tại Bến Cảng Thủy Sản!',
         'warn',
       );
       return false;
@@ -3498,6 +3591,60 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       'water',
     );
     this.emitResources();
+    this.emitFishBoat();
+    return true;
+  }
+
+  public acquireFishBoat(mode: 'rent' | 'buy'): boolean {
+    if (this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL || this.isFishBoatAvailable()) return false;
+    const rawCost = mode === 'rent' ? FISH_BOAT_RENT_DAILY : FISH_BOAT_BUY_PRICE;
+    const cost = Math.round(rawCost * (mode === 'rent' ? 1 - this.getActiveAccountantDiscount() : 1));
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.fishBoat.group.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        `Cần ${cost.toLocaleString()} Vàng để ${mode === 'rent' ? 'thuê' : 'mua'} tàu!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cost;
+    this.fishBoatRented = mode === 'rent';
+    this.fishBoatOwned = mode === 'buy';
+    this.fishBoatFreeRentalThroughDay = 0;
+    this.fishBoat.group.visible = true;
+    this.recordFinance(
+      'expense',
+      mode === 'rent' ? 'vehicle_rent' : 'supplies_livestock',
+      mode === 'rent' ? 'Thuê tàu chở cá' : 'Mua tàu chở cá',
+      cost,
+      `${mode === 'rent' ? 'Thuê' : 'Mua'} Tàu Chở Cá sức chứa ${this.fishBoat.capacity} con${mode === 'rent' ? ` (${FISH_BOAT_RENT_DAILY}V/ngày)` : ''}`,
+    );
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    this.emitFinance();
+    this.emitFishBoat();
+    return true;
+  }
+
+  public returnRentedFishBoat(): boolean {
+    if (!this.fishBoatRented || this.fishBoat.state !== 'MOORED' || this.fishBoat.getTotalCargo() > 0) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.fishBoat.group.position.clone().add(new THREE.Vector3(0, 3.0, 0)),
+        'Chỉ trả tàu thuê khi tàu neo bến và khoang đã trống.',
+        'warn',
+      );
+      return false;
+    }
+    this.fishBoatRented = false;
+    this.fishBoatFreeRentalThroughDay = 0;
+    this.fishBoat.group.visible = this.fishBoatOwned;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
     this.emitFishBoat();
     return true;
   }
@@ -3694,12 +3841,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     ).length;
     const tillers = unlockedPlots >= 6 && currentTillers < 1 ? 1 : 0;
 
-    const discount = 1 - BUYER_WHOLESALE_DISCOUNT;
+    const buyerLevel =
+      this.farmers.find(
+        (farmer) => farmer.profession === 'buyer' && !farmer.isOnStrike && !farmer.isDismissing(),
+      )?.level ?? 1;
     const totalCost =
-      wateringCans * Math.round(SUPPLY_PRICES.wateringCan * discount) +
-      pondCleanTools * Math.round(SUPPLY_PRICES.pondCleanTool * discount) +
-      wheelbarrows * Math.round(SUPPLY_PRICES.wheelbarrow * discount) +
-      tillers * Math.round(SUPPLY_PRICES.tiller * discount);
+      wateringCans * getBuyerProcurementPrice(SUPPLY_PRICES.wateringCan, buyerLevel) +
+      pondCleanTools * getBuyerProcurementPrice(SUPPLY_PRICES.pondCleanTool, buyerLevel) +
+      wheelbarrows * getBuyerProcurementPrice(SUPPLY_PRICES.wheelbarrow, buyerLevel) +
+      tillers * getBuyerProcurementPrice(SUPPLY_PRICES.tiller, buyerLevel);
 
     return { wateringCans, pondCleanTools, wheelbarrows, tillers, totalCost };
   }
@@ -3713,11 +3863,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     let cleanTools = shortages.pondCleanTools;
     let wbs = shortages.wheelbarrows;
     let tillers = shortages.tillers;
-    const discount = 1 - BUYER_WHOLESALE_DISCOUNT;
-    const canP = Math.round(SUPPLY_PRICES.wateringCan * discount);
-    const cleanP = Math.round(SUPPLY_PRICES.pondCleanTool * discount);
-    const wbP = Math.round(SUPPLY_PRICES.wheelbarrow * discount);
-    const tillerP = Math.round(SUPPLY_PRICES.tiller * discount);
+    const canP = getBuyerProcurementPrice(SUPPLY_PRICES.wateringCan, buyer.level);
+    const cleanP = getBuyerProcurementPrice(SUPPLY_PRICES.pondCleanTool, buyer.level);
+    const wbP = getBuyerProcurementPrice(SUPPLY_PRICES.wheelbarrow, buyer.level);
+    const tillerP = getBuyerProcurementPrice(SUPPLY_PRICES.tiller, buyer.level);
 
     const calc = () => cans * canP + cleanTools * cleanP + wbs * wbP + tillers * tillerP;
     while (calc() > budget) {
@@ -3761,7 +3910,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       'supplies_livestock',
       'Thu mua công cụ (NV Thu Mua)',
       totalCost,
-      `${buyer.name} mua bổ sung ${parts.join(', ')} (-20%)`,
+      `${buyer.name} mua bổ sung ${parts.join(', ')} (-${Math.round(getBuyerDiscountRate(buyer.level) * 100)}%)`,
     );
     this.audio.playCoin();
     this.spawnFloatingText(
@@ -3793,7 +3942,6 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const activePens = this.pens.filter((p) => !p.progressionLocked && !p.bankLocked && p.animalCount > 0);
     const activeFishPonds = this.fishPonds.filter((p) => p.isDug && !p.progressionLocked);
     const pending = this.serviceTruck.getPendingTotals();
-    const discount = 1 - BUYER_WHOLESALE_DISCOUNT;
 
     const reqSeedByCrop: Record<CropType, number> = {
       wheat: 0,
@@ -3824,7 +3972,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     ) => {
       const buyQty = Math.max(0, requiredQty - inStockQty);
       if (buyQty <= 0) return;
-      const unitPriceWholesale = Math.round(unitPriceOriginal * discount);
+      const unitPriceWholesale = getBuyerProcurementPrice(unitPriceOriginal, buyer.level);
       items.push({
         key,
         label,
@@ -3930,7 +4078,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       items,
       totalOriginalCost,
       totalWholesaleCost,
-      discountPct: Math.round(BUYER_WHOLESALE_DISCOUNT * 100),
+      discountPct: Math.round(getBuyerDiscountRate(buyer.level) * 100),
       activePlotsCount: activePlots.length,
       activePensCount: activePens.length,
       activeFishPondsCount: activeFishPonds.length,
@@ -3939,7 +4087,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.audio.playSelect();
     this.spawnFloatingText(
       this.office.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
-      `${buyer.name} lập Đề xuất Thu mua Ngày ${this.gameDay} (-20%)!`,
+      `${buyer.name} lập Đề xuất Thu mua Ngày ${this.gameDay} (-${this.buyerProposal.discountPct}%)!`,
       'gold',
     );
   }
@@ -4033,7 +4181,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.recordFinance(
       'expense',
       'supplies_livestock',
-      'Thu mua đầu ngày (-20% sỉ)',
+      `Thu mua đầu ngày (-${prop.discountPct}% sỉ)`,
       totalCost,
       `${buyer.name} duyệt chi Ngày ${prop.day}: ${orderedItems} vật tư`,
     );
@@ -4558,7 +4706,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const maxFish = pond.getMaxFish();
 
     const cfg = FISH_CONFIG[pond.species];
-    const unitCost = Math.round(cfg.fryCost * 0.8);
+    const unitCost = getWholesalePrice(cfg.fryCost);
     const totalCost = unitCost * maxFish;
     const proposal: FishFryProposal = {
       id: `fish-prop-${this.nextFishProposalSeq++}`,
@@ -4591,7 +4739,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     if (pond && pond.fishCount === 0 && pond.pondStage === 'ready_to_stock') {
       pond.setSpecies(species);
     }
-    const unitCost = Math.round(FISH_CONFIG[species].fryCost * 0.8);
+    const unitCost = getWholesalePrice(FISH_CONFIG[species].fryCost);
     proposal.species = species;
     proposal.unitCost = unitCost;
     proposal.totalCost = unitCost * proposal.quantity;
@@ -4974,12 +5122,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const currentWb = this.vehicles.filter((v) => v.type === 'wheelbarrow').length;
     let wb = Math.max(0, Math.min(wheelbarrows, 5 - currentWb));
 
-    const wPrice = Math.round(CROP_CONFIG.wheat.seedCost * 0.8);
-    const cPrice = Math.round(CROP_CONFIG.corn.seedCost * 0.8);
-    const fPrice = Math.round(SUPPLY_PRICES.fertilizer * 0.8);
-    const canPrice = Math.round(SUPPLY_PRICES.wateringCan * 0.8);
-    const fishFeedPrice = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
-    const specialFishFeedPrice = Math.round(SUPPLY_PRICES.specialFishFeed * 0.8);
+    const wPrice = getWholesalePrice(CROP_CONFIG.wheat.seedCost);
+    const cPrice = getWholesalePrice(CROP_CONFIG.corn.seedCost);
+    const fPrice = getWholesalePrice(SUPPLY_PRICES.fertilizer);
+    const canPrice = getWholesalePrice(SUPPLY_PRICES.wateringCan);
+    const fishFeedPrice = getWholesalePrice(SUPPLY_PRICES.fishFeed);
+    const specialFishFeedPrice = getWholesalePrice(SUPPLY_PRICES.specialFishFeed);
 
     const calcCost = () =>
       w * wPrice +
@@ -4988,7 +5136,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       can * canPrice +
       fishFeed * fishFeedPrice +
       specialFishFeed * specialFishFeedPrice +
-      Math.round(6.4 * straw) +
+      getWholesalePrice(SUPPLY_PRICES.straw) * straw +
       wb * SUPPLY_PRICES.wheelbarrow;
 
     while (calcCost() > budget) {
@@ -5486,8 +5634,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return bundle;
   }
 
-  private recordSalesTransaction(salesUnit: Farmer | null, revenue: number, vipBonus = false): number {
+  private recordSalesTransaction(salesUnit: Farmer | null, revenue: number): number {
     if (!salesUnit || revenue <= 0) return 0;
+    salesUnit.gainWorkXp(Math.max(1, Math.floor(revenue / 250)), this);
     const previousLevel = salesUnit.salesLevel;
     salesUnit.totalSalesRevenue += revenue;
     const commission = Math.max(1, Math.round(revenue * SALES_COMMISSION_RATE));
@@ -5503,6 +5652,25 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return commission;
   }
 
+  private findActiveSalesUnit(
+    profession: 'retail_sales' | 'wholesale_sales',
+  ): Farmer | null {
+    return (
+      this.farmers.find(
+        (farmer) =>
+          farmer.profession === profession && !farmer.isOnStrike && !farmer.isDismissing(),
+      ) ?? null
+    );
+  }
+
+  private getSalesPriceMultiplier(salesUnit: Farmer | null): number {
+    if (!salesUnit) return 1;
+    return (
+      (1 + Math.max(0, salesUnit.level - 1) * 0.05) *
+      (1 + salesUnit.salesNegotiationBonusPct)
+    );
+  }
+
   public sellSalesBundleAtMarket(
     bundle: Partial<Record<MarketSellItemKey, number>>,
     salesUnit: Farmer,
@@ -5511,12 +5679,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     let itemCount = 0;
     const notes: string[] = [];
     const negotiationBonus = salesUnit.salesNegotiationBonusPct;
+    const levelBonus = 1 + Math.max(0, salesUnit.level - 1) * 0.05;
 
     for (const [k, rawQty] of Object.entries(bundle) as Array<[MarketSellItemKey, number]>) {
       const qty = Math.max(0, Math.floor(rawQty ?? 0));
       if (qty <= 0) continue;
       const meta = this.getMarketItemMeta(k);
-      totalGold += Math.round(qty * meta.unitPrice * (1 + negotiationBonus));
+      totalGold += Math.round(qty * meta.unitPrice * (1 + negotiationBonus) * levelBonus);
       itemCount += qty;
       notes.push(`${qty} ${meta.label}`);
     }
@@ -5526,6 +5695,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       salesUnit.totalSalesRevenue += totalGold;
       const commission = Math.max(1, Math.round(totalGold * SALES_COMMISSION_RATE));
       salesUnit.salesCommissionAccrued += commission;
+      salesUnit.gainWorkXp(Math.max(1, Math.floor(totalGold / 250)), this);
       if (salesUnit.salesLevel !== previousLevel) {
         salesUnit.refreshLevelBadge();
         this.spawnFloatingText(
@@ -5564,7 +5734,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public getSeafoodWholesalePrice(species: FishSpecies): number {
-    return Math.round(FISH_CONFIG[species].marketPrice * SEAFOOD_WHOLESALE_MULTIPLIER);
+    return FISH_CONFIG[species].seafoodPlantPrice;
   }
 
   private createSeafoodContractTemplates(day: number): SupermarketContract[] {
@@ -6044,6 +6214,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     const isSeafood = contract.targetArea === 'seafood_plant';
     if (isSeafood) {
+      if (!this.isFishBoatAvailable()) {
+        return { status: 'coordinating', contractCode: contract.code };
+      }
       let remP = 0;
       let remC = 0;
       for (const req of contract.requirements) {
@@ -6235,7 +6408,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         if (!freeDriver) return null;
         const fitTier: TruckTier =
           TRUCK_TIER_ORDER.find((tier) => TRUCK_TIER_CONFIG[tier].capacity >= needQty) ?? 'mega';
-        const discount = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+        const discount = 1 - this.getActiveAccountantDiscount();
         const rentCost = Math.round(TRUCK_TIER_CONFIG[fitTier].rentDaily * discount);
         if (this.gold - rentCost < 200) return null;
 
@@ -6881,6 +7054,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     const completedCount = this.fulfillContractsFromTruck(truck);
     const remaining = truck.unloadAllTruckCargo();
+    const salesUnit = this.findActiveSalesUnit('wholesale_sales');
+    const saleMultiplier = this.getSalesPriceMultiplier(salesUnit);
     let wholesaleGold = 0;
     const parts: string[] = [];
     for (const def of TRUCK_CARGO_ITEMS) {
@@ -6892,11 +7067,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       } else if (area === 'fine_dining' || area === 'grand_hotel') {
         unitPrice = Math.max(def.supermarketPrice, def.marketPrice);
       }
-      wholesaleGold += q * unitPrice;
+      wholesaleGold += Math.round(q * unitPrice * saleMultiplier);
       parts.push(`${q} ${def.label}`);
     }
 
     if (wholesaleGold > 0) {
+      this.recordSalesTransaction(salesUnit, wholesaleGold);
       this.gold += wholesaleGold;
       this.recordFinance(
         'income',
@@ -7548,6 +7724,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         ? this.farmers.find((f) => f.id === contract.acceptedBySalesId) ?? null
         : null;
       const negotiationBonus = salesUnit?.salesNegotiationBonusPct ?? 0;
+      const levelBonus = 1 + Math.max(0, (salesUnit?.level ?? 1) - 1) * 0.05;
       const isSeafood = contract.targetArea === 'seafood_plant';
       for (const req of contract.requirements) {
         const needed = req.required - req.delivered;
@@ -7567,7 +7744,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             : contract.isVip
               ? (def?.marketPrice ?? 20)
               : (def?.supermarketPrice ?? 20);
-          const itemGold = Math.round(take * unitPrice * (1 + negotiationBonus));
+          const itemGold = Math.round(take * unitPrice * (1 + negotiationBonus) * levelBonus);
           totalDeliveredGold += itemGold;
           if (isSeafood) {
             contract.deliveredValueGold = (contract.deliveredValueGold ?? 0) + itemGold;
@@ -7632,7 +7809,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             : 'Bán sỉ & Hợp đồng Siêu Thị',
         totalDeliveredGold,
         deliveredSeafoodGoods
-          ? 'Giao cá sỉ Nhà Máy Thủy Sản (+25%)'
+          ? 'Giao cá sỉ Nhà Máy Thủy Sản'
           : 'Giao hàng theo hợp đồng B2B (+30%)',
       );
     }
@@ -7674,7 +7851,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const sold = truck.unloadTruckItem(species, qty);
     if (sold <= 0) return false;
     const unitPrice = this.getSeafoodWholesalePrice(species);
-    const revenue = sold * unitPrice;
+    const salesUnit = this.findActiveSalesUnit('wholesale_sales');
+    const revenue = Math.round(sold * unitPrice * this.getSalesPriceMultiplier(salesUnit));
+    this.recordSalesTransaction(salesUnit, revenue);
     this.gold += revenue;
     const label = FISH_CONFIG[species].label;
     this.recordFinance(
@@ -7682,7 +7861,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       'supermarket_wholesale',
       'Bán sỉ Nhà Máy Thủy Sản',
       revenue,
-      `Bán sỉ ${sold} ${label} (${unitPrice}V/con · +25%)`,
+      `Bán sỉ ${sold} ${label} (${unitPrice}V/con giá cơ bản)`,
     );
     this.seafoodPlant.triggerPulse();
     this.audio.playCoin();
@@ -7704,6 +7883,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       return false;
     }
     this.fulfillContractsFromTruck(truck);
+    const salesUnit = this.findActiveSalesUnit('wholesale_sales');
+    const saleMultiplier = this.getSalesPriceMultiplier(salesUnit);
     let totalGold = 0;
     const parts: string[] = [];
     for (const sp of ['pangasius', 'carp'] as FishSpecies[]) {
@@ -7711,12 +7892,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       if (q > 0) {
         const sold = truck.unloadTruckItem(sp, q);
         if (sold > 0) {
-          totalGold += sold * this.getSeafoodWholesalePrice(sp);
+          totalGold += Math.round(sold * this.getSeafoodWholesalePrice(sp) * saleMultiplier);
           parts.push(`${sold} ${FISH_CONFIG[sp].label}`);
         }
       }
     }
     if (totalGold > 0) {
+      this.recordSalesTransaction(salesUnit, totalGold);
       this.gold += totalGold;
       this.recordFinance(
         'income',
@@ -7750,7 +7932,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     if (sold <= 0) return false;
     const def = TRUCK_CARGO_ITEMS.find((d) => d.key === item);
     const unitPrice = def?.supermarketPrice ?? 20;
-    const revenue = sold * unitPrice;
+    const salesUnit = this.findActiveSalesUnit('wholesale_sales');
+    const revenue = Math.round(sold * unitPrice * this.getSalesPriceMultiplier(salesUnit));
+    this.recordSalesTransaction(salesUnit, revenue);
     this.gold += revenue;
     this.recordFinance(
       'income',
@@ -7817,6 +8001,20 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   public hasActiveAccountant(): boolean {
     return this.farmers.some((f) => f.profession === 'accountant' && !f.isOnStrike);
+  }
+
+  private getActiveAccountantDiscount(): number {
+    const accountant = this.farmers.find(
+      (f) => f.profession === 'accountant' && !f.isOnStrike && !f.isDismissing(),
+    );
+    return accountant ? ACCOUNTANT_DISCOUNT_RATE : 0;
+  }
+
+  private getActiveAccountantPayrollDiscount(): number {
+    const accountant = this.farmers.find(
+      (f) => f.profession === 'accountant' && !f.isOnStrike && !f.isDismissing(),
+    );
+    return accountant ? getAccountantLevelDiscount(accountant.level) : 0;
   }
 
   public openShop(shop: ServiceModalType): void {
@@ -7998,7 +8196,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       );
       return false;
     }
-    const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const factor = 1 - this.getActiveAccountantDiscount();
     const cost = Math.round(proc.dailyRent * factor);
     if (this.gold < cost) {
       this.audio.playWarn();
@@ -8638,7 +8836,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
               ? SUPPLY_PRICES.wheelbarrow
               : SUPPLY_PRICES.wheelbarrowRentDaily;
     const discount =
-      mode === 'rent' && this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+      mode === 'rent' ? 1 - this.getActiveAccountantDiscount() : 1;
     const upfrontCost = Math.round(rawCost * discount);
     const dailyRent =
       mode === 'rent'
@@ -8775,7 +8973,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     let proratedFee = 0;
     if (vehicle.rentedAtDay < this.gameDay && vehicle.dailyRent > 0) {
       const ratio = THREE.MathUtils.clamp(this.dayElapsed / DAY_DURATION, 0.1, 1);
-      const discount = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+      const discount = 1 - this.getActiveAccountantDiscount();
       proratedFee = Math.min(this.gold, Math.round(vehicle.dailyRent * discount * ratio));
       if (proratedFee > 0) {
         this.gold -= proratedFee;
@@ -8873,6 +9071,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.fishPonds,
       FISH_LOT_RENT_DAILY,
       FISH_LOT_BUY_PRICE,
+      AQUACULTURE_LOT_PRICE_GROWTH,
     );
     return {
       id: pond.id,
@@ -8896,6 +9095,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       fishCount: pond.fishCount,
       stockedCount: pond.stockedCount,
       specialFeedActive: pond.specialFeedActive,
+      hasDisease: pond.hasDisease,
+      diseaseHarvestPenalty: pond.diseaseHarvestPenalty,
       maxFish: pond.getMaxFish(),
       needsFeed: pond.needsFeed,
       readyToHarvest: pond.readyToHarvest,
@@ -8976,7 +9177,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       return false;
     }
 
-    const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const factor = 1 - this.getActiveAccountantDiscount();
     const rentPrice = this.getPlotRentPrice();
     const cost = Math.round(rentPrice * factor);
     if (this.gold < cost) {
@@ -9093,7 +9294,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const lot = this.livestockLots.find((l) => l.id === lotId);
     if (!lot || lot.status !== 'locked') return false;
 
-    const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const factor = 1 - this.getActiveAccountantDiscount();
     const index = this.livestockLots.indexOf(lot);
     const prices = this.getLotPrices(
       index,
@@ -9364,12 +9565,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       return false;
     }
 
-    const factor = this.hasActiveAccountant() ? 1 - ACCOUNTANT_DISCOUNT_RATE : 1;
+    const factor = 1 - this.getActiveAccountantDiscount();
     const currentPrices = this.getLotPrices(
       this.fishPonds.indexOf(pond),
       this.fishPonds,
       FISH_LOT_RENT_DAILY,
       FISH_LOT_BUY_PRICE,
+      AQUACULTURE_LOT_PRICE_GROWTH,
     );
     const cost = Math.round(currentPrices.rentDaily * factor);
     if (this.gold < cost) {
@@ -9424,6 +9626,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.fishPonds,
       FISH_LOT_RENT_DAILY,
       FISH_LOT_BUY_PRICE,
+      AQUACULTURE_LOT_PRICE_GROWTH,
     );
     const cost = currentPrices.buyPrice;
     if (this.gold < cost) {
@@ -9716,7 +9919,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
     const qty = Math.min(requestedQty, capInfo.totalCapacity);
     const cfg = FISH_CONFIG[species];
-    const unitCost = Math.round(cfg.fryCost * 0.8);
+    const unitCost = getWholesalePrice(cfg.fryCost);
     const totalCost = unitCost * qty;
     if (this.gold < totalCost) {
       this.audio.playWarn();
@@ -9775,7 +9978,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const qty = Math.floor(quantity);
     if (qty <= 0) return false;
     const unit = wholesale
-      ? Math.round(SUPPLY_PRICES.fishFeed * 0.8)
+      ? getWholesalePrice(SUPPLY_PRICES.fishFeed)
       : SUPPLY_PRICES.fishFeed;
     const cost = Math.round(unit * qty);
     const anchor = wholesale ? this.agriCenter : this.market;
@@ -9828,7 +10031,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const qty = Math.floor(quantity);
     if (qty <= 0) return false;
     const unit = wholesale
-      ? Math.round(SUPPLY_PRICES.specialFishFeed * 0.8)
+      ? getWholesalePrice(SUPPLY_PRICES.specialFishFeed)
       : SUPPLY_PRICES.specialFishFeed;
     const cost = Math.round(unit * qty);
     const anchor = wholesale ? this.agriCenter : this.market;
@@ -9871,6 +10074,39 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         'water',
       );
     }
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.emitResources();
+    return true;
+  }
+
+  public buyFishMedicine(quantity = 1, wholesale = false): boolean {
+    const requestedQty = Math.floor(quantity);
+    if (requestedQty <= 0 || this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) return false;
+    const qty = Math.min(requestedQty, 50 - this.fishMedicineBottles);
+    if (qty <= 0) return false;
+    const unitCost = wholesale
+      ? getWholesalePrice(SUPPLY_PRICES.fishMedicine)
+      : SUPPLY_PRICES.fishMedicine;
+    const totalCost = unitCost * qty;
+    if (this.gold < totalCost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.agriCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Không đủ vàng mua thuốc chữa bệnh cá!',
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= totalCost;
+    this.fishMedicineBottles += qty;
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      wholesale ? 'Mua sỉ thuốc chữa bệnh cá' : 'Mua thuốc chữa bệnh cá',
+      totalCost,
+      `+${qty} lọ thuốc chữa bệnh cá vào Nhà Kho Thủy Sản`,
+    );
     this.skipSaveOnUnload = false;
     this.audio.playCoin();
     this.emitResources();
@@ -9998,7 +10234,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         parts.push(`+${res.stocked} Cá Tra giống thả ao`);
       }
       if (res.unplaced > 0) {
-        fryRefundGold += Math.round(FISH_CONFIG.pangasius.fryCost * 0.8) * res.unplaced;
+        fryRefundGold += getWholesalePrice(FISH_CONFIG.pangasius.fryCost) * res.unplaced;
       }
     }
     if (order.carpFry) {
@@ -10007,7 +10243,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         parts.push(`+${res.stocked} Cá Chép giống thả ao`);
       }
       if (res.unplaced > 0) {
-        fryRefundGold += Math.round(FISH_CONFIG.carp.fryCost * 0.8) * res.unplaced;
+        fryRefundGold += getWholesalePrice(FISH_CONFIG.carp.fryCost) * res.unplaced;
       }
     }
     if (fryRefundGold > 0) {
@@ -10082,19 +10318,19 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
 
     const totalCost =
-      (clean.wheatSeeds ?? 0) * Math.round(CROP_CONFIG.wheat.seedCost * 0.8) +
-      (clean.cornSeeds ?? 0) * Math.round(CROP_CONFIG.corn.seedCost * 0.8) +
-      (clean.carrotSeeds ?? 0) * Math.round(CROP_CONFIG.carrot.seedCost * 0.8) +
-      (clean.tomatoSeeds ?? 0) * Math.round(CROP_CONFIG.tomato.seedCost * 0.8) +
-      (clean.potatoSeeds ?? 0) * Math.round(CROP_CONFIG.potato.seedCost * 0.8) +
-      (clean.fertilizerBags ?? 0) * Math.round(SUPPLY_PRICES.fertilizer * 0.8) +
-      (clean.wateringCans ?? 0) * Math.round(SUPPLY_PRICES.wateringCan * 0.8) +
-      (clean.pondCleanTools ?? 0) * Math.round(SUPPLY_PRICES.pondCleanTool * 0.8) +
-      (clean.fishFeedBags ?? 0) * Math.round(SUPPLY_PRICES.fishFeed * 0.8) +
-      (clean.specialFishFeedBags ?? 0) * Math.round(SUPPLY_PRICES.specialFishFeed * 0.8) +
-      Math.round(6.4 * (clean.strawStored ?? 0)) +
-      (clean.pangasiusFry ?? 0) * Math.round(FISH_CONFIG.pangasius.fryCost * 0.8) +
-      (clean.carpFry ?? 0) * Math.round(FISH_CONFIG.carp.fryCost * 0.8);
+      (clean.wheatSeeds ?? 0) * getWholesalePrice(CROP_CONFIG.wheat.seedCost) +
+      (clean.cornSeeds ?? 0) * getWholesalePrice(CROP_CONFIG.corn.seedCost) +
+      (clean.carrotSeeds ?? 0) * getWholesalePrice(CROP_CONFIG.carrot.seedCost) +
+      (clean.tomatoSeeds ?? 0) * getWholesalePrice(CROP_CONFIG.tomato.seedCost) +
+      (clean.potatoSeeds ?? 0) * getWholesalePrice(CROP_CONFIG.potato.seedCost) +
+      (clean.fertilizerBags ?? 0) * getWholesalePrice(SUPPLY_PRICES.fertilizer) +
+      (clean.wateringCans ?? 0) * getWholesalePrice(SUPPLY_PRICES.wateringCan) +
+      (clean.pondCleanTools ?? 0) * getWholesalePrice(SUPPLY_PRICES.pondCleanTool) +
+      (clean.fishFeedBags ?? 0) * getWholesalePrice(SUPPLY_PRICES.fishFeed) +
+      (clean.specialFishFeedBags ?? 0) * getWholesalePrice(SUPPLY_PRICES.specialFishFeed) +
+      getWholesalePrice(SUPPLY_PRICES.straw) * (clean.strawStored ?? 0) +
+      (clean.pangasiusFry ?? 0) * getWholesalePrice(FISH_CONFIG.pangasius.fryCost) +
+      (clean.carpFry ?? 0) * getWholesalePrice(FISH_CONFIG.carp.fryCost);
 
     if (this.gold < totalCost) {
       this.audio.playWarn();
@@ -10145,7 +10381,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       return false;
     }
     const baseUnit = CROP_CONFIG[cropType].seedCost;
-    const unitCost = wholesale ? Math.round(baseUnit * 0.8) : baseUnit;
+    const unitCost = wholesale ? getWholesalePrice(baseUnit) : baseUnit;
     const totalCost = unitCost * qty;
     const anchor = wholesale ? this.agriCenter : this.market;
 
@@ -10207,7 +10443,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public buyWateringCan(wholesale = false, quantity = 1): boolean {
-    const unitCost = wholesale ? Math.round(SUPPLY_PRICES.wateringCan * 0.8) : SUPPLY_PRICES.wateringCan;
+    const unitCost = wholesale
+      ? getWholesalePrice(SUPPLY_PRICES.wateringCan)
+      : SUPPLY_PRICES.wateringCan;
     const cost = unitCost * quantity;
     const anchor = wholesale ? this.agriCenter : this.market;
     if (this.gold < cost) {
@@ -10258,7 +10496,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   public buyPondCleanTool(wholesale = false, quantity = 1): boolean {
     const qty = Math.max(1, Math.floor(quantity));
     const unitCost = wholesale
-      ? Math.round(SUPPLY_PRICES.pondCleanTool * 0.8)
+      ? getWholesalePrice(SUPPLY_PRICES.pondCleanTool)
       : SUPPLY_PRICES.pondCleanTool;
     const cost = unitCost * qty;
     const anchor = wholesale ? this.agriCenter : this.market;
@@ -10308,7 +10546,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public buyFertilizer(quantity = 1, wholesale = false): boolean {
-    const unit = wholesale ? Math.round(SUPPLY_PRICES.fertilizer * 0.8) : SUPPLY_PRICES.fertilizer;
+    const unit = wholesale
+      ? getWholesalePrice(SUPPLY_PRICES.fertilizer)
+      : SUPPLY_PRICES.fertilizer;
     const cost = unit * quantity;
     const anchor = wholesale ? this.agriCenter : this.market;
     if (this.gold < cost) {
@@ -10427,7 +10667,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
 
     const unitCost =
-      source === 'agri_center' ? Math.round(cfg.animalPrice * 0.8) : cfg.animalPrice;
+      source === 'agri_center' ? getWholesalePrice(cfg.animalPrice) : cfg.animalPrice;
     const totalCost = unitCost * actualQty;
     if (this.gold < totalCost) {
       this.audio.playWarn();
@@ -10464,7 +10704,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public buyChickenFeed(quantity = 1, wholesale = false): boolean {
-    const unit = wholesale ? 9.6 : SUPPLY_PRICES.chickenFeed;
+    const unit = wholesale
+      ? getWholesalePrice(SUPPLY_PRICES.chickenFeed)
+      : SUPPLY_PRICES.chickenFeed;
     const cost = Math.round(unit * quantity);
     const anchor = wholesale ? this.agriCenter : this.market;
     if (this.gold < cost) {
@@ -10513,7 +10755,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public buyStraw(quantity = 1, wholesale = false): boolean {
-    const unit = wholesale ? 6.4 : SUPPLY_PRICES.straw;
+    const unit = wholesale ? getWholesalePrice(SUPPLY_PRICES.straw) : SUPPLY_PRICES.straw;
     const cost = Math.round(unit * quantity);
     const anchor = wholesale ? this.agriCenter : this.market;
     if (this.gold < cost) {
@@ -10564,7 +10806,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   // --- Veterinary Center Action ---
   public getVetFee(): number {
     return this.hasActiveAccountant()
-      ? Math.round(VET_BASE_FEE * (1 - ACCOUNTANT_DISCOUNT_RATE))
+      ? Math.round(VET_BASE_FEE * (1 - this.getActiveAccountantDiscount()))
       : VET_BASE_FEE;
   }
 
@@ -10751,13 +10993,26 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   private emitFishBoat(): void {
-    this.callbacks.onFishBoatChange?.(this.fishBoat.getSummary());
+    const summary = this.fishBoat.getSummary();
+    this.callbacks.onFishBoatChange?.({
+      ...summary,
+      statusText: this.isFishBoatAvailable()
+        ? summary.statusText
+        : 'Chưa có tàu — thuê hoặc mua tại Bến Cảng Thủy Sản',
+      isAvailable: this.isFishBoatAvailable(),
+      isOwned: this.fishBoatOwned,
+      isRented: this.fishBoatRented,
+    });
   }
 
-  // --- SaveManager v24 Integration ---
+  private isFishBoatAvailable(): boolean {
+    return this.fishBoatOwned || this.fishBoatRented;
+  }
+
+  // --- SaveManager v26 Integration ---
   public saveGame(): void {
     const payload: SavedGameState = {
-      version: 24,
+      version: 26,
       savedAt: Date.now(),
       farmXp: this.farmXp,
       farmExpKpiMilestone: this.farmExpKpiMilestone,
@@ -10780,6 +11035,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       chickenFeedBags: this.chickenFeedBags,
       fishFeedBags: this.fishFeedBags,
       specialFishFeedBags: this.specialFishFeedBags,
+      fishMedicineBottles: this.fishMedicineBottles,
       fishFryProposals: this.fishFryProposals.map((p) => ({ ...p })),
       buyerProposal: this.buyerProposal
         ? {
@@ -10900,7 +11156,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       })),
       nextContractSeq: this.nextContractSeq,
       serviceTruck: this.serviceTruck.serialize(),
-      fishBoat: this.fishBoat.serialize(),
+      fishBoat: {
+        ...this.fishBoat.serialize(),
+        isOwned: this.fishBoatOwned,
+        isRented: this.fishBoatRented,
+        freeRentalThroughDay: this.fishBoatFreeRentalThroughDay,
+        freeRentalGiftGranted: this.fishBoatFreeRentalGiftGranted,
+      },
+      fishBoatFreeRentalThroughDay: this.fishBoatFreeRentalThroughDay,
+      fishBoatFreeRentalGiftGranted: this.fishBoatFreeRentalGiftGranted,
     };
 
     if (this.saveManager.save(payload)) {
@@ -10931,6 +11195,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.chickenFeedBags = Math.max(0, Math.floor(data.chickenFeedBags ?? 0));
     this.fishFeedBags = Math.max(0, Math.floor(data.fishFeedBags ?? 0));
     this.specialFishFeedBags = Math.max(0, Math.floor(data.specialFishFeedBags ?? 0));
+    this.fishMedicineBottles = Math.max(0, Math.floor(data.fishMedicineBottles ?? 0));
     this.fishFryProposals = [];
     if (Array.isArray(data.fishFryProposals)) {
       for (const prop of data.fishFryProposals) {
@@ -11338,6 +11603,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     this.serviceTruck.restore(data.serviceTruck, this.navGrid);
     this.fishBoat.restore(data.fishBoat, this.navGrid);
+    this.fishBoatOwned = Boolean(data.fishBoat?.isOwned);
+    this.fishBoatRented = Boolean(data.fishBoat?.isRented);
+    this.fishBoatFreeRentalThroughDay = Math.max(
+      0,
+      Math.floor(data.fishBoatFreeRentalThroughDay ?? data.fishBoat?.freeRentalThroughDay ?? 0),
+    );
+    this.fishBoatFreeRentalGiftGranted = Boolean(
+      data.fishBoatFreeRentalGiftGranted ?? data.fishBoat?.freeRentalGiftGranted,
+    );
+    this.fishBoat.group.visible = this.isFishBoatAvailable();
     this.emitFishBoat();
 
     this.restArea.releaseAllSeats();
@@ -11570,6 +11845,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.chickenFeedBags = 0;
     this.fishFeedBags = 0;
     this.specialFishFeedBags = 0;
+    this.fishMedicineBottles = 0;
     this.fishFryProposals = [];
     this.nextFishProposalSeq = 1;
     this.buyerProposal = null;
@@ -11588,6 +11864,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.carpStored = 0;
     this.pangasiusFryStored = 0;
     this.carpFryStored = 0;
+    this.fishBoatOwned = false;
+    this.fishBoatRented = false;
+    this.fishBoatFreeRentalThroughDay = 0;
+    this.fishBoatFreeRentalGiftGranted = false;
     this.pendingNegotiateSeafoodContractId = null;
     this.reserveLimits = { ...DEFAULT_RESERVE_LIMITS };
     this.silentTruckIds.clear();
@@ -11826,6 +12106,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       chickenFeedBags: this.chickenFeedBags,
       fishFeedBags: this.fishFeedBags,
       specialFishFeedBags: this.specialFishFeedBags,
+      fishMedicineBottles: this.fishMedicineBottles,
       wheatStored: this.wheatStored,
       cornStored: this.cornStored,
       carrotStored: this.carrotStored,
@@ -12040,7 +12321,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     } else if (prof === 'porter') {
       assignmentText = 'Bến bốc hàng 3 làn & Xe tải dịch vụ';
     } else if (prof === 'buyer') {
-      assignmentText = 'Văn phòng & Trung tâm DV (Thu mua -20%)';
+      assignmentText = 'Văn phòng & Trung tâm DV (Thu mua -20% +2%/cấp)';
     } else if (prof === 'retail_sales') {
       assignmentText = 'Chợ Quê & Đơn hàng Khu Dân Cư';
     } else if (prof === 'wholesale_sales') {
@@ -13243,7 +13524,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.serviceTruck.update(simDelta, this.navGrid, (order) =>
         this.deliverServiceTruckCargo(order),
       );
-      this.fishBoat.update(simDelta, rawDelta, this);
+      if (this.isFishBoatAvailable()) this.fishBoat.update(simDelta, rawDelta, this);
       this.updateTruckLogisticsLoop(simDelta);
       this.boss.update(simDelta);
       this.veterinarian.updateWithWorld(simDelta, this);

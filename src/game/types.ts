@@ -40,6 +40,19 @@ export const MANAGER_KPI_BONUS_GOLD = 100;
 export const DRIVER_KPI_TRIPS_STEP = 10;
 export const DRIVER_KPI_BONUS_GOLD = 50;
 export const BUYER_WHOLESALE_DISCOUNT = 0.2;
+export function getWholesalePrice(price: number): number {
+  return Math.round(price * (1 - BUYER_WHOLESALE_DISCOUNT));
+}
+export function getBuyerDiscountRate(level: number): number {
+  return Math.min(
+    1,
+    BUYER_WHOLESALE_DISCOUNT + Math.max(0, Math.floor(level) - 1) * 0.02,
+  );
+}
+export function getBuyerProcurementPrice(price: number, level: number): number {
+  const discount = getBuyerDiscountRate(level);
+  return Math.round(price * (1 - discount));
+}
 export const MAX_TRUCKS = 5;
 export const DRIVER_MAX_CONSECUTIVE_TRIPS = 3;
 export const DRIVER_CANTEEN_EAT_DURATION = 30;
@@ -228,7 +241,6 @@ export interface SupermarketContract {
   targetArea?: 'supermarket' | 'fine_dining' | 'grand_hotel' | 'residential_area' | 'seafood_plant';
 }
 
-export const SEAFOOD_WHOLESALE_MULTIPLIER = 1.25;
 export const SEAFOOD_LARGE_LOT_BONUS = 0.15;
 export const SEAFOOD_LARGE_LOT_MIN_QTY = 25;
 
@@ -294,7 +306,8 @@ export const TOTAL_PLOT_SLOTS = 30;
 export const PLOT_RENT_DAILY = 25;
 export const PLOT_RENT_GROWTH_PER_LEVEL = 0.2;
 export const PLOT_BUY_PRICE = 1250; // Base price, dynamic price is 50x current rent
-export const LIVESTOCK_LOT_PRICE_GROWTH = 1.15;
+export const LIVESTOCK_LOT_PRICE_GROWTH = 1.1;
+export const AQUACULTURE_LOT_PRICE_GROWTH = 1.1;
 
 export const PLANT_RENT_DAILY: Record<ProcessingLineType, number> = {
   windmill: 40,
@@ -303,8 +316,8 @@ export const PLANT_RENT_DAILY: Record<ProcessingLineType, number> = {
 };
 
 export const TOTAL_LIVESTOCK_LOTS = 10;
-export const LIVESTOCK_LOT_RENT_DAILY = 80;
-export const LIVESTOCK_LOT_BUY_PRICE = 4000;
+export const LIVESTOCK_LOT_RENT_DAILY = 45;
+export const LIVESTOCK_LOT_BUY_PRICE = 2250;
 export const PEN_BUILD_COST: Record<PenType, number> = {
   chicken_coop: 150,
   cow_barn: 300,
@@ -329,13 +342,16 @@ export type PondStage =
   | 'ready_to_stock'
   | 'waiting_for_stock'
   | 'growing'
+  | 'diseased'
   | 'ready_to_harvest';
 export type FishPondLevel = 1 | 2 | 3 | 4 | 5;
 export const FISH_POND_REQUIRED_LEVEL = 6;
 export const TOTAL_FISH_POND_LOTS = 10;
-export const FISH_LOT_RENT_DAILY = 150;
-export const FISH_LOT_BUY_PRICE = 7500;
+export const FISH_LOT_RENT_DAILY = 80;
+export const FISH_LOT_BUY_PRICE = 4000;
 export const FISH_BOAT_CAPACITY = 80;
+export const FISH_BOAT_RENT_DAILY = 100;
+export const FISH_BOAT_BUY_PRICE = 2000;
 export const FISH_POND_DIG_COST = 400;
 export const FISH_POND_MAX_LEVEL: FishPondLevel = 5;
 export const FISH_POND_UPGRADE_CONFIG: Record<
@@ -365,23 +381,26 @@ export const FISH_CONFIG: Record<
     growDuration: number;
     marketPrice: number;
     supermarketPrice: number;
+    seafoodPlantPrice: number;
     expPerFish: number;
   }
 > = {
   pangasius: {
     label: 'Cá Tra',
-    fryCost: 45,
+    fryCost: 25,
     growDuration: 240,
     marketPrice: 95,
     supermarketPrice: Math.round(95 * 1.3),
+    seafoodPlantPrice: 135,
     expPerFish: 12,
   },
   carp: {
     label: 'Cá Chép',
-    fryCost: 65,
+    fryCost: 40,
     growDuration: 240,
     marketPrice: 140,
     supermarketPrice: Math.round(140 * 1.3),
+    seafoodPlantPrice: 195,
     expPerFish: 12,
   },
 };
@@ -519,7 +538,7 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 70,
     dailyWage: 28,
     hatDesc: 'Đeo kính · Áo vest xám',
-    roleDesc: 'Giảm 15% lương & chi phí vận hành, giảm lãi Ngân hàng 7%, mở Sổ Thu - Chi',
+    roleDesc: 'Giảm 15% chi phí vận hành; hiệu quả giảm quỹ lương tăng từ 15% đến 23% theo cấp, giảm lãi Ngân hàng 7%, mở Sổ Thu - Chi',
   },
   manager: {
     label: 'Quản lý trang trại',
@@ -533,7 +552,7 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 120,
     dailyWage: 30,
     hatDesc: 'Mũ lưỡi trai tím/vàng · Áo tím',
-    roleDesc: 'Kiểm tra công cụ thiếu (bình tưới, dụng cụ vệ sinh ao, xe/máy) & lập Bảng Đề Xuất Thu Mua đầu ngày (-20% giá sỉ, Lv.4+) · Tối đa 1 người',
+    roleDesc: 'Kiểm tra công cụ thiếu (bình tưới, dụng cụ vệ sinh ao, xe/máy) & lập Bảng Đề Xuất Thu Mua đầu ngày (giảm từ 20% đến 28% theo cấp, Lv.4+) · Tối đa 1 người',
   },
   retail_sales: {
     label: 'Nhân viên bán lẻ',
@@ -544,7 +563,7 @@ export const PROFESSION_CONFIG: Record<
   },
   wholesale_sales: {
     label: 'Nhân viên bán sỉ',
-    brokerageFee: 75,
+    brokerageFee: 100,
     dailyWage: 30,
     hatDesc: 'Vest xanh đen · Cà vạt · Cặp hồ sơ',
     roleDesc: 'Đàm phán hợp đồng B2B/VIP & Thủy sản (Siêu Thị, Nhà Hàng, Khách Sạn 5 Sao, Nhà Máy Cá), điều phối Đội Xe Tải & Tàu Cá (Lv.4+) · Tối đa 2 người',
@@ -554,7 +573,7 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 160,
     dailyWage: 36,
     hatDesc: 'Mũ tai bèo / bảo hộ xanh biển',
-    roleDesc: 'Tuần tra 10 Ao Cá phía Nam, gửi đề xuất mua cá giống khi ao sạch trống, trực tiếp mua & thả giống xuống ao (Lv.6+)',
+    roleDesc: 'Tuần tra 10 Ao Cá phía Nam, gửi đề xuất mua cá giống khi ao sạch trống, tự mua thuốc chữa bệnh khi cần & thả giống xuống ao (Lv.6+)',
   },
 };
 
@@ -708,6 +727,7 @@ export const VEHICLE_CONFIG: Record<
 export const SUPPLY_PRICES = {
   wateringCan: 30,
   pondCleanTool: 35,
+  fishMedicine: 30,
   fertilizer: 10,
   chickenFeed: 12,
   chickenFeedSell: 8,
@@ -761,7 +781,28 @@ export function getUnitWorkSpeedMultiplier(level: number): number {
 }
 
 export function isLeveledProfession(profession: ProfessionType | null): boolean {
-  return profession === 'farmer' || profession === 'worker';
+  return profession !== null;
+}
+
+export function getProfessionEffectMultiplier(
+  profession: ProfessionType | null,
+  level: number,
+): number {
+  if (
+    profession === 'farmer' ||
+    profession === 'worker' ||
+    profession === 'porter' ||
+    profession === 'driver' ||
+    profession === 'manager' ||
+    profession === 'fish_manager'
+  ) {
+    return getUnitWorkSpeedMultiplier(level);
+  }
+  return 1;
+}
+
+export function getAccountantDiscountRate(level: number): number {
+  return Math.min(0.23, ACCOUNTANT_DISCOUNT_RATE + Math.max(0, Math.floor(level) - 1) * 0.02);
 }
 
 export const MAX_FARM_LEVEL = 25;
@@ -1160,6 +1201,7 @@ export interface GameResources {
   carpStored: number;
   pangasiusFryStored: number;
   carpFryStored: number;
+  fishMedicineBottles: number;
   availableFishFryCapacity: number;
   cleanEmptyPondCount: number;
   reservedPangasius: number;
@@ -1374,6 +1416,8 @@ export interface FishPondSummary {
   fishCount: number;
   stockedCount: number;
   specialFeedActive: boolean;
+  hasDisease: boolean;
+  diseaseHarvestPenalty: boolean;
   maxFish: number;
   needsFeed: boolean;
   readyToHarvest: boolean;
@@ -1427,6 +1471,9 @@ export interface FishBoatSummary {
   assignedContractId: string | null;
   targetNeededPangasius: number;
   targetNeededCarp: number;
+  isAvailable: boolean;
+  isOwned: boolean;
+  isRented: boolean;
 }
 
 export interface SavedFishBoatData {
@@ -1441,6 +1488,10 @@ export interface SavedFishBoatData {
   assignedContractId: string | null;
   unloadTimer: number;
   loadingIdleTimer?: number;
+  isOwned?: boolean;
+  isRented?: boolean;
+  freeRentalThroughDay?: number;
+  freeRentalGiftGranted?: boolean;
 }
 
 export interface SavedFarmerData {
@@ -1624,6 +1675,9 @@ export interface SavedFishPondData {
   fishCount: number;
   stockedCount?: number;
   specialFeedActive?: boolean;
+  hasDisease?: boolean;
+  diseaseTimer?: number;
+  diseaseHarvestPenalty?: boolean;
   needsFeed: boolean;
   readyToHarvest: boolean;
   growthTimer: number;
@@ -1670,7 +1724,8 @@ export interface SavedGameState {
     | 22
     | 23
     | 24
-    | 25;
+    | 25
+    | 26;
   savedAt: number;
   farmXp?: number;
   farmExpKpiMilestone?: number;
@@ -1706,6 +1761,7 @@ export interface SavedGameState {
   carpStored?: number;
   pangasiusFryStored?: number;
   carpFryStored?: number;
+  fishMedicineBottles?: number;
   activeSeedType: CropType;
   nextFarmerSeq: number;
   nextVehicleSeq: number;
@@ -1744,6 +1800,8 @@ export interface SavedGameState {
   nextContractSeq?: number;
   serviceTruck?: SavedServiceTruckData;
   fishBoat?: SavedFishBoatData;
+  fishBoatFreeRentalThroughDay?: number;
+  fishBoatFreeRentalGiftGranted?: boolean;
 }
 
 export type ServiceModalType =

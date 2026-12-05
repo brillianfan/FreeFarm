@@ -1103,6 +1103,7 @@ export interface WorldBridge {
   depositFreshGrass(amount: number): void;
   consumeFishFeed(): 'special' | 'standard' | null;
   hasFishFeed(): boolean;
+  treatFishPond(pond: FishPond): boolean;
   refundFishFeed(amount?: number, feedKind?: 'special' | 'standard'): void;
   stockFishPondFromBarn(
     pond: FishPond,

@@ -45,7 +45,9 @@ function createPondSignTexture(
   return tex;
 }
 
-function createPondIconTexture(kind: 'clean' | 'stock' | 'feed' | 'harvest' | 'lock'): THREE.CanvasTexture {
+function createPondIconTexture(
+  kind: 'clean' | 'stock' | 'feed' | 'harvest' | 'disease' | 'lock',
+): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 160;
   canvas.height = 160;
@@ -62,7 +64,9 @@ function createPondIconTexture(kind: 'clean' | 'stock' | 'feed' | 'harvest' | 'l
           ? 'rgba(120, 53, 15, 0.94)'
           : kind === 'harvest'
             ? 'rgba(8, 47, 73, 0.95)'
-            : 'rgba(15, 23, 42, 0.94)';
+            : kind === 'disease'
+              ? 'rgba(127, 29, 29, 0.96)'
+              : 'rgba(15, 23, 42, 0.94)';
   ctx.fill();
   ctx.lineWidth = 7;
   ctx.strokeStyle =
@@ -74,7 +78,9 @@ function createPondIconTexture(kind: 'clean' | 'stock' | 'feed' | 'harvest' | 'l
           ? '#facc15'
           : kind === 'harvest'
             ? '#38bdf8'
-            : '#f59e0b';
+            : kind === 'disease'
+              ? '#f87171'
+              : '#f59e0b';
   ctx.stroke();
 
   if (kind === 'clean') {
@@ -128,6 +134,15 @@ function createPondIconTexture(kind: 'clean' | 'stock' | 'feed' | 'harvest' | 'l
     ctx.lineTo(112, 59);
     ctx.lineTo(123, 44);
     ctx.stroke();
+  } else if (kind === 'disease') {
+    ctx.fillStyle = '#fee2e2';
+    ctx.font = 'bold 25px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BỆNH', 80, 72);
+    ctx.font = 'bold 19px sans-serif';
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillText('CẦN THUỐC', 80, 101);
     ctx.fillStyle = '#fef08a';
     ctx.font = 'bold 17px sans-serif';
     ctx.textAlign = 'center';
@@ -185,6 +200,9 @@ export class FishPond {
   public fishCount = 0;
   public stockedCount = 0;
   public specialFeedActive = false;
+  public hasDisease = false;
+  public diseaseTimer = 0;
+  public diseaseHarvestPenalty = false;
   public needsFeed = false;
   public readyToHarvest = false;
   public growthTimer = 0;
@@ -209,6 +227,7 @@ export class FishPond {
   private stockTex: THREE.CanvasTexture;
   private feedTex: THREE.CanvasTexture;
   private harvestTex: THREE.CanvasTexture;
+  private diseaseTex: THREE.CanvasTexture;
   private lockTex: THREE.CanvasTexture;
   private animTime = Math.random() * Math.PI * 2;
 
@@ -231,6 +250,7 @@ export class FishPond {
     this.stockTex = createPondIconTexture('stock');
     this.feedTex = createPondIconTexture('feed');
     this.harvestTex = createPondIconTexture('harvest');
+    this.diseaseTex = createPondIconTexture('disease');
     this.lockTex = createPondIconTexture('lock');
 
     this.buildPlannedVisuals();
@@ -672,12 +692,21 @@ export class FishPond {
     const stockedCount = Math.max(this.fishCount, this.stockedCount || this.fishCount);
     const minRate = this.specialFeedActive ? 0.85 : 0.80;
     const survivalRate = minRate + Math.random() * (0.90 - minRate);
-    const count = Math.max(1, Math.min(this.fishCount, Math.round(this.fishCount * survivalRate)));
+    const count = Math.max(
+      1,
+      Math.min(
+        this.fishCount,
+        Math.round(this.fishCount * (this.diseaseHarvestPenalty ? 0.5 : survivalRate)),
+      ),
+    );
     const survivalPct = Math.round((count / stockedCount) * 100);
     const species = this.species;
     this.fishCount = 0;
     this.stockedCount = 0;
     this.specialFeedActive = false;
+    this.hasDisease = false;
+    this.diseaseTimer = 0;
+    this.diseaseHarvestPenalty = false;
     this.readyToHarvest = false;
     this.needsFeed = false;
     this.growthTimer = 0;
@@ -726,6 +755,10 @@ export class FishPond {
       mat.map = this.stockTex;
       mat.needsUpdate = true;
       this.statusSprite.visible = true;
+    } else if (this.hasDisease) {
+      mat.map = this.diseaseTex;
+      mat.needsUpdate = true;
+      this.statusSprite.visible = true;
     } else if (this.isDug && this.fishCount > 0 && this.needsFeed) {
       mat.map = this.feedTex;
       mat.needsUpdate = true;
@@ -737,6 +770,15 @@ export class FishPond {
     } else {
       this.statusSprite.visible = false;
     }
+  }
+
+  public treatDisease(): boolean {
+    if (!this.hasDisease) return false;
+    this.hasDisease = false;
+    this.diseaseTimer = 0;
+    this.pondStage = this.readyToHarvest ? 'ready_to_harvest' : 'growing';
+    this.syncVisuals();
+    return true;
   }
 
   public getStatusText(): string {
@@ -753,9 +795,15 @@ export class FishPond {
     if (this.waterDirty || this.pondStage === 'needs_clean') {
       return `Cần vệ sinh ao (${cfg.label}) trước khi thả cá giống`;
     }
+    if (this.hasDisease) {
+      return `Ao mắc bệnh · Cần Thuốc chữa bệnh cá (${Math.ceil(this.diseaseTimer)}s)`;
+    }
     if (this.fishCount <= 0) {
       if (this.pondStage === 'waiting_for_stock') {
         return `Đang chờ thả cá giống (${cfg.label}) — Quản lý Ao đã nhận lệnh`;
+      }
+      if (this.diseaseHarvestPenalty) {
+        return `Cá đã khỏi dịch bệnh nhưng sản lượng thu hoạch tối đa còn 50%`;
       }
       return `Sẵn sàng thả giống (${cfg.label}) — Chờ thả cá vào ao`;
     }
@@ -839,6 +887,21 @@ export class FishPond {
       !this.needsFeed &&
       !this.readyToHarvest
     ) {
+      if (!this.hasDisease && !this.diseaseHarvestPenalty && Math.random() < delta * 0.00004) {
+        this.hasDisease = true;
+        this.diseaseTimer = 75;
+        this.pondStage = 'diseased';
+        this.syncVisuals();
+      }
+      if (this.hasDisease) {
+        this.diseaseTimer = Math.max(0, this.diseaseTimer - delta);
+        if (this.diseaseTimer <= 0) {
+          this.hasDisease = false;
+          this.diseaseHarvestPenalty = true;
+          this.pondStage = this.readyToHarvest ? 'ready_to_harvest' : 'growing';
+          this.syncVisuals();
+        }
+      }
       const dur = FISH_CONFIG[this.species].growDuration;
       const nextTrigger = Math.min(dur, (this.feedCount + 1) * FISH_FEED_INTERVAL);
       const growDelta = delta * (this.specialFeedActive ? 1.5 : 1.0);
@@ -871,6 +934,9 @@ export class FishPond {
       fishCount: this.fishCount,
       stockedCount: this.stockedCount,
       specialFeedActive: this.specialFeedActive,
+      hasDisease: this.hasDisease,
+      diseaseTimer: Number(this.diseaseTimer.toFixed(2)),
+      diseaseHarvestPenalty: this.diseaseHarvestPenalty,
       needsFeed: this.needsFeed,
       readyToHarvest: this.readyToHarvest,
       growthTimer: Number(this.growthTimer.toFixed(2)),
@@ -891,6 +957,9 @@ export class FishPond {
         ? Math.max(this.fishCount, data.stockedCount)
         : this.fishCount;
     this.specialFeedActive = Boolean(data.specialFeedActive);
+    this.hasDisease = Boolean(data.hasDisease);
+    this.diseaseTimer = Math.max(0, data.diseaseTimer ?? 0);
+    this.diseaseHarvestPenalty = Boolean(data.diseaseHarvestPenalty);
     this.needsFeed = Boolean(data.needsFeed);
     this.readyToHarvest = Boolean(data.readyToHarvest);
     this.growthTimer = data.growthTimer ?? 0;
@@ -933,6 +1002,9 @@ export class FishPond {
     this.fishCount = 0;
     this.stockedCount = 0;
     this.specialFeedActive = false;
+    this.hasDisease = false;
+    this.diseaseTimer = 0;
+    this.diseaseHarvestPenalty = false;
     this.needsFeed = false;
     this.readyToHarvest = false;
     this.growthTimer = 0;

@@ -20,8 +20,9 @@ import {
   FISH_POND_REQUIRED_LEVEL,
   FishManagerTask,
   FishSpecies,
+  getWholesalePrice,
+  getProfessionEffectMultiplier,
   getUnitNextLevelXp,
-  getUnitWorkSpeedMultiplier,
   getUnitXpForLevel,
   getSalesLevel,
   getSalesNegotiationBonus,
@@ -398,6 +399,7 @@ export class Farmer extends Unit {
   public canteenTimer = 0;
   public canteenElapsedTimer = 0;
   private restZoneTarget: 'main' | 'fish' = 'main';
+  private readonly baseMovementSpeed: number;
 
   private carriedWheatMesh: THREE.Group;
   private carriedCornMesh: THREE.Group;
@@ -463,11 +465,13 @@ export class Farmer extends Unit {
       speed: baseSpeed,
       dailyWage: customDailyWage ?? cfg.dailyWage,
     });
+    this.baseMovementSpeed = baseSpeed;
 
     if (isLeveledProfession(profession)) {
       this.level = Math.max(1, Math.min(MAX_UNIT_LEVEL, Math.floor(initialLevel)));
       this.unitXp = Math.max(getUnitXpForLevel(this.level), Math.floor(initialXp));
     }
+    this.refreshProfessionEffects();
 
     this.carriedWheatMesh = this.createCarriedWheatBundle();
     this.carriedCornMesh = this.createCarriedCornBundle();
@@ -583,7 +587,11 @@ export class Farmer extends Unit {
   }
 
   public getWorkSpeedMultiplier(): number {
-    return isLeveledProfession(this.profession) ? getUnitWorkSpeedMultiplier(this.level) : 1;
+    return getProfessionEffectMultiplier(this.profession, this.level);
+  }
+
+  private refreshProfessionEffects(): void {
+    this.speed = this.baseMovementSpeed * getProfessionEffectMultiplier(this.profession, this.level);
   }
 
   public refreshLevelBadge(): void {
@@ -604,7 +612,7 @@ export class Farmer extends Unit {
   }
 
   public gainWorkXp(amount: number, world?: WorldBridge): boolean {
-    if (!isLeveledProfession(this.profession) || amount <= 0) return false;
+    if (!this.profession || amount <= 0) return false;
     if (this.level >= MAX_UNIT_LEVEL) return false;
 
     this.unitXp += amount;
@@ -618,13 +626,14 @@ export class Farmer extends Unit {
     }
 
     if (leveledUp) {
+      this.refreshProfessionEffects();
       this.refreshLevelBadge();
       if (world) {
         const pct = Math.round(this.getWorkSpeedMultiplier() * 100);
         world.playSound('coin');
         world.spawnFloatingText(
           this.getHeadWorldPosition().add(new THREE.Vector3(0, 0.7, 0)),
-          `★ ${this.name} thăng cấp Lv.${this.level}! (${pct}% năng suất · Lương ${this.dailyWage}V/ngày)`,
+          `★ ${this.name} thăng cấp Lv.${this.level}! (${pct}% hiệu suất · Lương ${this.dailyWage}V/ngày)`,
           'gold',
         );
       }
@@ -3804,6 +3813,7 @@ export class Farmer extends Unit {
           world.refundBarnStockFromTruck(load.item, load.qty - loaded);
         }
         if (loaded > 0) {
+          this.gainWorkXp(1, world);
           world.playSound('plant');
           const def = TRUCK_CARGO_ITEMS.find((d) => d.key === load.item);
           world.spawnFloatingText(
@@ -3969,12 +3979,15 @@ export class Farmer extends Unit {
     if (totalItems <= 0) return false;
 
     const calcTotalCost = (wholesale: boolean) => {
-      const wPrice = wholesale ? Math.round(CROP_CONFIG.wheat.seedCost * 0.8) : CROP_CONFIG.wheat.seedCost;
-      const cPrice = wholesale ? Math.round(CROP_CONFIG.corn.seedCost * 0.8) : CROP_CONFIG.corn.seedCost;
-      const fPrice = wholesale ? Math.round(SUPPLY_PRICES.fertilizer * 0.8) : SUPPLY_PRICES.fertilizer;
-      const canPrice = wholesale ? Math.round(SUPPLY_PRICES.wateringCan * 0.8) : SUPPLY_PRICES.wateringCan;
-      const fishFeedCost = (wholesale ? Math.round(SUPPLY_PRICES.fishFeed * 0.8) : SUPPLY_PRICES.fishFeed) * wantFishFeed;
-      const strawCost = wholesale ? Math.round(6.4 * wantStraw) : SUPPLY_PRICES.straw * wantStraw;
+      const wPrice = wholesale ? getWholesalePrice(CROP_CONFIG.wheat.seedCost) : CROP_CONFIG.wheat.seedCost;
+      const cPrice = wholesale ? getWholesalePrice(CROP_CONFIG.corn.seedCost) : CROP_CONFIG.corn.seedCost;
+      const fPrice = wholesale ? getWholesalePrice(SUPPLY_PRICES.fertilizer) : SUPPLY_PRICES.fertilizer;
+      const canPrice = wholesale ? getWholesalePrice(SUPPLY_PRICES.wateringCan) : SUPPLY_PRICES.wateringCan;
+      const fishFeedCost =
+        (wholesale ? getWholesalePrice(SUPPLY_PRICES.fishFeed) : SUPPLY_PRICES.fishFeed) *
+        wantFishFeed;
+      const strawCost =
+        (wholesale ? getWholesalePrice(SUPPLY_PRICES.straw) : SUPPLY_PRICES.straw) * wantStraw;
       const wbCost = SUPPLY_PRICES.wheelbarrow * wantWheelbarrows;
       return (
         wantWheat * wPrice +
@@ -4054,6 +4067,7 @@ export class Farmer extends Unit {
         return;
       }
 
+      this.gainWorkXp(1, world);
       market.triggerPulse();
       this.managerCarriedQty = res.boughtItems;
       this.taskState = 'managerReturningToBarn';
@@ -4092,6 +4106,7 @@ export class Farmer extends Unit {
 
       const res = world.executeManagerAgriWholesale(order, wb);
       if (res.orderedItems > 0) {
+        this.gainWorkXp(1, world);
         agri.triggerPulse();
         world.spawnFloatingText(
           agri.group.position.clone().add(new THREE.Vector3(0, 4.3, 0)),
@@ -4170,7 +4185,8 @@ export class Farmer extends Unit {
       this.syncPropsVisibility();
 
       if (count > 0) {
-        world.completeFishManagerPondStock(task.proposalId, pond, species, count);
+        const stocked = world.completeFishManagerPondStock(task.proposalId, pond, species, count);
+        if (stocked > 0) this.gainWorkXp(1, world);
       } else {
         world.releaseFishPondWaitingForStock(task.pondId);
       }
@@ -4294,6 +4310,25 @@ export class Farmer extends Unit {
     );
   }
 
+  private commandFishManagerTreatPond(pond: FishPond, world: WorldBridge): void {
+    if (this.profession !== 'fish_manager' || this.isOnStrike || this.isDismissing()) return;
+    super.cancelAction();
+    this.taskState = 'fishManagerPatrolling';
+    this.activity = 'moving';
+    this.syncPropsVisibility();
+    this.moveToAStar(world.getFishWarehouse().interactPoint, 1.0, () => {
+      if (world.treatFishPond(pond)) {
+        this.gainWorkXp(1, world);
+        world.spawnFloatingText(
+          pond.center.clone().add(new THREE.Vector3(0, 2.8, 0)),
+          `Đã chữa bệnh cho ${pond.label}`,
+          'water',
+        );
+      }
+      this.commandFishManagerStartPatrol(world);
+    });
+  }
+
   public commandBuyerStartWork(world: WorldBridge): void {
     if (this.profession !== 'buyer' || this.isDismissing()) return;
     super.cancelAction();
@@ -4320,6 +4355,7 @@ export class Farmer extends Unit {
       this.buyerPendingProposalId = null;
       const res = world.completeBuyerDailyProcurement(this, pid);
       if (res.orderedItems > 0) {
+        this.gainWorkXp(1, world);
         agri.triggerPulse();
       }
       this.commandBuyerStartWork(world);
@@ -4339,6 +4375,7 @@ export class Farmer extends Unit {
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
       const res = world.executeBuyerToolRestock(this);
       if (res.boughtItems > 0) {
+        this.gainWorkXp(1, world);
         agri.triggerPulse();
       }
       this.commandBuyerStartWork(world);
@@ -5928,7 +5965,8 @@ export class Farmer extends Unit {
       this.activity = 'working';
       this.workTimer -= delta;
       if (this.workTimer <= 0) {
-        world.completeAccountantTaxFiling();
+        const result = world.completeAccountantTaxFiling();
+        if (result.paid > 0) this.gainWorkXp(1, world);
         this.commandGoToAccountantDesk(world);
       }
     } else if (this.taskState === 'workingAtDesk') {
@@ -5976,6 +6014,13 @@ export class Farmer extends Unit {
       if (this.fishManagerScanTimer <= 0) {
         this.fishManagerScanTimer = 1.6;
         const pts = world.getFishManagerPatrolPoints();
+        const diseasedPond = Array.from({ length: TOTAL_FISH_POND_LOTS }, (_, index) =>
+          world.findFishPondById(`fish-lot-${index + 1}`),
+        ).find((pond) => pond?.hasDisease);
+        if (diseasedPond) {
+          this.commandFishManagerTreatPond(diseasedPond, world);
+          return;
+        }
         // Check all dug ponds that are clean and ready to stock
         for (let i = 1; i <= TOTAL_FISH_POND_LOTS; i++) {
           const pond = world.findFishPondById(`fish-lot-${i}`);
@@ -6110,6 +6155,7 @@ export class Farmer extends Unit {
     } else if (this.taskState === 'porterUnloadingServiceTruck') {
       const moved = this.updateMovement(delta, speedMult);
       if (!world.hasServiceTruckUnloading()) {
+        if (this.activity === 'working') this.gainWorkXp(1, world);
         this.commandPorterStartWork(world);
       } else if (!moved && !this.targetPos) {
         this.activity = 'working';

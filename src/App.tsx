@@ -54,6 +54,7 @@ import { MAX_WORKERS_PER_PLANT } from './game/ProcessingPlant';
 import { SaveManager } from './game/SaveManager';
 import {
   ACCOUNTANT_DISCOUNT_RATE,
+  AQUACULTURE_LOT_PRICE_GROWTH,
   AgriSupplyOrder,
   BANK_BASE_INTEREST_RATE,
   BANK_LOAN_PACKAGES,
@@ -77,6 +78,8 @@ import {
   FinanceSummary,
   FISH_CONFIG,
   FISH_BOAT_CAPACITY,
+  FISH_BOAT_BUY_PRICE,
+  FISH_BOAT_RENT_DAILY,
   FISH_LOT_BUY_PRICE,
   FISH_LOT_RENT_DAILY,
   FISH_MANAGER_MAX_COUNT,
@@ -92,6 +95,7 @@ import {
   FloatingTextTone,
   GameResources,
   getMaxFarmPlotsForLevel,
+  getWholesalePrice,
   isLeveledProfession,
   isSalesProfession,
   LIVESTOCK_CONFIG,
@@ -130,7 +134,6 @@ import {
   SALES_COMMISSION_RATE,
   SEAFOOD_LARGE_LOT_BONUS,
   SEAFOOD_LARGE_LOT_MIN_QTY,
-  SEAFOOD_WHOLESALE_MULTIPLIER,
   ServiceModalType,
   SupermarketContract,
   SUPPLY_PRICES,
@@ -235,7 +238,7 @@ function downloadSalaryScaleCsv(): void {
     'Phí tuyển dụng Lv.1 (V)',
     ...Array.from({ length: 5 }, (_, index) => [
       `Lương Lv.${index + 1} (V/ngày)`,
-      `Lương Lv.${index + 1} sau giảm Kế toán (V/ngày)`,
+      `Lương Lv.${index + 1} sau giảm Kế toán Lv.1 (V/ngày)`,
     ]).flat(),
     'Có cơ chế thăng cấp trong game',
   ];
@@ -246,7 +249,7 @@ function downloadSalaryScaleCsv(): void {
       String(wage),
       String(Math.round(wage * (1 - ACCOUNTANT_DISCOUNT_RATE))),
     ]),
-    row.canLevelUp ? 'Có' : 'Chưa',
+    row.canLevelUp ? 'Có (Lv.1 -> Lv.5)' : 'Chưa',
   ]);
   const escapeCsv = (value: string) => `"${value.replaceAll('"', '""')}"`;
   const csv = [headers, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\r\n');
@@ -283,8 +286,10 @@ function formatCatalogDuration(seconds: number): string {
   return `${minutes} phút ${remainder} giây`;
 }
 
-function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
-  const discountFactor = 1 - BUYER_WHOLESALE_DISCOUNT;
+function getPriceCatalogGroups(
+  farmLevel: number,
+  accountantDiscountRate = ACCOUNTANT_DISCOUNT_RATE,
+): PriceCatalogGroup[] {
   const currentFarmLevel = Math.max(1, farmLevel);
   const plotRent = Math.round(
     PLOT_RENT_DAILY * (1 + PLOT_RENT_GROWTH_PER_LEVEL * (currentFarmLevel - 1)),
@@ -336,9 +341,9 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
           item: 'Tàu / Ghe chở cá đường thủy',
           cells: [
             `${FISH_BOAT_CAPACITY} cá`,
-            'Không có giá thuê trong cấu hình',
-            'Không có giá mua trong cấu hình',
-            'Tàu vận hành sẵn; chưa có giao dịch mua/thuê',
+            `${formatCatalogPrice(FISH_BOAT_RENT_DAILY)}/ngày`,
+            formatCatalogPrice(FISH_BOAT_BUY_PRICE),
+            'Bến Cảng Thủy Sản / Công Ty Vận Tải · tặng ngày thuê đầu ở Lv.6',
           ],
         },
       ],
@@ -374,16 +379,16 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
           };
         }),
         ...Array.from({ length: TOTAL_FISH_POND_LOTS }, (_, index) => {
-          const factor = LIVESTOCK_LOT_PRICE_GROWTH ** index;
+          const factor = AQUACULTURE_LOT_PRICE_GROWTH ** index;
           const rent = Math.round(FISH_LOT_RENT_DAILY * factor);
-          const buy = Math.round(FISH_LOT_BUY_PRICE * factor);
+          const buy = Math.round(rent * (FISH_LOT_BUY_PRICE / FISH_LOT_RENT_DAILY));
           return {
             item: `Lô ao cá #${index + 1}`,
             cells: [
               `Mở từ Lv.${FISH_POND_REQUIRED_LEVEL} · ${TOTAL_FISH_POND_LOTS} ao · ${Object.values(FISH_POND_UPGRADE_CONFIG).map((level) => level.maxFish).join('/')} cá/ao`,
               `${formatCatalogPrice(rent)}/ao/ngày`,
               `${formatCatalogPrice(buy)}/ao · đào ao ${formatCatalogPrice(FISH_POND_DIG_COST)}`,
-              `×${factor.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} mỗi ao thêm (+${Math.round((LIVESTOCK_LOT_PRICE_GROWTH - 1) * 100)}%)`,
+              `×${factor.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} mỗi ao thêm (+${Math.round((AQUACULTURE_LOT_PRICE_GROWTH - 1) * 100)}%)`,
               `Nâng cấp ao: ${fishUpgradeCosts}`,
             ],
           };
@@ -416,7 +421,7 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
             cells: [
               `Lv.${crop.requiredLevel}`,
               formatCatalogPrice(crop.seedCost),
-              formatCatalogPrice(Math.round(crop.seedCost * discountFactor)),
+              formatCatalogPrice(getWholesalePrice(crop.seedCost)),
               formatCatalogDuration(crop.growDuration),
               `${crop.harvestYield} ${crop.label.toLowerCase()}/ô · ${formatCatalogPrice(crop.sellPrice)}/đơn vị`,
             ],
@@ -429,7 +434,7 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
             cells: [
               `Lv.${PEN_REQUIRED_FARM_LEVEL[type]}`,
               formatCatalogPrice(animal.animalPrice),
-              formatCatalogPrice(Math.round(animal.animalPrice * discountFactor)),
+              formatCatalogPrice(getWholesalePrice(animal.animalPrice)),
               `${formatCatalogDuration(animal.produceDuration)}/chu kỳ`,
               `${animal.productName}: ${formatCatalogPrice(animal.productPrice)}/đơn vị`,
             ],
@@ -442,9 +447,9 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
             cells: [
               `Lv.${FISH_POND_REQUIRED_LEVEL}`,
               formatCatalogPrice(fish.fryCost),
-              formatCatalogPrice(Math.round(fish.fryCost * discountFactor)),
+              formatCatalogPrice(getWholesalePrice(fish.fryCost)),
               formatCatalogDuration(fish.growDuration),
-              `Nhà Máy Thủy Sản thu mua cơ bản ${formatCatalogPrice(Math.round(fish.marketPrice * SEAFOOD_WHOLESALE_MULTIPLIER))}/con`,
+              `Nhà Máy Thủy Sản thu mua cơ bản ${formatCatalogPrice(fish.seafoodPlantPrice)}/con`,
             ],
           };
         }),
@@ -459,7 +464,7 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
           item: 'Bình tưới nước',
           cells: [
             formatCatalogPrice(SUPPLY_PRICES.wateringCan),
-            formatCatalogPrice(Math.round(SUPPLY_PRICES.wateringCan * discountFactor)),
+            formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.wateringCan)),
             'Tưới cây trồng',
             'Chợ Quê / Trung tâm Dịch vụ',
             'Giá sỉ tính theo mức giảm cấu hình',
@@ -469,7 +474,7 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
           item: 'Dụng cụ vệ sinh ao cá',
           cells: [
             formatCatalogPrice(SUPPLY_PRICES.pondCleanTool),
-            formatCatalogPrice(Math.round(SUPPLY_PRICES.pondCleanTool * discountFactor)),
+            formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.pondCleanTool)),
             'Vệ sinh ao cá',
             'Chợ Quê / Trung tâm Dịch vụ',
             'Giá sỉ tính theo mức giảm cấu hình',
@@ -479,7 +484,7 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
           item: 'Phân bón',
           cells: [
             `${formatCatalogPrice(SUPPLY_PRICES.fertilizer)}/bao`,
-            `${formatCatalogPrice(Math.round(SUPPLY_PRICES.fertilizer * discountFactor))}/bao`,
+            `${formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.fertilizer))}/bao`,
             'Bón cho cây trồng',
             'Chợ Quê / Trung tâm Dịch vụ',
             'Giá sỉ tính theo mức giảm cấu hình',
@@ -489,27 +494,27 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
           item: 'Rơm khô',
           cells: [
             `${formatCatalogPrice(SUPPLY_PRICES.straw)}/đơn vị`,
-            `${formatCatalogPrice(SUPPLY_PRICES.straw * discountFactor)}/đơn vị`,
+            `${formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.straw))}/đơn vị`,
             'Thức ăn cho Bò',
             'Chợ Quê / Trung tâm Dịch vụ',
-            'Tổng tiền mua sỉ được làm tròn theo số lượng',
+            'Đơn giá sỉ làm tròn số nguyên trước khi nhân số lượng',
           ],
         },
         {
           item: 'Cám gà',
           cells: [
             `${formatCatalogPrice(SUPPLY_PRICES.chickenFeed)}/bao`,
-            `${formatCatalogPrice(SUPPLY_PRICES.chickenFeed * discountFactor)}/bao`,
+            `${formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.chickenFeed))}/bao`,
             'Thức ăn cho Gà',
             'Trung tâm Dịch vụ',
-            'Tổng tiền được làm tròn theo số lượng',
+            'Đơn giá sỉ làm tròn số nguyên trước khi nhân số lượng',
           ],
         },
         {
           item: 'Cám nuôi cá',
           cells: [
             `${formatCatalogPrice(SUPPLY_PRICES.fishFeed)}/bao`,
-            `${formatCatalogPrice(Math.round(SUPPLY_PRICES.fishFeed * discountFactor))}/bao`,
+            `${formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.fishFeed))}/bao`,
             'Thức ăn cho cá',
             'Chợ Quê / Trung tâm Dịch vụ',
             'Giá sỉ làm tròn theo đơn vị như trong game',
@@ -519,7 +524,7 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
           item: 'Thức ăn cá chuyên biệt',
           cells: [
             `${formatCatalogPrice(SUPPLY_PRICES.specialFishFeed)}/bao`,
-            `${formatCatalogPrice(Math.round(SUPPLY_PRICES.specialFishFeed * discountFactor))}/bao`,
+            `${formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.specialFishFeed))}/bao`,
             'Thức ăn tăng tốc nuôi cá',
             'Chợ Quê / Trung tâm Dịch vụ',
             'Giá sỉ làm tròn theo đơn vị như trong game',
@@ -538,11 +543,11 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
         {
           item: 'Thuốc chữa bệnh cá',
           cells: [
-            'Chưa có trong game',
-            'Chưa có trong game',
-            'Không có vật phẩm/giá thuốc cá cấu hình',
-            'Không bán trong game',
-            'Vệ sinh ao bằng dụng cụ vệ sinh ao',
+            `${formatCatalogPrice(SUPPLY_PRICES.fishMedicine)}/lọ`,
+            `${formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.fishMedicine))}/lọ`,
+            'Chữa bệnh cho cá tại ao',
+            'Trung tâm Dịch vụ Nông nghiệp',
+            'Lưu tại Nhà Kho Thủy Sản; cần Quản lý Vùng nuôi cá',
           ],
         },
         {
@@ -552,7 +557,7 @@ function getPriceCatalogGroups(farmLevel: number): PriceCatalogGroup[] {
             'Không áp dụng',
             'Khám và chăm sóc vật nuôi',
             'Trung tâm Thú y',
-            `Kế toán: ${formatCatalogPrice(Math.round(VET_BASE_FEE * (1 - ACCOUNTANT_DISCOUNT_RATE)))}/lần`,
+            `Kế toán: ${formatCatalogPrice(Math.round(VET_BASE_FEE * (1 - accountantDiscountRate)))}/lần`,
           ],
         },
       ],
@@ -776,6 +781,7 @@ export default function App() {
     chickenFeedBags: 0,
     fishFeedBags: 0,
     specialFishFeedBags: 0,
+    fishMedicineBottles: 0,
     wheatStored: 0,
     cornStored: 0,
     carrotStored: 0,
@@ -1565,30 +1571,20 @@ export default function App() {
   const cowPens = inspector.pens.filter((p) => p.type === 'cow_barn');
   const totalChickenMax = chickenPens.reduce((sum, p) => sum + p.maxAnimals, 0);
   const totalCowMax = cowPens.reduce((sum, p) => sum + p.maxAnimals, 0);
+  const accountantOperatingDiscount = finance.hasAccountant ? ACCOUNTANT_DISCOUNT_RATE : 0;
+  const afterAccountantDiscount = (price: number) =>
+    Math.round(price * (1 - accountantOperatingDiscount));
 
-  const vetFee = resources.hasAccountant
-    ? Math.round(VET_BASE_FEE * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : VET_BASE_FEE;
-  const wheelbarrowRentFee = resources.hasAccountant
-    ? Math.round(SUPPLY_PRICES.wheelbarrowRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : SUPPLY_PRICES.wheelbarrowRentDaily;
-  const tillerRentFee = resources.hasAccountant
-    ? Math.round(SUPPLY_PRICES.tillerRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : SUPPLY_PRICES.tillerRentDaily;
-  const tractorRentFee = resources.hasAccountant
-    ? Math.round(SUPPLY_PRICES.tractorRentDaily * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : SUPPLY_PRICES.tractorRentDaily;
+  const vetFee = afterAccountantDiscount(VET_BASE_FEE);
+  const wheelbarrowRentFee = afterAccountantDiscount(SUPPLY_PRICES.wheelbarrowRentDaily);
+  const tillerRentFee = afterAccountantDiscount(SUPPLY_PRICES.tillerRentDaily);
+  const tractorRentFee = afterAccountantDiscount(SUPPLY_PRICES.tractorRentDaily);
   const plotRentPrice = Math.round(
     PLOT_RENT_DAILY * (1 + PLOT_RENT_GROWTH_PER_LEVEL * (resources.farmLevel - 1)),
   );
-  const plotRentFee = resources.hasAccountant
-    ? Math.round(plotRentPrice * (1 - ACCOUNTANT_DISCOUNT_RATE))
-    : plotRentPrice;
+  const plotRentFee = afterAccountantDiscount(plotRentPrice);
   const plotBuyPrice = plotRentPrice * 50;
-  const getLotRentFee = (dailyRent: number) =>
-    resources.hasAccountant
-      ? Math.round(dailyRent * (1 - ACCOUNTANT_DISCOUNT_RATE))
-      : dailyRent;
+  const getLotRentFee = (dailyRent: number) => afterAccountantDiscount(dailyRent);
   const rentedVehicles = vehiclesList.filter((v) => v.isRented);
   const trucksList = vehiclesList.filter((v) => v.type === 'truck');
   const formatTruckStateLabel = (t: (typeof trucksList)[number]): string => {
@@ -2151,7 +2147,8 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#241638]/94 backdrop-blur-md border border-purple-400/60 shadow-lg text-xs">
                   <ClipboardList className="w-3.5 h-3.5 text-purple-300 shrink-0" />
                   <span className="text-purple-100 font-semibold">
-                    Đề Xuất Thu Mua Ngày {resources.buyerProposal.day} (-20%):{' '}
+                    Đề Xuất Thu Mua Ngày {resources.buyerProposal.day} (-
+                    {resources.buyerProposal.discountPct}%):{' '}
                     <span className="font-mono-num text-amber-300">
                       {resources.buyerProposal.totalWholesaleCost.toLocaleString('vi-VN')}V
                     </span>
@@ -2338,8 +2335,9 @@ export default function App() {
                 Bạn cần thuê <strong className="text-amber-300">Kế toán</strong> tại{' '}
                 <strong>Trung tâm Cung ứng Lao động</strong> (phía Bắc) để làm việc tại bàn giấy
                 Nhà Kho, mở khóa Sổ Thu - Chi chi tiết từng ngày & lũy kế, giảm{' '}
-                <strong className="text-emerald-300">15%</strong> chi phí lương/vận hành và tự động
-                nộp Thuế giảm <strong className="text-sky-300">20%</strong>.
+                <strong className="text-emerald-300">15%</strong> chi phí vận hành và giảm quỹ lương
+                tăng từ 15% đến 23% theo cấp Kế toán; tự động nộp Thuế giảm{' '}
+                <strong className="text-sky-300">20%</strong>.
               </p>
               <button
                 type="button"
@@ -2651,7 +2649,7 @@ export default function App() {
                       </span>
                     </div>
                     <div className="flex justify-between text-emerald-300 font-semibold">
-                      <span>Sau giảm 15% (Kế toán):</span>
+                      <span>Sau giảm theo cấp Kế toán:</span>
                       <span className="font-mono-num">{finance.projectedDiscountedWages}V/ngày</span>
                     </div>
                     <div className="flex justify-between text-sky-200">
@@ -5392,10 +5390,10 @@ export default function App() {
 
             {/* Multi-Item Wholesale Order Cart */}
             {(() => {
-              const fishFeedWholesaleCost = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
-              const specialFishFeedWholesaleCost = Math.round(SUPPLY_PRICES.specialFishFeed * 0.8);
-              const pangasiusFryWholesaleCost = Math.round(FISH_CONFIG.pangasius.fryCost * 0.8);
-              const carpFryWholesaleCost = Math.round(FISH_CONFIG.carp.fryCost * 0.8);
+              const fishFeedWholesaleCost = getWholesalePrice(SUPPLY_PRICES.fishFeed);
+              const specialFishFeedWholesaleCost = getWholesalePrice(SUPPLY_PRICES.specialFishFeed);
+              const pangasiusFryWholesaleCost = getWholesalePrice(FISH_CONFIG.pangasius.fryCost);
+              const carpFryWholesaleCost = getWholesalePrice(FISH_CONFIG.carp.fryCost);
               const cartRows: Array<{
                 key: keyof Required<AgriSupplyOrder>;
                 label: string;
@@ -5412,9 +5410,13 @@ export default function App() {
                 {
                   key: 'pondCleanTools',
                   label: 'Dụng cụ VS ao',
-                  unitCostLabel: `${Math.round(SUPPLY_PRICES.pondCleanTool * 0.8)}V`,
+                  unitCostLabel: `${getWholesalePrice(SUPPLY_PRICES.pondCleanTool)}V`,
                 },
-                { key: 'strawStored', label: 'Rơm rạ', unitCostLabel: '6.4V' },
+                {
+                  key: 'strawStored',
+                  label: 'Rơm rạ',
+                  unitCostLabel: `${getWholesalePrice(SUPPLY_PRICES.straw)}V`,
+                },
                 { key: 'fishFeedBags', label: 'Thức ăn cá', unitCostLabel: `${fishFeedWholesaleCost}V` },
                 {
                   key: 'specialFishFeedBags',
@@ -5457,10 +5459,10 @@ export default function App() {
                 agriCart.potatoSeeds * 72 +
                 agriCart.fertilizerBags * 8 +
                 agriCart.wateringCans * 24 +
-                agriCart.pondCleanTools * Math.round(SUPPLY_PRICES.pondCleanTool * 0.8) +
+                agriCart.pondCleanTools * getWholesalePrice(SUPPLY_PRICES.pondCleanTool) +
                 fishFeedWholesaleCost * agriCart.fishFeedBags +
                 specialFishFeedWholesaleCost * agriCart.specialFishFeedBags +
-                Math.round(6.4 * agriCart.strawStored) +
+                getWholesalePrice(SUPPLY_PRICES.straw) * agriCart.strawStored +
                 pangasiusFryWholesaleCost * agriCart.pangasiusFry +
                 carpFryWholesaleCost * agriCart.carpFry;
               const updateCart = (key: keyof Required<AgriSupplyOrder>, delta: number) => {
@@ -5791,10 +5793,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.buyPondCleanTool(true, 1)}
-                  disabled={resources.gold < Math.round(SUPPLY_PRICES.pondCleanTool * 0.8)}
+                  disabled={resources.gold < getWholesalePrice(SUPPLY_PRICES.pondCleanTool)}
                   className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-sky-800/60 disabled:opacity-40 text-sky-200 border border-white/10 cursor-pointer"
                 >
-                  +1 Dụng cụ VS ao ({Math.round(SUPPLY_PRICES.pondCleanTool * 0.8)}V)
+                  +1 Dụng cụ VS ao ({getWholesalePrice(SUPPLY_PRICES.pondCleanTool)}V)
                 </button>
               </div>
             </div>
@@ -5840,18 +5842,18 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.buyStraw(10, true)}
-                  disabled={resources.gold < 64}
+                  disabled={resources.gold < getWholesalePrice(SUPPLY_PRICES.straw) * 10}
                   className="px-3 py-2 rounded-lg font-semibold bg-amber-800 hover:bg-amber-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                 >
-                  +10 Bó rơm (64V · Xe giao)
+                  +10 Bó rơm ({getWholesalePrice(SUPPLY_PRICES.straw) * 10}V · Xe giao)
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.buyStraw(5, true)}
-                  disabled={resources.gold < 32}
+                  disabled={resources.gold < getWholesalePrice(SUPPLY_PRICES.straw) * 5}
                   className="px-3 py-1.5 rounded-lg font-medium bg-[#1a261e] hover:bg-amber-800/60 disabled:opacity-40 text-amber-200 border border-white/10 cursor-pointer"
                 >
-                  +5 Bó rơm lẻ (32V)
+                  +5 Bó rơm lẻ ({getWholesalePrice(SUPPLY_PRICES.straw) * 5}V)
                 </button>
               </div>
               <div className="text-[11px] text-slate-400">
@@ -5874,7 +5876,7 @@ export default function App() {
 
               {(Object.keys(FISH_CONFIG) as FishSpecies[]).map((sp) => {
                 const cfg = FISH_CONFIG[sp];
-                const wholesaleUnit = Math.round(cfg.fryCost * 0.8);
+                const wholesaleUnit = getWholesalePrice(cfg.fryCost);
                 const locked = resources.farmLevel < FISH_POND_REQUIRED_LEVEL;
                 return (
                   <div
@@ -5914,8 +5916,8 @@ export default function App() {
               })}
 
               {(() => {
-                const fishFeedWholesale = Math.round(SUPPLY_PRICES.fishFeed * 0.8);
-                const specialFishFeedWholesale = Math.round(SUPPLY_PRICES.specialFishFeed * 0.8);
+                const fishFeedWholesale = getWholesalePrice(SUPPLY_PRICES.fishFeed);
+                const specialFishFeedWholesale = getWholesalePrice(SUPPLY_PRICES.specialFishFeed);
                 return (
                   <div className="space-y-1.5 pt-1 border-t border-white/10">
                     <div className="grid grid-cols-2 gap-2">
@@ -5957,6 +5959,36 @@ export default function App() {
                   </div>
                 );
               })()}
+              <div className="pt-2 border-t border-rose-400/20 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-rose-200">Thuốc chữa bệnh cá · 30V lẻ / 24V sỉ</span>
+                  <span className="text-rose-300">Nhà Kho: {resources.fishMedicineBottles} lọ</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyFishMedicine(1)}
+                    disabled={
+                      resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                      resources.gold < SUPPLY_PRICES.fishMedicine
+                    }
+                    className="px-3 py-2 rounded-lg font-semibold bg-rose-800 hover:bg-rose-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +1 lọ lẻ ({SUPPLY_PRICES.fishMedicine}V)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.buyFishMedicine(5, true)}
+                    disabled={
+                      resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                      resources.gold < getWholesalePrice(SUPPLY_PRICES.fishMedicine) * 5
+                    }
+                    className="px-3 py-2 rounded-lg font-semibold bg-pink-800 hover:bg-pink-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                  >
+                    +5 lọ sỉ ({getWholesalePrice(SUPPLY_PRICES.fishMedicine) * 5}V)
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -7264,6 +7296,52 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cyan-400/15 pt-2">
+                    <span className="text-[10px] text-slate-400">
+                      {fishBoat?.isOwned
+                        ? 'Tàu sở hữu'
+                        : fishBoat?.isRented
+                          ? 'Tàu đang thuê · miễn phí ngày mở khóa Lv.6'
+                          : 'Chưa có tàu'}
+                    </span>
+                    <div className="flex gap-1.5">
+                      {!fishBoat?.isAvailable ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.acquireFishBoat('rent')}
+                            disabled={
+                              resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                              resources.gold < getLotRentFee(FISH_BOAT_RENT_DAILY)
+                            }
+                            className="px-2 py-1 rounded bg-cyan-800 hover:bg-cyan-700 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
+                          >
+                            Thuê ({FISH_BOAT_RENT_DAILY}V/ngày)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => engineRef.current?.acquireFishBoat('buy')}
+                            disabled={
+                              resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                              resources.gold < FISH_BOAT_BUY_PRICE
+                            }
+                            className="px-2 py-1 rounded bg-blue-700 hover:bg-blue-600 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
+                          >
+                            Mua ({FISH_BOAT_BUY_PRICE}V)
+                          </button>
+                        </>
+                      ) : fishBoat?.isRented ? (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.returnRentedFishBoat()}
+                          disabled={fishBoat.state !== 'MOORED' || fishBoat.totalCargo > 0}
+                          className="px-2 py-1 rounded bg-rose-800 hover:bg-rose-700 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
+                        >
+                          Trả tàu thuê
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
 
                 {pond.progressionLocked && (
@@ -7371,6 +7449,17 @@ export default function App() {
                           chuyên biệt (1.5x):{' '}
                           <strong className="text-sky-300">{resources.specialFishFeedBags} bao</strong>
                         </div>
+                        <div>
+                          Thuốc chữa bệnh cá trong Nhà Kho Thủy Sản:{' '}
+                          <strong className="text-rose-300">
+                            {resources.fishMedicineBottles} lọ
+                          </strong>
+                        </div>
+                        {pond.hasDisease && (
+                          <div className="text-rose-300 font-semibold">
+                            Cảnh báo: ao đang có dịch bệnh; Quản lý Vùng nuôi cá đang được điều động xử lý.
+                          </div>
+                        )}
                         <div>
                           Cá giống Kho:{' '}
                           <strong className="text-sky-300">{resources.pangasiusFryStored} Tra</strong> /{' '}
@@ -7682,9 +7771,61 @@ export default function App() {
               </div>
             </div>
 
+            <div className="p-3 rounded-lg bg-[#16272c] border border-cyan-400/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-cyan-200">Tàu / Ghe Chở Cá · Sức chứa 80 con</div>
+                  <div className="text-[11px] text-slate-300">
+                    {fishBoat?.isOwned
+                      ? 'Tàu sở hữu'
+                      : fishBoat?.isRented
+                        ? 'Đang thuê · ngày đầu mở khóa Lv.6 được miễn phí'
+                        : fishBoat?.statusText ?? 'Chưa có tàu'}
+                  </div>
+                </div>
+                <div className="flex gap-1.5 shrink-0">
+                  {!fishBoat?.isAvailable ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.acquireFishBoat('rent')}
+                        disabled={
+                          resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                          resources.gold < getLotRentFee(FISH_BOAT_RENT_DAILY)
+                        }
+                        className="px-2 py-1 rounded bg-cyan-800 hover:bg-cyan-700 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
+                      >
+                        Thuê 100V/ngày
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.acquireFishBoat('buy')}
+                        disabled={
+                          resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+                          resources.gold < FISH_BOAT_BUY_PRICE
+                        }
+                        className="px-2 py-1 rounded bg-blue-700 hover:bg-blue-600 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
+                      >
+                        Mua 2.000V
+                      </button>
+                    </>
+                  ) : fishBoat?.isRented ? (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.returnRentedFishBoat()}
+                      disabled={fishBoat.state !== 'MOORED' || fishBoat.totalCargo > 0}
+                      className="px-2 py-1 rounded bg-rose-800 hover:bg-rose-700 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
+                    >
+                      Trả tàu thuê
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
             {trucksList.length === 0 ? (
               <div className="p-4 rounded-lg bg-[#202c24] border border-white/10 text-center text-slate-300">
-                Chưa có Xe Tải nào. Hãy thuê (từ 60V/ngày) hoặc mua đứt (từ 1.200V) để bắt đầu giao hàng sỉ tới Siêu Thị (+30%) & Thủy Sản (+25%)!
+                Chưa có Xe Tải nào. Hãy thuê (từ 60V/ngày) hoặc mua đứt (từ 1.200V) để bắt đầu giao hàng sỉ tới Siêu Thị hoặc Nhà Máy Thủy Sản.
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -7796,7 +7937,7 @@ export default function App() {
                       >
                         {resources.farmLevel < FISH_POND_REQUIRED_LEVEL
                           ? `🔒 Thủy Sản (Lv.${FISH_POND_REQUIRED_LEVEL})`
-                          : 'Chở tới Thủy Sản (+25%)'}
+                          : 'Chở tới Nhà Máy Thủy Sản'}
                       </button>
                       <button
                         type="button"
@@ -8586,14 +8727,14 @@ export default function App() {
         </div>
       )}
 
-      {/* Seafood Processing Plant Modal (Nhà Máy Chế Biến Thủy Sản — B2B Lô Lớn +25% & Thưởng +15%) */}
+      {/* Seafood Processing Plant Modal (Nhà Máy Chế Biến Thủy Sản — B2B Lô Lớn & Thưởng +15%) */}
       {activeShop === 'seafood_plant' && (
         <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[820px] max-w-[95vw] rounded-xl bg-[#142026]/96 border border-cyan-400/45 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Fish className="w-4 h-4 text-cyan-400" />
               <h2 className="text-sm font-semibold text-white">
-                Nhà Máy Chế Biến Thủy Sản (Thu Mua Giá Sỉ +25% & Hợp Đồng Lô Lớn)
+                Nhà Máy Chế Biến Thủy Sản (Giá Thu Mua Cơ Bản & Hợp Đồng Lô Lớn)
               </h2>
             </div>
             <button
@@ -8670,11 +8811,11 @@ export default function App() {
           </div>
 
           <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            {/* Left Column: River Pier Wholesale Bay (+25% vs Chợ Quê) */}
+            {/* Left Column: River Pier Wholesale Bay */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
                 <h3 className="font-semibold text-cyan-300 uppercase tracking-wide text-[11px]">
-                  Bến Xe Cảng Sông (+{Math.round((SEAFOOD_WHOLESALE_MULTIPLIER - 1) * 100)}% giá sỉ)
+                  Bến Xe Cảng Sông · Giá Nhà Máy Thủy Sản
                 </h3>
                 <span className="font-mono-num text-[11px] text-slate-300">
                   Kho: {resources.pangasiusStored} Tra · {resources.carpStored} Chép
@@ -8685,8 +8826,8 @@ export default function App() {
                 <div className="p-3 rounded-lg bg-[#1a2930] border border-white/10 space-y-2">
                   <p className="text-slate-300 leading-relaxed">
                     Chưa có Xe Tải nào đậu tại <strong>Sân Bãi Nhà Máy Thủy Sản</strong>. Xếp cá
-                    thành phẩm lên Xe Tải tại Nhà Kho rồi lái tới đây để bán sỉ{' '}
-                    <strong className="text-cyan-300">+25%</strong> và giao hợp đồng lô lớn!
+                    thành phẩm lên Xe Tải tại Nhà Kho rồi lái tới đây để bán theo giá thu mua cơ bản
+                    của Nhà Máy và giao hợp đồng lô lớn!
                   </p>
                   {trucksList.length > 0 ? (
                     <div className="space-y-1.5">
@@ -8762,9 +8903,7 @@ export default function App() {
                           const qty = activeSeafoodTruck.truckCargo?.[sp] ?? 0;
                           if (qty <= 0) return null;
                           const cfg = FISH_CONFIG[sp];
-                          const wholesalePrice = Math.round(
-                            cfg.marketPrice * SEAFOOD_WHOLESALE_MULTIPLIER,
-                          );
+                          const wholesalePrice = cfg.seafoodPlantPrice;
                           return (
                             <div
                               key={sp}
@@ -8777,7 +8916,7 @@ export default function App() {
                                 <span className="font-mono-num text-cyan-300 font-semibold">
                                   {wholesalePrice}V/con{' '}
                                   <span className="text-[10px] text-slate-400 line-through">
-                                    {cfg.marketPrice}V
+                                    Chợ {cfg.marketPrice}V
                                   </span>
                                 </span>
                               </div>
@@ -8835,7 +8974,7 @@ export default function App() {
                         }
                         className="w-full px-4 py-2.5 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer"
                       >
-                        Bán Toàn Bộ Cá Trên Xe (+25% Giá Sỉ)
+                        Bán Toàn Bộ Cá Trên Xe
                       </button>
                     </>
                   )}
@@ -8845,18 +8984,18 @@ export default function App() {
               {/* Wholesale Price Comparison */}
               <div className="p-2.5 rounded-lg bg-[#162329] border border-white/10 space-y-1.5">
                 <div className="text-[11px] font-semibold text-cyan-200">
-                  Bảng Giá Thu Mua Thủy Sản (+25% so với Chợ Quê)
+                  Bảng Giá Thu Mua Cơ Bản tại Nhà Máy Thủy Sản
                 </div>
                 {(Object.keys(FISH_CONFIG) as FishSpecies[]).map((sp) => {
                   const cfg = FISH_CONFIG[sp];
-                  const wholesalePrice = Math.round(cfg.marketPrice * SEAFOOD_WHOLESALE_MULTIPLIER);
+                  const wholesalePrice = cfg.seafoodPlantPrice;
                   return (
                     <div key={sp} className="flex items-center justify-between text-[11px]">
                       <span className="text-slate-200">{cfg.label} thương phẩm</span>
                       <span className="font-mono-num text-cyan-300 font-semibold">
                         {wholesalePrice}V/con{' '}
                         <span className="text-slate-500 font-normal">
-                          (Chợ {cfg.marketPrice}V)
+                          (giá Chợ {cfg.marketPrice}V)
                         </span>
                       </span>
                     </div>
@@ -9216,9 +9355,10 @@ export default function App() {
                       Kế Toán & Thu Mua (Lv.4+)
                     </div>
                     <p className="text-[11px] leading-relaxed text-slate-200">
-                      <strong>Kế toán</strong> mở Sổ Thu - Chi, giảm <strong>15%</strong> lương/thuê
-                      & <strong>20%</strong> thuế. <strong>Nhân viên thu mua (Mũ tím/vàng)</strong> mua bù
-                      công cụ thiếu & lập <strong>Bảng Đề Xuất Thu Mua đầu ngày (-20%)</strong>.
+                      <strong>Kế toán</strong> mở Sổ Thu - Chi, giảm quỹ lương từ <strong>15–23%</strong>
+                      theo cấp, giảm <strong>15%</strong> chi phí thuê & <strong>20%</strong> thuế.{' '}
+                      <strong>Nhân viên thu mua (Mũ tím/vàng)</strong> mua bù
+                      công cụ thiếu & lập <strong>Bảng Đề Xuất Thu Mua đầu ngày (giảm thêm 2% mỗi cấp)</strong>.
                     </p>
                   </div>
 
@@ -9633,7 +9773,7 @@ export default function App() {
                 </strong>
                 {resources.hasAccountant && (
                   <span className="px-2 py-0.5 rounded bg-emerald-900/60 border border-emerald-400/40 text-[11px] font-semibold text-emerald-300">
-                    Đã trừ 15% Kế toán
+                    Đã trừ ưu đãi Kế toán theo cấp
                   </span>
                 )}
                   <button
@@ -9822,6 +9962,9 @@ export default function App() {
                           {level === 1 ? 'Lv.1 (cơ bản)' : `Lv.${level}`}
                         </th>
                       ))}
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap">
+                        Có cơ chế thăng cấp
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/10">
@@ -9832,11 +9975,6 @@ export default function App() {
                             <ProfessionHatIcon profession={row.profession} />
                             <div className="min-w-0">
                               <div className="font-semibold text-white">{row.label}</div>
-                              {!row.canLevelUp && (
-                                <div className="text-[10px] text-slate-500">
-                                  Mức lương tham chiếu
-                                </div>
-                              )}
                             </div>
                           </div>
                         </td>
@@ -9854,6 +9992,9 @@ export default function App() {
                             </div>
                           </td>
                         ))}
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap text-emerald-300">
+                          {row.canLevelUp ? 'Có (Lv.1 -> Lv.5)' : 'Không'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -9868,8 +10009,8 @@ export default function App() {
                     tốc độ/hiệu suất tăng 15% mỗi cấp (tối đa Lv.5).
                   </p>
                   <p className="text-slate-400">
-                    Lv.2–Lv.5 của các chức danh chưa có hệ thống XP là mức tham chiếu theo cùng công
-                    thức. Hiện cơ chế lên cấp áp dụng cho Nông dân và Công nhân xưởng.
+                    Cả 10 chức danh đều tích lũy EXP theo công việc và tự động lên cấp tối đa Lv.5.
+                    Mỗi cấp tăng 15% lương ngày; hiệu ứng chuyên môn thay đổi theo chức danh.
                   </p>
                   <p className="text-slate-400">
                     Phí là mức cơ bản Lv.1; ứng viên Lv.2–Lv.3 có phí tuyển dụng và lương chào tuyển
@@ -9877,8 +10018,9 @@ export default function App() {
                     {Math.round(UNIT_HIRE_WAGE_STEP * 100)}% mỗi cấp).
                   </p>
                   <p className="text-slate-400">
-                    Dòng “KT” minh họa lương cá nhân sau giảm 15%; quỹ lương thực tế được giảm trên
-                    tổng lương và làm tròn một lần cuối ngày.
+                    Dòng “KT” minh họa lương cá nhân sau giảm 15% ở Lv.1; Kế toán tăng hiệu quả giảm
+                    quỹ lương thêm 2% mỗi cấp, tối đa 23% ở Lv.5. Quỹ lương được làm tròn một lần
+                    cuối ngày.
                   </p>
                 </div>
                 <div className="p-3 rounded-lg bg-[#1b2920] border border-sky-400/25 text-slate-200 space-y-1">
@@ -9886,8 +10028,8 @@ export default function App() {
                     Ưu đãi Kế toán & thưởng KPI tự động
                   </div>
                   <p>
-                    Có Kế toán: giảm {Math.round(ACCOUNTANT_DISCOUNT_RATE * 100)}% tổng quỹ lương
-                    cuối mỗi ngày game ({Math.round(DAY_DURATION / 60)} phút).
+                    Kế toán giảm {Math.round(ACCOUNTANT_DISCOUNT_RATE * 100)}% chi phí ở Lv.1,
+                    tăng thêm 2% mỗi cấp (tối đa 23%) cho quỹ lương và chi phí vận hành đủ điều kiện.
                   </p>
                   <p>
                     Nông dân: +{FARMER_KPI_BONUS_GOLD}V / {FARMER_KPI_EXP_STEP} EXP làm việc ·
@@ -9921,7 +10063,7 @@ export default function App() {
 
       {priceCatalogOpen &&
         (() => {
-          const groups = getPriceCatalogGroups(resources.farmLevel);
+          const groups = getPriceCatalogGroups(resources.farmLevel, accountantOperatingDiscount);
           const activeGroup = groups.find((group) => group.id === priceCatalogTab) ?? groups[0];
           const tabLabels: Array<{ id: PriceCatalogTab; label: string }> = [
             { id: 'vehicles', label: 'Phương tiện & Máy móc' },
@@ -10029,8 +10171,9 @@ export default function App() {
                         game. Giá thuê đang hiển thị là giá niêm yết.
                       </p>
                       <p>
-                        Kế toán giảm {Math.round(ACCOUNTANT_DISCOUNT_RATE * 100)}% chi phí thuê/vận
-                        hành đủ điều kiện. Giá mua tài sản không được áp dụng ưu đãi thuê này.
+                        Kế toán giảm 15% chi phí thuê/vận hành; ưu đãi giảm quỹ lương tăng lên 23%
+                        ở Lv.5.
+                        Giá mua tài sản không được áp dụng ưu đãi thuê này.
                       </p>
                     </div>
                     <div className="p-3 rounded-lg bg-[#1b2920] border border-amber-400/20 text-slate-300 space-y-1">

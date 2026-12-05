@@ -554,7 +554,7 @@ export class FishBoat {
     }
   }
 
-  public getSummary(): FishBoatSummary {
+  public getSummary(): Omit<FishBoatSummary, 'isAvailable' | 'isOwned' | 'isRented'> {
     return {
       id: this.id,
       name: this.name,
