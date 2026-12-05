@@ -1499,6 +1499,7 @@ export interface SavedFarmerData {
   assignedTruckId?: string | null;
   driverTaskPhase?: string;
   canteenTimer?: number;
+  canteenElapsedTimer?: number;
   postHarvestPhase?: 'none' | 'canteen' | 'rest';
   buyerPendingProposalId?: string | null;
   porterTargetTruckId?: string | null;

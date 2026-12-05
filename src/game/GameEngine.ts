@@ -579,7 +579,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.buildings.push(this.canteen);
     this.scene.add(this.canteen.group);
     this.navGrid.markRectObstacle(FARM_ZONE_BUILDINGS.canteen.x, FARM_ZONE_BUILDINGS.canteen.z + 1.25, 6.2, 2.5);
-    this.navGrid.markWalkableRect(FARM_ZONE_BUILDINGS.canteen.x, FARM_ZONE_BUILDINGS.canteen.z - 2.4, 6.8, 4.4);
+    this.navGrid.markWalkableRect(FARM_ZONE_BUILDINGS.canteen.x, FARM_ZONE_BUILDINGS.canteen.z - 2.8, 6.8, 4.2);
     this.navGrid.markWalkableRect(this.canteen.interactPoint.x, this.canteen.interactPoint.z, 3.0, 2.4);
 
     this.fishWarehouse = new Building({
@@ -5884,7 +5884,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       (v): v is Truck => v instanceof Truck && !v.impounded,
     );
     const activeDrivers = this.farmers.filter(
-      (f) => f.profession === 'driver' && !f.isOnStrike && !f.isDismissing() && !f.isBusyEating,
+      (f) =>
+        f.profession === 'driver' &&
+        !f.isOnStrike &&
+        !f.isDismissing() &&
+        !f.isUnavailableForDispatch,
     );
 
     // Release orphaned contract bindings if a contract completed or vanished
@@ -6096,7 +6100,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       if (t.driverId) {
         return (
           this.farmers.find(
-            (f) => f.id === t.driverId && !f.isOnStrike && !f.isDismissing() && !f.isBusyEating,
+            (f) =>
+              f.id === t.driverId &&
+              !f.isOnStrike &&
+              !f.isDismissing() &&
+              !f.isUnavailableForDispatch,
           ) ?? null
         );
       }
@@ -6107,7 +6115,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             f.assignedTruckId === t.id &&
             !f.isOnStrike &&
             !f.isDismissing() &&
-            !f.isBusyEating &&
+            !f.isUnavailableForDispatch &&
             (!f.attachedVehicle || f.attachedVehicle === t),
         ) ?? null
       );
@@ -6165,16 +6173,19 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         if (t.assignedContractId !== null || t.pendingReturnAfterTrip) return false;
         if (t.getTotalCargo() > 0 || t.hasPendingLoadOrder()) return false;
         if (t.truckState !== 'IDLE') return false;
-        const pairedEating =
+        const pairedUnavailable =
           t.assignedDriverId &&
-          this.farmers.some((f) => f.id === t.assignedDriverId && f.isBusyEating);
+          this.farmers.some(
+            (f) => f.id === t.assignedDriverId && f.isUnavailableForDispatch,
+          );
         const hasFreeUnassignedDriver = activeDrivers.some(
           (d) =>
             !d.attachedVehicle &&
             !d.assignedTruckId &&
-            d.taskState !== 'driverBoardingTruck',
+            d.taskState !== 'driverBoardingTruck' &&
+            !d.isUnavailableForDispatch,
         );
-        if (pairedEating && !hasFreeUnassignedDriver) return false;
+        if (pairedUnavailable && !hasFreeUnassignedDriver) return false;
         const drv = getTruckDriver(t);
         if (drv && (drv.taskState === 'drivingTruck' || drv.taskState === 'driverBoardingTruck')) {
           return false;
@@ -6183,7 +6194,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       });
 
       const unattachedDriverCount = activeDrivers.filter(
-        (d) => !d.attachedVehicle && !d.assignedTruckId && d.taskState !== 'driverBoardingTruck',
+        (d) =>
+          !d.attachedVehicle &&
+          !d.assignedTruckId &&
+          d.taskState !== 'driverBoardingTruck' &&
+          !d.isUnavailableForDispatch,
       ).length;
       let boardableBudget = unattachedDriverCount;
       const usableIdle = idleCandidates.filter((t) => {
@@ -6209,7 +6224,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             f.profession === 'driver' &&
             !f.isOnStrike &&
             !f.isDismissing() &&
-            !f.isBusyEating &&
+            !f.isUnavailableForDispatch &&
             !f.attachedVehicle &&
             !f.assignedTruckId &&
             f.taskState !== 'driverBoardingTruck',
@@ -6305,7 +6320,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     for (const truck of assignedTrucks) {
       const driver = ensureTruckDriver(truck);
-      if (!driver || driver.isBusyEating) {
+      if (!driver || driver.isUnavailableForDispatch) {
         anyWaitingDriver = true;
         continue;
       }
@@ -7021,7 +7036,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
               f.profession === 'driver' &&
               !f.isOnStrike &&
               !f.isDismissing() &&
-              !f.isBusyEating &&
+              !f.isUnavailableForDispatch &&
               (!f.attachedVehicle || f.attachedVehicle === truck),
           )
         : null;
@@ -7032,7 +7047,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         f.profession === 'driver' &&
         !f.isOnStrike &&
         !f.isDismissing() &&
-        !f.isBusyEating &&
+        !f.isUnavailableForDispatch &&
         !f.attachedVehicle &&
         !f.assignedTruckId &&
         f.taskState !== 'driverBoardingTruck',
@@ -7045,7 +7060,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           f.profession === 'driver' &&
           !f.isOnStrike &&
           !f.isDismissing() &&
-          !f.isBusyEating &&
+          !f.isUnavailableForDispatch &&
           !f.attachedVehicle &&
           f.taskState !== 'driverBoardingTruck' &&
           f.taskState !== 'drivingTruck',
@@ -7121,7 +7136,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       }
     }
 
-    if (driver.isBusyEating) {
+    if (driver.isUnavailableForDispatch) {
       return false;
     }
 
@@ -7844,7 +7859,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   private rejectBusyEatingFarmer(farmer: Farmer): boolean {
-    return farmer.isBusyEating;
+    return farmer.isUnavailableForDispatch;
   }
 
   // --- Assignment & Direct Command Actions ---
@@ -8186,7 +8201,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const driver =
       selectedDriver ??
       this.farmers.find(
-        (f) => f.profession === 'driver' && !f.isOnStrike && !f.isDismissing() && !f.isBusyEating,
+        (f) =>
+          f.profession === 'driver' &&
+          !f.isOnStrike &&
+          !f.isDismissing() &&
+          !f.isUnavailableForDispatch,
       );
     if (!driver) return;
     if (driver.isOnStrike) {
@@ -10832,6 +10851,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         assignedCropType: f.assignedCropType,
         taskState: f.taskState,
         restTimer: Number(f.getRestTimer().toFixed(2)),
+        canteenTimer: Number(f.canteenTimer.toFixed(2)),
+        canteenElapsedTimer: Number(f.canteenElapsedTimer.toFixed(2)),
         hasWateringCan: f.hasWateringCan,
         canFilled: f.canFilled,
         carryingFertilizer: f.carryingFertilizer,
@@ -10859,6 +10880,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         salesCommissionAccrued: f.salesCommissionAccrued,
         kpiExpProgress: f.kpiExpProgress,
         driverDeliveredTrips: f.driverDeliveredTrips,
+        consecutiveTrips: f.consecutiveTrips,
+        assignedTruckId: f.assignedTruckId,
+        driverTaskPhase: f.driverTaskPhase,
         postHarvestPhase: f.postHarvestPhase,
         buyerPendingProposalId: f.buyerPendingProposalId,
       })),
@@ -11425,6 +11449,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         fData.driverDeliveredTrips ?? 0,
         fData.postHarvestPhase ?? 'none',
         fData.buyerPendingProposalId ?? null,
+        fData.consecutiveTrips ?? 0,
+        fData.assignedTruckId ?? null,
+        fData.driverTaskPhase ?? 'none',
+        fData.canteenTimer ?? 0,
+        fData.canteenElapsedTimer,
       );
       if (fData.carryingCrop && fData.carryingCrop in CROP_CONFIG) {
         farmer.carryingCrop = fData.carryingCrop;

@@ -396,6 +396,7 @@ export class Farmer extends Unit {
   private buyerScanTimer = 1.5;
   private porterScanTimer = 0.8;
   public canteenTimer = 0;
+  public canteenElapsedTimer = 0;
   private restZoneTarget: 'main' | 'fish' = 'main';
 
   private carriedWheatMesh: THREE.Group;
@@ -986,8 +987,16 @@ export class Farmer extends Unit {
     return this.taskState === 'eatingAtCanteen';
   }
 
+  public get isUnavailableForDispatch(): boolean {
+    return (
+      this.isBusyEating ||
+      (this.profession === 'driver' &&
+        (this.taskState === 'movingToRest' || this.taskState === 'resting'))
+    );
+  }
+
   private rejectIfBusyEating(_world?: WorldBridge): boolean {
-    return this.isBusyEating;
+    return this.isUnavailableForDispatch;
   }
 
   public getRestTimer(): number {
@@ -1009,6 +1018,7 @@ export class Farmer extends Unit {
     }
     this.restTimer = 0;
     this.canteenTimer = 0;
+    this.canteenElapsedTimer = 0;
     this.postHarvestPhase = 'none';
     if (this.activity === 'resting') {
       this.activity = 'idle';
@@ -3198,6 +3208,7 @@ export class Farmer extends Unit {
     const seat = canteen.reserveCanteenSeat(this.id);
     this.postHarvestPhase = 'canteen';
     this.canteenTimer = duration;
+    this.canteenElapsedTimer = 0;
     this.taskState = 'movingToCanteen';
     this.activity = 'moving';
     this.syncPropsVisibility();
@@ -3208,6 +3219,7 @@ export class Farmer extends Unit {
       this.taskState = 'eatingAtCanteen';
       this.activity = 'resting';
       this.canteenTimer = duration;
+      this.canteenElapsedTimer = 0;
       this.syncPropsVisibility();
     });
   }
@@ -3526,6 +3538,7 @@ export class Farmer extends Unit {
     this.driverTaskPhase = 'canteen_after_trips';
     this.postHarvestPhase = 'canteen';
     this.canteenTimer = duration;
+    this.canteenElapsedTimer = 0;
     this.taskState = 'movingToCanteen';
     this.activity = 'moving';
     this.syncPropsVisibility();
@@ -3536,8 +3549,31 @@ export class Farmer extends Unit {
       this.taskState = 'eatingAtCanteen';
       this.activity = 'resting';
       this.canteenTimer = duration;
+      this.canteenElapsedTimer = 0;
       this.syncPropsVisibility();
     });
+  }
+
+  private finishCanteenMeal(world: WorldBridge): void {
+    this.canteenTimer = 0;
+    this.canteenElapsedTimer = 0;
+    world.getCanteen().releaseCanteenSeat(this.id);
+
+    const walkablePoint = this.navGrid?.getNearestWalkablePoint(this.group.position);
+    if (walkablePoint) {
+      this.group.position.copy(walkablePoint);
+    }
+
+    this.taskState = 'idle';
+    this.activity = 'idle';
+    if (this.profession === 'driver' || this.driverTaskPhase === 'canteen_after_trips') {
+      this.consecutiveTrips = 0;
+      this.driverTaskPhase = 'none';
+      this.postHarvestPhase = 'none';
+      this.startResting(world, 30, 'main');
+    } else {
+      this.startResting(world, 30, 'main');
+    }
   }
 
   public commandDriverBringTruckToParking(truck: Truck, world: WorldBridge): boolean {
@@ -4971,7 +5007,9 @@ export class Farmer extends Unit {
       case 'movingToCanteen':
         return 'Đang đi tới Nhà Ăn dùng bữa tiếp sức';
       case 'eatingAtCanteen':
-        return `Đang ăn cơm tiếp sức (còn ${Math.max(1, Math.ceil(this.canteenTimer))}s)`;
+        return this.canteenTimer > 0
+          ? `Đang ăn cơm tiếp sức (còn ${Math.max(1, Math.ceil(this.canteenTimer))}s)`
+          : 'Đang nghỉ ngơi...';
       case 'movingToRest':
         return this.restZoneTarget === 'fish'
           ? 'Đang đi tới Khu Nghỉ Ngơi Thủy Sản'
@@ -5100,6 +5138,7 @@ export class Farmer extends Unit {
     savedAssignedTruckId: string | null = null,
     savedDriverTaskPhase = 'none',
     savedCanteenTimer = 0,
+    savedCanteenElapsedTimer?: number,
   ): void {
     if (isLeveledProfession(this.profession)) {
       if (typeof savedLevel === 'number') {
@@ -5210,6 +5249,29 @@ export class Farmer extends Unit {
       const penRef = assignedPenId ? world.findPenById(assignedPenId) : null;
       if (penRef) penRef.assignedFarmerId = this.id;
       if (savedTaskState === 'eatingAtCanteen') {
+        const savedElapsed =
+          typeof savedCanteenElapsedTimer === 'number' && Number.isFinite(savedCanteenElapsedTimer)
+            ? Math.max(0, savedCanteenElapsedTimer)
+            : Math.max(0, 30 - savedCanteenTimer);
+        if (savedCanteenTimer <= 0 || savedElapsed > 35) {
+          this.canteenTimer = 0;
+          this.canteenElapsedTimer = 0;
+          this.taskState = 'idle';
+          this.activity = 'idle';
+          world.getCanteen().releaseCanteenSeat(this.id);
+          const walkablePoint = this.navGrid?.getNearestWalkablePoint(this.group.position);
+          if (walkablePoint) {
+            this.group.position.copy(walkablePoint);
+          }
+          if (this.profession === 'driver' || this.driverTaskPhase === 'canteen_after_trips') {
+            this.consecutiveTrips = 0;
+            this.driverTaskPhase = 'none';
+            this.startResting(world, 30, 'main');
+          } else {
+            this.startResting(world, 30, 'main');
+          }
+          return;
+        }
         const seat = world.getCanteen().reserveCanteenSeat(this.id);
         this.group.position.set(seat.seatPos.x, 0, seat.seatPos.z);
         this.group.rotation.y = seat.facingYaw;
@@ -5217,6 +5279,7 @@ export class Farmer extends Unit {
         this.activity = 'resting';
         this.postHarvestPhase = 'canteen';
         this.canteenTimer = rem;
+        this.canteenElapsedTimer = savedElapsed;
         this.syncPropsVisibility();
       } else if (this.profession === 'driver') {
         this.startDriverCanteenMeal(world, rem);
@@ -6094,23 +6157,9 @@ export class Farmer extends Unit {
       this.restAnimTime += delta;
       this.restBadgeSprite.position.y = 2.38 + Math.sin(this.restAnimTime * 2.4) * 0.06;
       this.canteenTimer -= delta;
+      this.canteenElapsedTimer += delta;
       if (this.canteenTimer <= 0) {
-        world.getCanteen().releaseCanteenSeat(this.id);
-        const canteenPt = world.getCanteen().interactPoint;
-        this.group.position.set(canteenPt.x, 0, canteenPt.z);
-        if (this.profession === 'driver' || this.driverTaskPhase === 'canteen_after_trips') {
-          this.consecutiveTrips = 0;
-          this.driverTaskPhase = 'none';
-          this.postHarvestPhase = 'none';
-          world.spawnFloatingText(
-            this.getHeadWorldPosition(),
-            'Ăn no tiếp sức — Về Khu Nghỉ Ngơi trực lệnh!',
-            'farmer',
-          );
-          this.startDriverWaitAtRestArea(world);
-        } else {
-          this.startResting(world, 30, 'main');
-        }
+        this.finishCanteenMeal(world);
       }
     } else if (this.taskState === 'driverWaitingAtRest') {
       this.activity = 'resting';
@@ -6444,8 +6493,8 @@ export class Farmer extends Unit {
       ? `${this.name} · ${'★'.repeat(this.level)} Lv.${this.level}`
       : this.name;
     const eatingTimer =
-      this.taskState === 'eatingAtCanteen'
-        ? `🍜 ${Math.max(0, Math.ceil(this.canteenTimer))}s`
+      this.taskState === 'eatingAtCanteen' && this.canteenTimer > 0
+        ? `🍜 ${Math.max(1, Math.ceil(this.canteenTimer))}s`
         : undefined;
     this.updateOverheadLabels(detailTitle, this.getStatusText(world), iconKind, tone, eatingTimer);
   }

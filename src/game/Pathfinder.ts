@@ -172,6 +172,12 @@ export class NavigationGrid {
     return this.gridToWorld(cell.gx, cell.gz);
   }
 
+  public getNearestWalkablePoint(worldPos: THREE.Vector3): THREE.Vector3 | null {
+    const raw = this.worldToGrid(worldPos.x, worldPos.z);
+    const cell = this.findNearestWalkableCell(raw.gx, raw.gz);
+    return cell ? this.gridToWorld(cell.gx, cell.gz) : null;
+  }
+
   /**
    * Finds the nearest valid asphalt cell center biased toward targetWorld to recover stuck trucks.
    */
