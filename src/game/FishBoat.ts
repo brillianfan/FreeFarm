@@ -4,6 +4,7 @@ import { NavigationGrid } from './Pathfinder';
 import {
   FishBoatState,
   FishBoatSummary,
+  FISH_BOAT_CAPACITY,
   FishSpecies,
   FloatingTextTone,
   SavedFishBoatData,
@@ -26,7 +27,7 @@ export interface FishBoatWorldBridge {
 export class FishBoat {
   public readonly id = 'fish-boat-1';
   public readonly name = 'Tàu Chở Cá Sông Đông';
-  public readonly capacity = 80;
+  public readonly capacity = FISH_BOAT_CAPACITY;
   public readonly speed = 5.4;
   public readonly group: THREE.Group;
   public readonly hitMesh: THREE.Mesh;
@@ -350,7 +351,7 @@ export class FishBoat {
     const total = this.getTotalCargo();
     switch (this.state) {
       case 'MOORED':
-        return 'Neo đậu tại Bến Sông · Sẵn sàng xuất cá (0/80)';
+        return `Neo đậu tại Bến Sông · Sẵn sàng xuất cá (0/${this.capacity})`;
       case 'SAILING_TO_PIER':
         return `Đang cập Bến Xuất Cá Vùng Nuôi (${total}/${this.capacity})`;
       case 'LOADING_FISH': {

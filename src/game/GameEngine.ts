@@ -110,6 +110,7 @@ import {
   PenSummary,
   PenType,
   PLOT_BUY_PRICE,
+  PLOT_RENT_GROWTH_PER_LEVEL,
   PLOT_RENT_DAILY,
   PlotSummary,
   PROCESSING_RECIPES,
@@ -1086,7 +1087,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   private getPlotRentPrice(): number {
-    return Math.round(PLOT_RENT_DAILY * (1 + 0.2 * (this.getFarmLevel() - 1)));
+    return Math.round(
+      PLOT_RENT_DAILY * (1 + PLOT_RENT_GROWTH_PER_LEVEL * (this.getFarmLevel() - 1)),
+    );
   }
 
   private getPlotBuyPrice(): number {

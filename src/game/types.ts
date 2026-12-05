@@ -292,6 +292,7 @@ export const BANK_LOAN_PACKAGES = [200, 500, 1000] as const;
 export const STARTER_PLOT_COUNT = 4;
 export const TOTAL_PLOT_SLOTS = 30;
 export const PLOT_RENT_DAILY = 25;
+export const PLOT_RENT_GROWTH_PER_LEVEL = 0.2;
 export const PLOT_BUY_PRICE = 1250; // Base price, dynamic price is 50x current rent
 export const LIVESTOCK_LOT_PRICE_GROWTH = 1.15;
 
@@ -334,6 +335,7 @@ export const FISH_POND_REQUIRED_LEVEL = 6;
 export const TOTAL_FISH_POND_LOTS = 10;
 export const FISH_LOT_RENT_DAILY = 150;
 export const FISH_LOT_BUY_PRICE = 7500;
+export const FISH_BOAT_CAPACITY = 80;
 export const FISH_POND_DIG_COST = 400;
 export const FISH_POND_MAX_LEVEL: FishPondLevel = 5;
 export const FISH_POND_UPGRADE_CONFIG: Record<
@@ -535,14 +537,14 @@ export const PROFESSION_CONFIG: Record<
   },
   retail_sales: {
     label: 'Nhân viên bán lẻ',
-    brokerageFee: 85,
+    brokerageFee: 55,
     dailyWage: 22,
     hatDesc: 'Áo xanh da trời · Tạp dề & Bảng giá',
     roleDesc: 'Theo dõi hạn mức Nhà Kho, tự bán hàng dư ra Chợ Quê & xử lý đơn nhu yếu phẩm Khu Dân Cư (Lv.3+) · Tối đa 2 người',
   },
   wholesale_sales: {
     label: 'Nhân viên bán sỉ',
-    brokerageFee: 130,
+    brokerageFee: 75,
     dailyWage: 30,
     hatDesc: 'Vest xanh đen · Cà vạt · Cặp hồ sơ',
     roleDesc: 'Đàm phán hợp đồng B2B/VIP & Thủy sản (Siêu Thị, Nhà Hàng, Khách Sạn 5 Sao, Nhà Máy Cá), điều phối Đội Xe Tải & Tàu Cá (Lv.4+) · Tối đa 2 người',
