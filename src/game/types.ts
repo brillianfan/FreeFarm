@@ -552,7 +552,7 @@ export const PROFESSION_CONFIG: Record<
     brokerageFee: 120,
     dailyWage: 30,
     hatDesc: 'Mũ lưỡi trai tím/vàng · Áo tím',
-    roleDesc: 'Kiểm tra công cụ thiếu (bình tưới, dụng cụ vệ sinh ao, xe/máy) & lập Bảng Đề Xuất Thu Mua đầu ngày (giảm từ 20% đến 28% theo cấp, Lv.4+) · Tối đa 1 người',
+    roleDesc: 'Quét quy mô canh tác, chăn nuôi & thủy sản để lập định mức vật tư đủ 420 giây; kiểm tra công cụ thiếu và áp dụng giá sỉ (Lv.4+) · Tối đa 1 người',
   },
   retail_sales: {
     label: 'Nhân viên bán lẻ',
@@ -1106,6 +1106,7 @@ export interface AgriSupplyOrder {
   chickenFeedBags?: number;
   fishFeedBags?: number;
   specialFishFeedBags?: number;
+  fishMedicineBottles?: number;
   strawStored?: number;
   pangasiusFry?: number;
   carpFry?: number;
@@ -1122,6 +1123,7 @@ export type BuyerSupplyKey =
   | 'strawStored'
   | 'fishFeedBags'
   | 'specialFishFeedBags'
+  | 'fishMedicineBottles'
   | 'pangasiusFry'
   | 'carpFry';
 
@@ -1131,6 +1133,7 @@ export interface BuyerProposalItem {
   unit: string;
   requiredQty: number;
   inStockQty: number;
+  pendingQty?: number;
   buyQty: number;
   unitPriceOriginal: number;
   unitPriceWholesale: number;
@@ -1151,6 +1154,11 @@ export interface BuyerDailyProposal {
   activePlotsCount: number;
   activePensCount: number;
   activeFishPondsCount: number;
+  cropCounts?: Partial<Record<CropType, number>>;
+  chickenCount?: number;
+  cowCount?: number;
+  pangasiusPondCount?: number;
+  carpPondCount?: number;
 }
 
 export type ServiceTruckState =

@@ -1029,6 +1029,7 @@ export default function App() {
     chickenFeedBags: 0,
     fishFeedBags: 0,
     specialFishFeedBags: 0,
+    fishMedicineBottles: 0,
     strawStored: 0,
     pangasiusFry: 0,
     carpFry: 0,
@@ -2162,7 +2163,10 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={resources.gold < resources.buyerProposal.totalWholesaleCost}
+                    disabled={
+                      resources.gold < resources.buyerProposal.totalWholesaleCost ||
+                      !resources.buyerProposal.items.some((item) => item.buyQty > 0)
+                    }
                     onClick={() =>
                       engineRef.current?.approveBuyerProposal(resources.buyerProposal!.id)
                     }
@@ -3006,15 +3010,29 @@ export default function App() {
                   </div>
                 )}
                 {inspector.selectedFarmer.profession === 'buyer' &&
-                  resources.buyerProposal?.status === 'pending' && (
+                  resources.farmLevel >= 4 && (
+                    <div className="space-y-1.5">
                     <button
                       type="button"
-                      onClick={openBuyerProposalModal}
+                      onClick={() => {
+                        if (engineRef.current?.inspectBuyerSupplies()) openBuyerProposalModal();
+                      }}
                       className="w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-purple-700 hover:bg-purple-600 text-white cursor-pointer whitespace-nowrap"
                     >
                       <ClipboardList className="w-3 h-3 shrink-0" />
-                      <span>Xem Bảng Đề Xuất Thu Mua</span>
+                      <span>Kiểm tra vật tư trong ngày</span>
                     </button>
+                    {resources.buyerProposal?.status === 'pending' && (
+                      <button
+                        type="button"
+                        onClick={openBuyerProposalModal}
+                        className="w-full flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 text-white cursor-pointer whitespace-nowrap"
+                      >
+                        <ClipboardList className="w-3 h-3 shrink-0" />
+                        <span>Xem bảng đề xuất hiện tại</span>
+                      </button>
+                    )}
+                    </div>
                   )}
                 {(inspector.selectedFarmer.profession === 'farmer' ||
                   inspector.selectedFarmer.profession === 'worker') && (
@@ -5558,6 +5576,7 @@ export default function App() {
                             chickenFeedBags: 0,
                             fishFeedBags: 0,
                             specialFishFeedBags: 0,
+                            fishMedicineBottles: 0,
                             strawStored: 0,
                             pangasiusFry: 0,
                             carpFry: 0,
@@ -5587,6 +5606,7 @@ export default function App() {
                           chickenFeedBags: 0,
                           fishFeedBags: 0,
                           specialFishFeedBags: 0,
+                          fishMedicineBottles: 0,
                           strawStored: 0,
                           pangasiusFry: 0,
                           carpFry: 0,
@@ -9357,8 +9377,10 @@ export default function App() {
                     <p className="text-[11px] leading-relaxed text-slate-200">
                       <strong>Kế toán</strong> mở Sổ Thu - Chi, giảm quỹ lương từ <strong>15–23%</strong>
                       theo cấp, giảm <strong>15%</strong> chi phí thuê & <strong>20%</strong> thuế.{' '}
-                      <strong>Nhân viên thu mua (Mũ tím/vàng)</strong> mua bù
-                      công cụ thiếu & lập <strong>Bảng Đề Xuất Thu Mua đầu ngày (giảm thêm 2% mỗi cấp)</strong>.
+                      <strong>Nhân viên thu mua (Mũ tím/vàng)</strong> quét quy mô trồng trọt,
+                      chăn nuôi và thủy sản để lập định mức đủ ngày 420 giây; Ông chủ có thể chỉnh
+                      từng dòng trước khi duyệt chi. Nhân viên cũng mua bù công cụ thiếu và áp dụng
+                      chiết khấu giá sỉ theo cấp.
                     </p>
                   </div>
 
@@ -10259,6 +10281,16 @@ export default function App() {
                           {proposal.activeFishPondsCount} ao cá
                         </span>
                       </p>
+                      <p className="text-[10px] text-slate-400 mt-1">
+                        Cây: {CROP_CONFIG.wheat.label} {proposal.cropCounts?.wheat ?? 0} ·{' '}
+                        {CROP_CONFIG.corn.label} {proposal.cropCounts?.corn ?? 0} ·{' '}
+                        {CROP_CONFIG.carrot.label} {proposal.cropCounts?.carrot ?? 0} ·{' '}
+                        {CROP_CONFIG.tomato.label} {proposal.cropCounts?.tomato ?? 0} ·{' '}
+                        {CROP_CONFIG.potato.label} {proposal.cropCounts?.potato ?? 0}
+                        {' · '}Gà {proposal.chickenCount ?? 0} con · Bò {proposal.cowCount ?? 0} con
+                        {' · '}Cá Tra {proposal.pangasiusPondCount ?? 0} ao · Cá Chép{' '}
+                        {proposal.carpPondCount ?? 0} ao
+                      </p>
                     </div>
                   </div>
                   <button
@@ -10277,8 +10309,8 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <Truck className="w-4 h-4 text-purple-300 shrink-0" />
                       <span>
-                        Sau khi duyệt chi, Nhân Viên Thu Mua sẽ tới Trung Tâm Vật Tư Nông Nghiệp đặt
-                        đơn giá sỉ và Xe tải giao hàng sẽ chở vật tư về tập kết tại Nhà Kho.
+                        Định mức tính cho trọn ngày 420 giây. Sau khi duyệt chi, Nhân Viên Thu Mua
+                        tới Trung Tâm Dịch Vụ Nông Nghiệp; xe dịch vụ chở vật tư về kho tương ứng.
                       </span>
                     </div>
                     {proposal.status === 'buying' || proposal.status === 'approved' ? (
@@ -10294,19 +10326,17 @@ export default function App() {
 
                   {proposal.items.length === 0 ? (
                     <div className="p-6 rounded-xl bg-[#221c30] border border-white/10 text-center text-slate-300">
-                      Kho vật tư hiện đã đủ định mức vận hành cho ngày hôm nay.
+                      Không có khu trồng trọt, chuồng nuôi hoặc ao cá đang hoạt động cần vật tư.
                     </div>
                   ) : (
                     <div className="overflow-x-auto rounded-xl border border-white/10 bg-[#15111d]">
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-white/10 bg-[#1e182b] text-[11px] uppercase tracking-wide text-slate-300">
-                            <th className="py-2.5 px-3">Vật tư & Định mức</th>
-                            <th className="py-2.5 px-2.5 text-right">Cần/ngày</th>
-                            <th className="py-2.5 px-2.5 text-right">Tồn kho</th>
-                            <th className="py-2.5 px-2.5 text-right">Đặt mua</th>
-                            <th className="py-2.5 px-2.5 text-right">Đơn giá sỉ</th>
-                            <th className="py-2.5 px-3 text-right">Thành tiền</th>
+                            <th className="py-2.5 px-3">Hạng mục vật tư</th>
+                            <th className="py-2.5 px-2.5">Cơ sở tính toán</th>
+                            <th className="py-2.5 px-2.5 text-right">Tồn kho / Cần mua</th>
+                            <th className="py-2.5 px-3 text-right">Thành tiền giá sỉ</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-white/8">
@@ -10314,27 +10344,52 @@ export default function App() {
                             <tr key={item.key} className="hover:bg-white/[0.03]">
                               <td className="py-2.5 px-3">
                                 <div className="font-semibold text-white">{item.label}</div>
-                                <div className="text-[11px] text-slate-400">{item.reason}</div>
                               </td>
-                              <td className="py-2.5 px-2.5 text-right font-mono-num text-slate-200 whitespace-nowrap">
-                                {item.requiredQty} {item.unit}
+                              <td className="py-2.5 px-2.5 text-[11px] text-slate-300 min-w-48">
+                                {item.reason}
+                                <div className="mt-1 text-slate-500">
+                                  Nhu cầu: {item.requiredQty} {item.unit}
+                                </div>
                               </td>
-                              <td className="py-2.5 px-2.5 text-right font-mono-num text-sky-300 whitespace-nowrap">
-                                {item.inStockQty} {item.unit}
+                              <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                                <div className="font-mono-num text-sky-300">
+                                  Tồn: {item.inStockQty}
+                                  {item.pendingQty ? ` (+${item.pendingQty} đang giao)` : ''}
+                                </div>
+                                <label className="mt-1 inline-flex items-center justify-end gap-1 text-slate-300">
+                                  Mua
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step={1}
+                                    value={item.buyQty}
+                                    disabled={!isPending}
+                                    onChange={(event) => {
+                                      const quantity = Number(event.currentTarget.value);
+                                      if (event.currentTarget.value !== '' && Number.isFinite(quantity)) {
+                                        engineRef.current?.updateBuyerProposalQuantity(
+                                          proposal.id,
+                                          item.key,
+                                          quantity,
+                                        );
+                                      }
+                                    }}
+                                    className="w-16 rounded border border-white/15 bg-[#201a2a] px-1.5 py-0.5 text-right font-mono-num text-purple-200 disabled:opacity-70"
+                                    aria-label={`Số lượng ${item.label} cần mua`}
+                                  />
+                                  {item.unit}
+                                </label>
                               </td>
-                              <td className="py-2.5 px-2.5 text-right font-mono-num font-bold text-purple-200 whitespace-nowrap">
-                                +{item.buyQty} {item.unit}
-                              </td>
-                              <td className="py-2.5 px-2.5 text-right font-mono-num whitespace-nowrap">
+                              <td className="py-2.5 px-3 text-right font-mono-num whitespace-nowrap">
                                 <span className="text-slate-500 line-through mr-1">
                                   {item.unitPriceOriginal}V
                                 </span>
-                                <span className="text-emerald-300 font-semibold">
-                                  {item.unitPriceWholesale}V
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono-num font-bold text-amber-300 whitespace-nowrap">
-                                {item.totalCost.toLocaleString('vi-VN')}V
+                                <div className="text-emerald-300 font-semibold">
+                                  {item.unitPriceWholesale}V/đv
+                                </div>
+                                <div className="mt-1 font-bold text-amber-300">
+                                  {item.totalCost.toLocaleString('vi-VN')}V
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -10396,7 +10451,9 @@ export default function App() {
                     {isPending && (
                       <button
                         type="button"
-                        disabled={insufficientGold || proposal.items.length === 0}
+                        disabled={
+                          insufficientGold || !proposal.items.some((item) => item.buyQty > 0)
+                        }
                         onClick={() => {
                           if (engineRef.current?.approveBuyerProposal(proposal.id)) {
                             setBuyerProposalOpen(false);
@@ -10406,7 +10463,8 @@ export default function App() {
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>
-                          Duyệt chi ({proposal.totalWholesaleCost.toLocaleString('vi-VN')}V)
+                          Duyệt Chi & Đi Mua Ngay (
+                          {proposal.totalWholesaleCost.toLocaleString('vi-VN')}V)
                         </span>
                       </button>
                     )}

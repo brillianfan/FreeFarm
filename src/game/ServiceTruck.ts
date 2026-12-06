@@ -16,6 +16,9 @@ function mergeSupplyOrders(target: AgriSupplyOrder, add: AgriSupplyOrder): void 
   if (add.specialFishFeedBags) {
     target.specialFishFeedBags = (target.specialFishFeedBags ?? 0) + add.specialFishFeedBags;
   }
+  if (add.fishMedicineBottles) {
+    target.fishMedicineBottles = (target.fishMedicineBottles ?? 0) + add.fishMedicineBottles;
+  }
   if (add.strawStored) target.strawStored = (target.strawStored ?? 0) + add.strawStored;
   if (add.pangasiusFry) target.pangasiusFry = (target.pangasiusFry ?? 0) + add.pangasiusFry;
   if (add.carpFry) target.carpFry = (target.carpFry ?? 0) + add.carpFry;
@@ -35,6 +38,7 @@ export function countSupplyOrderItems(order: AgriSupplyOrder | null | undefined)
     (order.chickenFeedBags ?? 0) +
     (order.fishFeedBags ?? 0) +
     (order.specialFishFeedBags ?? 0) +
+    (order.fishMedicineBottles ?? 0) +
     (order.strawStored ?? 0) +
     (order.pangasiusFry ?? 0) +
     (order.carpFry ?? 0)
@@ -278,6 +282,7 @@ export class ServiceDeliveryTruck {
       { key: 'chickenFeedBags', color: 0xf59e0b },
       { key: 'fishFeedBags', color: 0x0284c7 },
       { key: 'specialFishFeedBags', color: 0x14b8a6 },
+      { key: 'fishMedicineBottles', color: 0xef4444 },
       { key: 'strawStored', color: 0xeab308 },
     ];
     const crateEntries: number[] = [];
@@ -376,6 +381,7 @@ export class ServiceDeliveryTruck {
       chickenFeedBags: 0,
       fishFeedBags: 0,
       specialFishFeedBags: 0,
+      fishMedicineBottles: 0,
       strawStored: 0,
       pangasiusFry: 0,
       carpFry: 0,
@@ -393,6 +399,7 @@ export class ServiceDeliveryTruck {
       totals.chickenFeedBags += o.chickenFeedBags ?? 0;
       totals.fishFeedBags += o.fishFeedBags ?? 0;
       totals.specialFishFeedBags += o.specialFishFeedBags ?? 0;
+      totals.fishMedicineBottles += o.fishMedicineBottles ?? 0;
       totals.strawStored += o.strawStored ?? 0;
       totals.pangasiusFry += o.pangasiusFry ?? 0;
       totals.carpFry += o.carpFry ?? 0;
@@ -416,6 +423,9 @@ export class ServiceDeliveryTruck {
     if (order.fishFeedBags && order.fishFeedBags > 0) clean.fishFeedBags = Math.floor(order.fishFeedBags);
     if (order.specialFishFeedBags && order.specialFishFeedBags > 0) {
       clean.specialFishFeedBags = Math.floor(order.specialFishFeedBags);
+    }
+    if (order.fishMedicineBottles && order.fishMedicineBottles > 0) {
+      clean.fishMedicineBottles = Math.floor(order.fishMedicineBottles);
     }
     if (order.strawStored && order.strawStored > 0) clean.strawStored = Math.floor(order.strawStored);
     if (order.pangasiusFry && order.pangasiusFry > 0) clean.pangasiusFry = Math.floor(order.pangasiusFry);
