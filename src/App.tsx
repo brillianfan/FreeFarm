@@ -66,6 +66,7 @@ import {
   CROP_CONFIG,
   CropType,
   DAY_DURATION,
+  DEFAULT_INVENTORY_ALLOCATION_CONFIG,
   DEFAULT_RESERVE_LIMITS,
   DRIVER_KPI_BONUS_GOLD,
   DRIVER_KPI_TRIPS_STEP,
@@ -881,6 +882,9 @@ export default function App() {
     farmLevelProgressPct: 0,
     farmNextUnlockText: FARM_LEVEL_UNLOCKS[2],
     reserveLimits: { ...DEFAULT_RESERVE_LIMITS },
+    allocationConfig: { ...DEFAULT_INVENTORY_ALLOCATION_CONFIG },
+    inventoryAllocations: [],
+    autoCloseB2BContracts: true,
   });
 
   const [hireCandidates, setHireCandidates] = useState<
@@ -1645,6 +1649,452 @@ export default function App() {
       case 'carp':
         return resources.carpStored;
     }
+  };
+
+  const renderThreeStreamAllocationPanel = (showFleetAndContracts: boolean) => {
+    const cfg = resources.allocationConfig;
+    const allocations = resources.inventoryAllocations;
+    const hasWholesaleChannel =
+      resources.truckCount > 0 && resources.staffCounts.wholesale_sales > 0;
+    const retailSharePct = Math.max(0, 100 - cfg.wholesaleSharePct);
+    const activeWindmills = inspector.processors.filter(
+      (p) => p.type === 'windmill' && p.isRented,
+    ).length;
+    const activeBakeries = inspector.processors.filter(
+      (p) => p.type === 'bakery' && p.isRented,
+    ).length;
+    const activeCheesePlants = inspector.processors.filter(
+      (p) => p.type === 'cheese_factory' && p.isRented,
+    ).length;
+    const activeB2BContracts = contracts.filter(
+      (c) => !c.completed && c.targetArea !== 'residential_area' && c.targetArea !== 'seafood_plant',
+    );
+    const overstockItems = allocations.filter((a) => a.overstockUnlocked > 0);
+    const totalWholesaleUnits = allocations.reduce((s, a) => s + a.wholesaleAvailable, 0);
+    const totalRetailUnits = allocations.reduce((s, a) => s + a.retailAvailable, 0);
+
+    return (
+      <div className="space-y-3 text-xs">
+        {/* Top Control Bar: Auto-Close B2B + Scan + Wholesale Fallback Notice */}
+        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#161f19] border border-white/10">
+          <div className="min-w-0">
+            <div className="font-semibold text-white">
+              Tự động điều phối Bán sỉ & Hợp đồng B2B
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {hasWholesaleChannel
+                ? `Đang mở 3 luồng · Sỉ ${totalWholesaleUnits} đv · Lẻ ${totalRetailUnits} đv`
+                : 'Chưa đủ Xe tải / NV Bán sỉ — Tự động mở 100% hàng dư cho Bán lẻ tạo dòng tiền'}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                engineRef.current?.setAutoCloseB2BContracts(!resources.autoCloseB2BContracts)
+              }
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                resources.autoCloseB2BContracts
+                  ? 'bg-emerald-700 hover:bg-emerald-600 border-emerald-400/50 text-white'
+                  : 'bg-slate-800 hover:bg-slate-700 border-white/15 text-slate-200'
+              }`}
+            >
+              Tự động chốt HĐ B2B: {resources.autoCloseB2BContracts ? 'BẬT' : 'TẮT'}
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.triggerManualWholesaleScan()}
+              disabled={resources.farmLevel < 4 || resources.staffCounts.wholesale_sales === 0}
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-700 hover:bg-amber-600 disabled:bg-slate-800 disabled:text-slate-500 text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Quét kho & Gom đơn
+            </button>
+          </div>
+        </div>
+
+        {/* Rule Editors: Stream 1 Reserves + Stream 2/3 Ratio + Anti-Overstock */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          {/* Stream 1: Processing Plant Safety Reserve */}
+          <div className="p-2.5 rounded-lg bg-[#202c24] border border-amber-400/25 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-amber-300">
+                Luồng 1 · Dự trữ Xưởng Chế Biến
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  engineRef.current?.setAllocationConfig({
+                    scaleByRentedPlants: !cfg.scaleByRentedPlants,
+                  })
+                }
+                className={`px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap cursor-pointer ${
+                  cfg.scaleByRentedPlants
+                    ? 'bg-amber-700/80 border-amber-400/50 text-white'
+                    : 'bg-[#161f19] border-white/15 text-slate-300'
+                }`}
+              >
+                {cfg.scaleByRentedPlants ? 'Nhân theo số xưởng: BẬT' : 'Mức cố định'}
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {[
+                {
+                  label: 'Lúa mì (Cối Xay Gió)',
+                  active: activeWindmills > 0,
+                  val: cfg.processingMinWheat,
+                  onChange: (v: number) =>
+                    engineRef.current?.setAllocationConfig({ processingMinWheat: v }),
+                },
+                {
+                  label: 'Trứng gà (Xưởng Bánh Mì)',
+                  active: activeBakeries > 0,
+                  val: cfg.processingMinEggs,
+                  onChange: (v: number) =>
+                    engineRef.current?.setAllocationConfig({ processingMinEggs: v }),
+                },
+                {
+                  label: 'Sữa bò (Xưởng Phô Mai)',
+                  active: activeCheesePlants > 0,
+                  val: cfg.processingMinMilk,
+                  onChange: (v: number) =>
+                    engineRef.current?.setAllocationConfig({ processingMinMilk: v }),
+                },
+              ].map((row) => (
+                <div
+                  key={row.label}
+                  className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#161f19] border border-white/10"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-medium text-slate-100 truncate">
+                      {row.label}
+                    </div>
+                    <div
+                      className={`text-[10px] ${
+                        row.active ? 'text-emerald-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {row.active ? 'Xưởng đang thuê — Đang khóa dự trữ' : 'Xưởng chưa thuê'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => row.onChange(Math.max(0, row.val - 2))}
+                      className="w-5 h-5 rounded bg-[#202c24] hover:bg-white/10 text-slate-200 border border-white/10 font-mono-num cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <span className="w-8 text-center font-mono-num font-bold text-amber-200">
+                      {row.val}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => row.onChange(Math.min(200, row.val + 2))}
+                      className="w-5 h-5 rounded bg-[#202c24] hover:bg-white/10 text-slate-200 border border-white/10 font-mono-num cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Stream 2/3 Ratio & Anti-Overstock Clearance */}
+          <div className="p-2.5 rounded-lg bg-[#202c24] border border-cyan-400/25 space-y-2.5">
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="font-semibold text-cyan-300">
+                  Luồng 2 & 3 · Tỷ lệ Sỉ / Lẻ (Nông sản & Sữa/Trứng)
+                </span>
+                <span className="font-mono-num font-bold text-white">
+                  {cfg.wholesaleSharePct}% / {retailSharePct}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={cfg.wholesaleSharePct}
+                onChange={(e) =>
+                  engineRef.current?.setAllocationConfig({
+                    wholesaleSharePct: Number(e.target.value),
+                  })
+                }
+                className="w-full accent-cyan-400 cursor-pointer"
+                aria-label="Tỷ lệ phân bổ Bán sỉ và Bán lẻ"
+              />
+              <div className="grid grid-cols-4 gap-1 mt-1.5">
+                {[80, 70, 60, 50].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.setAllocationConfig({ wholesaleSharePct: pct })
+                    }
+                    className={`px-1.5 py-1 rounded text-[10px] font-mono-num font-semibold border cursor-pointer ${
+                      cfg.wholesaleSharePct === pct
+                        ? 'bg-cyan-700 border-cyan-400 text-white'
+                        : 'bg-[#161f19] border-white/10 text-slate-300 hover:bg-white/5'
+                    }`}
+                  >
+                    {pct}/{100 - pct}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-emerald-300">
+                  Xả kho chống tồn đọng (Vượt ngưỡng)
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.setAllocationConfig({
+                        overstockThreshold: Math.max(20, cfg.overstockThreshold - 5),
+                      })
+                    }
+                    className="w-5 h-5 rounded bg-[#161f19] hover:bg-white/10 text-slate-200 border border-white/10 font-mono-num cursor-pointer"
+                  >
+                    -
+                  </button>
+                  <span className="w-10 text-center font-mono-num font-bold text-emerald-200">
+                    {cfg.overstockThreshold}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.setAllocationConfig({
+                        overstockThreshold: Math.min(300, cfg.overstockThreshold + 5),
+                      })
+                    }
+                    className="w-5 h-5 rounded bg-[#161f19] hover:bg-white/10 text-slate-200 border border-white/10 font-mono-num cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <div className="text-[10px] text-slate-400 leading-snug">
+                Mặt hàng vượt <strong className="text-slate-200">{cfg.overstockThreshold}</strong> đv
+                (hoặc &gt;80% sức chứa{' '}
+                <strong className="text-slate-200">{cfg.warehouseItemCapacity}</strong>) tự động mở
+                khóa phần dôi dư cho cả Bán sỉ và Bán lẻ.
+                {overstockItems.length > 0 && (
+                  <span className="text-amber-300 font-semibold">
+                    {' '}
+                    Đang xả: {overstockItems.map((o) => `${o.label} (+${o.overstockUnlocked})`).join(', ')}.
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3-Column Allocation Table */}
+        <div className="rounded-lg bg-[#161f19] border border-white/10 overflow-hidden">
+          <div className="flex items-center justify-between px-3 py-2 bg-[#1c2820] border-b border-white/10">
+            <span className="font-semibold text-white">
+              Bảng Phân Bổ Tồn Kho 3 Luồng (Thời gian thực)
+            </span>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.resetAllocationConfig()}
+              className="text-[11px] text-slate-300 hover:text-white underline cursor-pointer"
+            >
+              Khôi phục mặc định
+            </button>
+          </div>
+          <div className="overflow-x-auto max-h-60 overflow-y-auto">
+            <table className="w-full text-left border-collapse text-[11px]">
+              <thead className="sticky top-0 bg-[#141d17] text-slate-400 border-b border-white/10">
+                <tr>
+                  <th className="py-1.5 px-2.5 font-medium">Mặt hàng</th>
+                  <th className="py-1.5 px-2 text-right font-medium">Tổng kho</th>
+                  <th className="py-1.5 px-2 text-right font-medium">Khóa HĐ</th>
+                  <th className="py-1.5 px-2 text-right font-medium text-amber-300">
+                    Dự trữ Xưởng/AT
+                  </th>
+                  <th className="py-1.5 px-2 text-right font-medium text-cyan-300">
+                    Dành cho Bán Sỉ
+                  </th>
+                  <th className="py-1.5 px-2.5 text-right font-medium text-emerald-300">
+                    Dành cho Bán Lẻ
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {allocations.map((row) => (
+                  <tr key={row.key} className="hover:bg-white/[0.03]">
+                    <td className="py-1.5 px-2.5">
+                      <div className="font-medium text-slate-100">{row.label}</div>
+                      {row.overstockUnlocked > 0 && (
+                        <div className="text-[10px] text-amber-300">
+                          Đang xả kho +{row.overstockUnlocked}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono-num font-semibold text-white">
+                      {row.totalStock}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono-num text-violet-300">
+                      {row.contractReserved}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono-num text-amber-300">
+                      {row.processingReserve}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono-num font-semibold text-cyan-300">
+                      {row.wholesaleAvailable}
+                    </td>
+                    <td className="py-1.5 px-2.5 text-right font-mono-num font-semibold text-emerald-300">
+                      {row.retailAvailable}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Active B2B Contracts & Live Truck Fleet Progress (Executive Office) */}
+        {showFleetAndContracts && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Active B2B Contracts */}
+            <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-amber-300">
+                  Hợp đồng B2B đang theo dõi ({activeB2BContracts.length})
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  {resources.autoCloseB2BContracts ? 'NV Bán sỉ tự chốt' : 'Chờ Ông chủ duyệt'}
+                </span>
+              </div>
+              {activeB2BContracts.length === 0 ? (
+                <div className="p-3 rounded bg-[#161f19] text-slate-400 text-center">
+                  Chưa có hợp đồng B2B mở. Đạt ≥ 15 hàng Bán sỉ hoặc bấm Quét kho để gom đơn.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                  {activeB2BContracts.map((c) => {
+                    const reqTotal = c.requirements.reduce((s, r) => s + r.required, 0);
+                    const delivTotal = c.requirements.reduce((s, r) => s + r.delivered, 0);
+                    return (
+                      <div
+                        key={c.id}
+                        className="p-2 rounded bg-[#161f19] border border-white/10 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-white truncate">
+                            {c.code} · {c.title}
+                          </span>
+                          <span className="font-mono-num text-amber-300 font-bold shrink-0">
+                            +{c.bonusGold}V
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-slate-300 font-mono-num">
+                          {c.requirements.map((r) => {
+                            const d = TRUCK_CARGO_ITEMS.find((it) => it.key === r.item);
+                            return (
+                              <span key={r.item}>
+                                {d?.label ?? r.item}: {r.delivered}/{r.required}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <span className="font-mono-num text-[10px] text-slate-400">
+                            Tiến độ: {delivTotal}/{reqTotal} kiện · Còn {c.daysRemaining} ngày
+                          </span>
+                          {c.acceptedBySales ? (
+                            <span className="text-[10px] font-semibold text-cyan-300">
+                              Đã chốt · Đang điều xe
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => engineRef.current?.approveB2BContract(c.id)}
+                              className="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-[10px] font-semibold text-white cursor-pointer"
+                            >
+                              Chốt HĐ ngay
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Live Truck Fleet Delivery Progress */}
+            <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sky-300">
+                  Tiến độ Đội Xe Tải ({trucksList.length}/5 xe)
+                </span>
+                <span className="text-[10px] text-slate-400">3 làn bốc hàng song song</span>
+              </div>
+              {trucksList.length === 0 ? (
+                <div className="p-3 rounded bg-[#161f19] text-slate-400 text-center space-y-1.5">
+                  <div>Chưa có Xe Tải. Sales sẽ tự động thuê xe vừa cỡ khi chốt đơn có lãi.</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openShopModal('transport_company');
+                      engineRef.current?.focusTransport();
+                    }}
+                    className="px-2.5 py-1 rounded bg-blue-700 hover:bg-blue-600 text-[11px] font-semibold text-white cursor-pointer"
+                  >
+                    Mở Công ty Vận Tải
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                  {trucksList.map((t, idx) => {
+                    const boundContract = t.assignedContractId
+                      ? contracts.find((c) => c.id === t.assignedContractId)
+                      : null;
+                    return (
+                      <div
+                        key={t.id}
+                        className="p-2 rounded bg-[#161f19] border border-white/10 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-100 truncate">
+                            #{idx + 1} {t.name}{' '}
+                            {boundContract ? (
+                              <span className="text-amber-300 font-mono-num">
+                                · {boundContract.code}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            Tài xế: {t.assignedDriverName ?? t.driverName ?? 'Chưa gán'} · Làn{' '}
+                            {(t.assignedLane ?? 0) + 1} · {formatTruckStateLabel(t)}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono-num shrink-0">
+                          <div className="font-bold text-cyan-300">
+                            {t.totalCargo ?? 0}/{t.capacity}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {t.pendingLoadTotal ? `Chờ bốc ${t.pendingLoadTotal}` : 'kiện'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const marketSellRows: Array<{
@@ -4185,9 +4635,35 @@ export default function App() {
         </div>
       )}
 
+      {/* Executive Office Modal (Văn Phòng Điều Hành) */}
+      {activeShop === 'office' && (
+        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[860px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2 min-w-0">
+              <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
+              <h2 className="text-sm font-semibold text-white truncate">
+                Văn Phòng Điều Hành — Phân Bổ Tồn Kho 3 Luồng & Logistics B2B
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="mt-3">{renderThreeStreamAllocationPanel(true)}</div>
+        </div>
+      )}
+
       {/* Red Barn Modal */}
       {activeShop === 'barn' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[430px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-white/15 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div
+          className={`pointer-events-auto absolute top-14 left-3 z-40 max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-white/15 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto transition-[width] ${
+            barnTab === 'reserve' ? 'w-[740px]' : 'w-[430px]'
+          }`}
+        >
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Warehouse className="w-4 h-4 text-rose-400" />
@@ -4588,15 +5064,16 @@ export default function App() {
               );
             })()
           ) : (
-            <div className="mt-3 space-y-2.5 text-xs">
+            <div className="mt-3 space-y-3 text-xs">
+              {renderThreeStreamAllocationPanel(false)}
+
               <div className="p-2.5 rounded-lg bg-[#162326] border border-cyan-400/35 text-slate-200 leading-relaxed">
                 <div className="font-semibold text-cyan-200 mb-0.5">
-                  Hạn mức Tồn kho An toàn (Reserve Limit)
+                  Hạn mức Tồn kho Chăn nuôi & An toàn (Feed Reserve Limit)
                 </div>
                 <p className="text-[11px] text-slate-300">
-                  <strong>Nhân Viên Bán Hàng</strong> luôn giữ lại ít nhất mức tối thiểu dưới đây cho
-                  chăn nuôi & chế biến; chỉ lấy phần <strong>vượt mức</strong> mang ra Chợ Quê hoặc
-                  chốt Hợp đồng Siêu Thị.
+                  Lương thực/vật tư luôn giữ tối thiểu mức này (hoặc mức Dự trữ Xưởng ở trên nếu cao
+                  hơn) để chuồng trại & ao cá không bị thiếu thức ăn.
                 </p>
               </div>
 
@@ -4604,7 +5081,10 @@ export default function App() {
                 {RESERVE_LIMIT_ITEMS.map((item) => {
                   const stock = marketSellRows.find((row) => row.key === item.key)?.stock ?? 0;
                   const reserve = resources.reserveLimits[item.key] ?? 0;
-                  const surplus = Math.max(0, stock - reserve);
+                  const allocRow = resources.inventoryAllocations.find((a) => a.key === item.key);
+                  const surplus = allocRow
+                    ? allocRow.wholesaleAvailable + allocRow.retailAvailable
+                    : Math.max(0, stock - reserve);
                   return (
                     <div
                       key={item.key}
@@ -4624,7 +5104,7 @@ export default function App() {
                               surplus > 0 ? 'text-emerald-300 font-semibold' : 'text-slate-500'
                             }
                           >
-                            Dư bán: {surplus} {item.unit}
+                            Dư bán (Sỉ+Lẻ): {surplus} {item.unit}
                           </span>
                         </div>
                       </div>
@@ -8549,15 +9029,23 @@ export default function App() {
 
             {/* Right Column: B2B Supply Contracts */}
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between px-1">
+              <div className="flex items-center justify-between gap-2 px-1">
                 <h3 className="font-semibold text-amber-300 uppercase tracking-wide text-[11px]">
                   {contractsTab === 'vip' ? 'Hợp Đồng VIP' : 'Hợp Đồng Cung Ứng B2B'}
                 </h3>
-                <span className="text-[11px] text-slate-400">
-                  {contractsTab === 'vip'
-                    ? 'Ông chủ chọn đơn ưu tiên'
-                    : 'Mới mỗi 2 ngày · Giao tự động'}
-                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    engineRef.current?.setAutoCloseB2BContracts(!resources.autoCloseB2BContracts)
+                  }
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap shrink-0 cursor-pointer ${
+                    resources.autoCloseB2BContracts
+                      ? 'bg-emerald-700/80 border-emerald-400/50 text-white'
+                      : 'bg-slate-800 border-white/15 text-slate-200'
+                  }`}
+                >
+                  Tự chốt B2B: {resources.autoCloseB2BContracts ? 'BẬT' : 'TẮT'}
+                </button>
               </div>
               <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#121914] border border-white/10">
                 <button
@@ -8697,6 +9185,15 @@ export default function App() {
                           );
                         })}
                       </div>
+                      {!contract.isVip && !contract.completed && !contract.acceptedBySales && (
+                        <button
+                          type="button"
+                          onClick={() => engineRef.current?.approveB2BContract(contract.id)}
+                          className="w-full px-3 py-1.5 rounded-md text-[11px] font-semibold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer"
+                        >
+                          Chốt hợp đồng & Điều xe ngay
+                        </button>
+                      )}
                       {contract.isVip && !contract.completed && (
                         <div className="space-y-1">
                           {contract.vipPriority &&
@@ -10684,6 +11181,27 @@ export default function App() {
           >
             <Warehouse className="w-3.5 h-3.5 text-rose-400 shrink-0" />
             <span>Nhà Kho</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeShop === 'office') {
+                setActiveShop(null);
+              } else {
+                openShopModal('office');
+                engineRef.current?.focusOffice();
+              }
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              activeShop === 'office'
+                ? 'bg-emerald-800/80 border-emerald-400/60 text-white'
+                : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+            title="Mở Văn Phòng Điều Hành (Phân bổ Tồn kho 3 Luồng & B2B)"
+          >
+            <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Điều Hành</span>
           </button>
 
           <button

@@ -1254,6 +1254,8 @@ export interface WorldBridge {
     status: 'none' | 'waiting' | 'coordinating' | 'dispatched';
     contractCode?: string;
   };
+  runWholesaleProactiveMarketing?(salesUnit?: import('./Farmer').Farmer): boolean;
+  getRetailAvailableTotal?(): number;
   completeSalesSeafoodNegotiation(salesUnit: import('./Farmer').Farmer): {
     status: 'signed' | 'failed';
     contractCode?: string;

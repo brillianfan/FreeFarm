@@ -4528,7 +4528,13 @@ export class Farmer extends Unit {
   private runSalesMonitoringTick(world: WorldBridge): void {
     if (!isSalesProfession(this.profession) || this.isOnStrike || this.isDismissing()) return;
 
-    const contractStatus = world.tryCoordinateSalesContract(this);
+    let contractStatus = world.tryCoordinateSalesContract(this);
+    if (contractStatus.status === 'none' && this.profession === 'wholesale_sales') {
+      const created = world.runWholesaleProactiveMarketing?.(this);
+      if (created) {
+        contractStatus = world.tryCoordinateSalesContract(this);
+      }
+    }
     if (contractStatus.status !== 'none') {
       this.taskState = 'salesCoordinatingContract';
       const priorityVip = world.isVipContractPrioritized(this.salesActiveContractId);

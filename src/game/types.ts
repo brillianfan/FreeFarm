@@ -246,6 +246,39 @@ export const SEAFOOD_LARGE_LOT_MIN_QTY = 25;
 
 export type ReserveLimits = Record<MarketSellItemKey, number>;
 
+export interface InventoryAllocationConfig {
+  processingMinWheat: number;
+  processingMinEggs: number;
+  processingMinMilk: number;
+  scaleByRentedPlants: boolean;
+  wholesaleSharePct: number;
+  overstockThreshold: number;
+  warehouseItemCapacity: number;
+}
+
+export const DEFAULT_INVENTORY_ALLOCATION_CONFIG: InventoryAllocationConfig = {
+  processingMinWheat: 10,
+  processingMinEggs: 6,
+  processingMinMilk: 8,
+  scaleByRentedPlants: false,
+  wholesaleSharePct: 70,
+  overstockThreshold: 50,
+  warehouseItemCapacity: 65,
+};
+
+export interface ItemAllocationBreakdown {
+  key: MarketSellItemKey;
+  label: string;
+  unit: string;
+  streamNote: string;
+  totalStock: number;
+  processingReserve: number;
+  contractReserved: number;
+  wholesaleAvailable: number;
+  retailAvailable: number;
+  overstockUnlocked: number;
+}
+
 export const DEFAULT_RESERVE_LIMITS: ReserveLimits = {
   wheat: 15,
   corn: 15,
@@ -1284,6 +1317,9 @@ export interface GameResources {
   farmLevelProgressPct: number;
   farmNextUnlockText: string | null;
   reserveLimits: ReserveLimits;
+  allocationConfig: InventoryAllocationConfig;
+  inventoryAllocations: ItemAllocationBreakdown[];
+  autoCloseB2BContracts: boolean;
 }
 
 export type FloatingTextTone = 'gold' | 'seed' | 'rice' | 'corn' | 'farmer' | 'water' | 'warn';
@@ -1733,11 +1769,14 @@ export interface SavedGameState {
     | 23
     | 24
     | 25
-    | 26;
+    | 26
+    | 27;
   savedAt: number;
   farmXp?: number;
   farmExpKpiMilestone?: number;
   reserveLimits?: Partial<ReserveLimits>;
+  allocationConfig?: Partial<InventoryAllocationConfig>;
+  autoCloseB2BContracts?: boolean;
   hireCandidates?: Partial<Record<'farmer' | 'worker', UnitCandidateOffer>>;
   gold: number;
   wheatSeeds: number;
@@ -1826,7 +1865,8 @@ export type ServiceModalType =
   | 'transport_company'
   | 'supermarket'
   | 'seafood_plant'
-  | 'truck_loading';
+  | 'truck_loading'
+  | 'office';
 
 export interface GameCallbacks {
   onStateChange: (resources: GameResources) => void;

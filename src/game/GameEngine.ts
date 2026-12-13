@@ -51,6 +51,7 @@ import {
   CropType,
   DailyLedgerRecord,
   DAY_DURATION,
+  DEFAULT_INVENTORY_ALLOCATION_CONFIG,
   DEFAULT_RESERVE_LIMITS,
   DRIVER_CANTEEN_EAT_DURATION,
   DRIVER_KPI_BONUS_GOLD,
@@ -81,6 +82,8 @@ import {
   FishSpecies,
   FloatingTextTone,
   GameCallbacks,
+  InventoryAllocationConfig,
+  ItemAllocationBreakdown,
   getAccountantDiscountRate as getAccountantLevelDiscount,
   getFarmLevelInfo,
   getMaxFarmPlotsForLevel,
@@ -124,6 +127,7 @@ import {
   ProcessorSummary,
   PROFESSION_CONFIG,
   ProfessionType,
+  RESERVE_LIMIT_ITEMS,
   ReserveLimits,
   RETAIL_SALES_MAX_COUNT,
   SavedGameState,
@@ -329,7 +333,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private supermarketContracts: SupermarketContract[] = [];
   private nextContractSeq = 1;
   private truckLoadDispatchTimer = 0;
+  private wholesaleScanTimer = 0;
   private reserveLimits: ReserveLimits = { ...DEFAULT_RESERVE_LIMITS };
+  private allocationConfig: InventoryAllocationConfig = {
+    ...DEFAULT_INVENTORY_ALLOCATION_CONFIG,
+  };
+  private autoCloseB2BContracts = true;
   private silentTruckIds = new Set<string>();
   private pendingNegotiateSeafoodContractId: string | null = null;
   private salesLogisticsAlert: string | null = null;
@@ -4475,6 +4484,133 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.emitResources();
   }
 
+  public getAllocationConfig(): InventoryAllocationConfig {
+    return { ...this.allocationConfig };
+  }
+
+  public setAllocationConfig(patch: Partial<InventoryAllocationConfig>): void {
+    const next: InventoryAllocationConfig = { ...this.allocationConfig };
+    if (typeof patch.processingMinWheat === 'number' && Number.isFinite(patch.processingMinWheat)) {
+      next.processingMinWheat = Math.max(0, Math.min(200, Math.floor(patch.processingMinWheat)));
+    }
+    if (typeof patch.processingMinEggs === 'number' && Number.isFinite(patch.processingMinEggs)) {
+      next.processingMinEggs = Math.max(0, Math.min(200, Math.floor(patch.processingMinEggs)));
+    }
+    if (typeof patch.processingMinMilk === 'number' && Number.isFinite(patch.processingMinMilk)) {
+      next.processingMinMilk = Math.max(0, Math.min(200, Math.floor(patch.processingMinMilk)));
+    }
+    if (typeof patch.scaleByRentedPlants === 'boolean') {
+      next.scaleByRentedPlants = patch.scaleByRentedPlants;
+    }
+    if (typeof patch.wholesaleSharePct === 'number' && Number.isFinite(patch.wholesaleSharePct)) {
+      next.wholesaleSharePct = Math.max(0, Math.min(100, Math.round(patch.wholesaleSharePct)));
+    }
+    if (typeof patch.overstockThreshold === 'number' && Number.isFinite(patch.overstockThreshold)) {
+      next.overstockThreshold = Math.max(20, Math.min(500, Math.floor(patch.overstockThreshold)));
+    }
+    if (
+      typeof patch.warehouseItemCapacity === 'number' &&
+      Number.isFinite(patch.warehouseItemCapacity)
+    ) {
+      next.warehouseItemCapacity = Math.max(
+        25,
+        Math.min(500, Math.floor(patch.warehouseItemCapacity)),
+      );
+    }
+    this.allocationConfig = next;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public resetAllocationConfig(): void {
+    this.allocationConfig = { ...DEFAULT_INVENTORY_ALLOCATION_CONFIG };
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public setAutoCloseB2BContracts(enabled: boolean): void {
+    this.autoCloseB2BContracts = Boolean(enabled);
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.emitResources();
+    if (this.autoCloseB2BContracts) {
+      const ws = this.findActiveSalesUnit('wholesale_sales');
+      if (ws && !ws.isBusyEating) {
+        this.runWholesaleProactiveMarketing(ws);
+        this.tryCoordinateSalesContract(ws);
+      }
+    }
+  }
+
+  public approveB2BContract(contractId: string): boolean {
+    const contract = this.supermarketContracts.find(
+      (c) => c.id === contractId && !c.completed,
+    );
+    if (!contract) return false;
+    const targetSales =
+      this.farmers.find(
+        (f) =>
+          (contract.targetArea === 'residential_area'
+            ? f.profession === 'retail_sales'
+            : f.profession === 'wholesale_sales') &&
+          !f.isOnStrike &&
+          !f.isDismissing(),
+      ) ??
+      this.farmers.find(
+        (f) => isSalesProfession(f.profession) && !f.isOnStrike && !f.isDismissing(),
+      ) ??
+      null;
+    contract.acceptedBySales = true;
+    contract.acceptedBySalesId = targetSales?.id ?? contract.acceptedBySalesId;
+    if (targetSales) {
+      targetSales.salesActiveContractId = contract.id;
+      if (!targetSales.isBusyEating) {
+        targetSales.commandSalesStartWork(this);
+      }
+    }
+    this.skipSaveOnUnload = false;
+    this.audio.playCommand();
+    this.spawnFloatingText(
+      this.office.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+      `Đã chốt ${contract.code} — Đang điều Xe Tải bốc hàng!`,
+      'gold',
+    );
+    this.emitContracts();
+    this.emitResources();
+    this.emitInspector();
+    if (targetSales && !targetSales.isBusyEating) {
+      this.tryCoordinateSalesContract(targetSales);
+    }
+    return true;
+  }
+
+  public triggerManualWholesaleScan(): boolean {
+    const ws = this.findActiveSalesUnit('wholesale_sales');
+    if (!ws) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.office.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Cần tuyển Nhân viên Bán sỉ để quét kho & gom đơn B2B!',
+        'warn',
+      );
+      return false;
+    }
+    this.wholesaleScanTimer = 10;
+    const created = this.runWholesaleProactiveMarketing(ws);
+    const coord = this.tryCoordinateSalesContract(ws);
+    if (!created && coord.status === 'none') {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.office.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Luồng Bán sỉ hiện chưa đủ >= 15 hàng khả dụng để gom đơn B2B!',
+        'warn',
+      );
+      return false;
+    }
+    this.audio.playCommand();
+    return true;
+  }
+
   public setManagerZone(farmerId: string, zone: ManagerZone): boolean {
     const mgr = this.farmers.find((f) => f.id === farmerId && f.profession === 'manager');
     if (!mgr) return false;
@@ -5645,12 +5781,39 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
   }
 
-  private getContractReservedAmounts(): Partial<Record<TruckCargoKey, number>> {
+  private getActiveProcessingReserveForItem(item: MarketSellItemKey): number {
+    const activeWindmills = this.processors.filter((p) => p.type === 'windmill' && p.isRented).length;
+    const activeBakeries = this.processors.filter((p) => p.type === 'bakery' && p.isRented).length;
+    const activeCheesePlants = this.processors.filter(
+      (p) => p.type === 'cheese_factory' && p.isRented,
+    ).length;
+    const scale = (cnt: number) => (this.allocationConfig.scaleByRentedPlants ? cnt : 1);
+
+    if (item === 'wheat' && activeWindmills > 0) {
+      return this.allocationConfig.processingMinWheat * scale(activeWindmills);
+    }
+    if (item === 'eggs' && activeBakeries > 0) {
+      return this.allocationConfig.processingMinEggs * scale(activeBakeries);
+    }
+    if (item === 'milk' && activeCheesePlants > 0) {
+      return this.allocationConfig.processingMinMilk * scale(activeCheesePlants);
+    }
+    return 0;
+  }
+
+  private getEffectiveStream1Reserve(item: MarketSellItemKey): number {
+    return Math.max(this.reserveLimits[item] ?? 0, this.getActiveProcessingReserveForItem(item));
+  }
+
+  private getContractReservedAmounts(
+    excludeContractId?: string,
+  ): Partial<Record<TruckCargoKey, number>> {
     const reserved: Partial<Record<TruckCargoKey, number>> = {};
     const trucks = this.vehicles.filter((v): v is Truck => v instanceof Truck && !v.impounded);
     for (const c of this.supermarketContracts) {
       if (
         c.completed ||
+        (excludeContractId && c.id === excludeContractId) ||
         !c.acceptedBySales ||
         (c.isVip && !c.vipPriority)
       ) {
@@ -5664,6 +5827,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       }
     }
     for (const t of trucks) {
+      if (excludeContractId && t.assignedContractId === excludeContractId) continue;
       for (const def of TRUCK_CARGO_ITEMS) {
         const prepared = (t.truckCargo[def.key] ?? 0) + (t.pendingLoadOrder[def.key] ?? 0);
         if (prepared > 0 && (reserved[def.key] ?? 0) > 0) {
@@ -5671,7 +5835,142 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         }
       }
     }
+    if (this.fishBoat.state !== 'MOORED') {
+      if (!excludeContractId || this.fishBoat.assignedContractId !== excludeContractId) {
+        if (this.fishBoat.cargoPangasius > 0 && (reserved.pangasius ?? 0) > 0) {
+          reserved.pangasius = Math.max(0, (reserved.pangasius ?? 0) - this.fishBoat.cargoPangasius);
+        }
+        if (this.fishBoat.cargoCarp > 0 && (reserved.carp ?? 0) > 0) {
+          reserved.carp = Math.max(0, (reserved.carp ?? 0) - this.fishBoat.cargoCarp);
+        }
+      }
+    }
     return reserved;
+  }
+
+  private getOverstockTriggerLimit(): number {
+    const capPct = Math.floor(this.allocationConfig.warehouseItemCapacity * 0.8);
+    return Math.max(
+      20,
+      Math.min(
+        this.allocationConfig.overstockThreshold,
+        capPct > 0 ? capPct : this.allocationConfig.overstockThreshold,
+      ),
+    );
+  }
+
+  private hasActiveWholesaleLogisticsChannel(): boolean {
+    const activeTruckCount = this.vehicles.filter(
+      (v) => v instanceof Truck && !v.impounded,
+    ).length;
+    const activeWholesaleCount = this.farmers.filter(
+      (f) => f.profession === 'wholesale_sales' && !f.isOnStrike && !f.isDismissing(),
+    ).length;
+    return activeTruckCount > 0 && activeWholesaleCount > 0;
+  }
+
+  public getItemAllocationBreakdown(
+    item: MarketSellItemKey,
+    precomputedContractReserved?: Partial<Record<TruckCargoKey, number>>,
+    wholesaleChannelFlag?: boolean,
+  ): ItemAllocationBreakdown {
+    const def = RESERVE_LIMIT_ITEMS.find((r) => r.key === item);
+    const totalStock = this.getBarnStockForMarketItem(item);
+    const rawStream1 = this.getEffectiveStream1Reserve(item);
+    const processingReserve = Math.min(totalStock, rawStream1);
+    const afterStream1 = Math.max(0, totalStock - processingReserve);
+
+    const isFeedKey =
+      item === 'straw' ||
+      item === 'freshGrass' ||
+      item === 'chickenFeed' ||
+      item === 'fishFeed' ||
+      item === 'specialFishFeed';
+    const contractMap = precomputedContractReserved ?? this.getContractReservedAmounts();
+    const rawContract = isFeedKey ? 0 : (contractMap[item as TruckCargoKey] ?? 0);
+    const contractReserved = Math.min(afterStream1, rawContract);
+    const netSurplus = Math.max(0, afterStream1 - contractReserved);
+
+    const overstockTrigger = this.getOverstockTriggerLimit();
+    const overstockUnlocked = Math.max(0, totalStock - overstockTrigger);
+    const hasWholesale = wholesaleChannelFlag ?? this.hasActiveWholesaleLogisticsChannel();
+    const isWholesalePriorityItem =
+      item === 'flour' ||
+      item === 'bread' ||
+      item === 'cheese' ||
+      item === 'pangasius' ||
+      item === 'carp';
+
+    let baseWholesale = 0;
+    let baseRetail = 0;
+    let streamNote = '';
+
+    if (isFeedKey) {
+      baseWholesale = 0;
+      baseRetail = netSurplus;
+      streamNote = 'Vật tư chăn nuôi / Bán lẻ phần dư';
+    } else if (isWholesalePriorityItem) {
+      if (hasWholesale) {
+        baseWholesale = netSurplus;
+        baseRetail = 0;
+        streamNote = '100% Luồng Bán sỉ (Thành phẩm / Thủy sản)';
+      } else {
+        baseWholesale = 0;
+        baseRetail = netSurplus;
+        streamNote = 'Mở khóa Bán lẻ 100% (Chưa có Xe tải / NV Bán sỉ)';
+      }
+    } else if (!hasWholesale) {
+      baseWholesale = 0;
+      baseRetail = netSurplus;
+      streamNote = 'Mở khóa Bán lẻ 100% (Chưa có Xe tải / NV Bán sỉ)';
+    } else {
+      const wPct = Math.max(0, Math.min(100, this.allocationConfig.wholesaleSharePct));
+      baseWholesale = Math.round((netSurplus * wPct) / 100);
+      baseRetail = Math.max(0, netSurplus - baseWholesale);
+      streamNote = `Chia tỷ lệ ${wPct}% Sỉ / ${100 - wPct}% Lẻ`;
+    }
+
+    const safeSellable = Math.max(0, totalStock - contractReserved);
+    let wholesaleAvailable = baseWholesale;
+    let retailAvailable = baseRetail;
+    if (overstockUnlocked > 0) {
+      if (!isFeedKey) {
+        wholesaleAvailable = Math.min(safeSellable, baseWholesale + overstockUnlocked);
+      }
+      retailAvailable = Math.min(safeSellable, baseRetail + overstockUnlocked);
+      streamNote = `Xả kho >${overstockTrigger} (+${overstockUnlocked} mở cho Sỉ & Lẻ)`;
+    }
+
+    return {
+      key: item,
+      label: def?.label ?? item,
+      unit: def?.unit ?? 'đv',
+      streamNote,
+      totalStock,
+      processingReserve,
+      contractReserved,
+      wholesaleAvailable,
+      retailAvailable,
+      overstockUnlocked,
+    };
+  }
+
+  public getAllInventoryAllocations(): ItemAllocationBreakdown[] {
+    const reserved = this.getContractReservedAmounts();
+    const hasWholesale = this.hasActiveWholesaleLogisticsChannel();
+    return RESERVE_LIMIT_ITEMS.map((item) =>
+      this.getItemAllocationBreakdown(item.key, reserved, hasWholesale),
+    );
+  }
+
+  public getRetailAvailableTotal(): number {
+    const reserved = this.getContractReservedAmounts();
+    const hasWholesale = this.hasActiveWholesaleLogisticsChannel();
+    let total = 0;
+    for (const item of RESERVE_LIMIT_ITEMS) {
+      total += this.getItemAllocationBreakdown(item.key, reserved, hasWholesale).retailAvailable;
+    }
+    return total;
   }
 
   public claimSalesMarketSurplus(maxBatch = 10): Partial<Record<MarketSellItemKey, number>> | null {
@@ -5680,6 +5979,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       'bread',
       'carp',
       'pangasius',
+      'potato',
+      'tomato',
+      'carrot',
       'milk',
       'flour',
       'corn',
@@ -5692,25 +5994,42 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       'freshGrass',
     ];
     const contractReserved = this.getContractReservedAmounts();
+    const hasWholesale = this.hasActiveWholesaleLogisticsChannel();
+    const breakdowns = new Map<MarketSellItemKey, ItemAllocationBreakdown>();
+    let totalRetailAvail = 0;
+    for (const item of priorityOrder) {
+      const b = this.getItemAllocationBreakdown(item, contractReserved, hasWholesale);
+      breakdowns.set(item, b);
+      totalRetailAvail += b.retailAvailable;
+    }
+
+    // Stream 3 rule: trigger continuous retail runs whenever retail stream has >= 5 units
+    if (totalRetailAvail < 5) {
+      return null;
+    }
+
+    // Prioritize anti-overstock items first so warehouse clears bottlenecks quickly
+    const sortedOrder = [...priorityOrder].sort((a, b) => {
+      const ba = breakdowns.get(a)!;
+      const bb = breakdowns.get(b)!;
+      if ((bb.overstockUnlocked > 0 ? 1 : 0) !== (ba.overstockUnlocked > 0 ? 1 : 0)) {
+        return (bb.overstockUnlocked > 0 ? 1 : 0) - (ba.overstockUnlocked > 0 ? 1 : 0);
+      }
+      return 0;
+    });
+
     const bundle: Partial<Record<MarketSellItemKey, number>> = {};
     let remainingBudget = Math.max(1, Math.floor(maxBatch));
 
-    for (const item of priorityOrder) {
+    for (const item of sortedOrder) {
       if (remainingBudget <= 0) break;
-      const stock = this.getBarnStockForMarketItem(item);
-      const keepMin = this.reserveLimits[item] ?? 0;
-      const contractHold =
-        item === 'straw' ||
-        item === 'freshGrass' ||
-        item === 'chickenFeed' ||
-        item === 'fishFeed' ||
-        item === 'specialFishFeed'
-          ? 0
-          : (contractReserved[item as TruckCargoKey] ?? 0);
-      const surplus = Math.max(0, stock - keepMin - contractHold);
-      if (surplus <= 0) continue;
+      const b = breakdowns.get(item);
+      if (!b || b.retailAvailable <= 0) continue;
 
-      const take = this.deductBarnStockForMarketItem(item, Math.min(surplus, remainingBudget));
+      const take = this.deductBarnStockForMarketItem(
+        item,
+        Math.min(b.retailAvailable, remainingBudget),
+      );
       if (take > 0) {
         bundle[item] = take;
         remainingBudget -= take;
@@ -5722,6 +6041,187 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.skipSaveOnUnload = false;
     this.emitResources();
     return bundle;
+  }
+
+  public runWholesaleProactiveMarketing(salesUnit?: Farmer): boolean {
+    if (this.getFarmLevel() < 4 || this.isOnStrike) return false;
+    const wholesaleUnit =
+      salesUnit ??
+      this.farmers.find(
+        (f) =>
+          f.profession === 'wholesale_sales' &&
+          !f.isOnStrike &&
+          !f.isDismissing() &&
+          !f.isBusyEating,
+      ) ??
+      null;
+    if (!wholesaleUnit || wholesaleUnit.profession !== 'wholesale_sales') return false;
+
+    const activeDrivers = this.farmers.filter(
+      (f) => f.profession === 'driver' && !f.isOnStrike && !f.isDismissing(),
+    );
+    if (activeDrivers.length === 0) return false;
+
+    // Do not create duplicate consolidated B2B offers while an uncompleted auto-generated B2B offer is active
+    const existingAutoContract = this.supermarketContracts.find(
+      (c) =>
+        !c.completed &&
+        c.id.startsWith('b2b-auto-') &&
+        c.targetArea !== 'seafood_plant' &&
+        c.targetArea !== 'residential_area',
+    );
+    if (existingAutoContract) {
+      return false;
+    }
+
+    const landCargoKeys: TruckCargoKey[] = [
+      'cheese',
+      'bread',
+      'flour',
+      'potato',
+      'tomato',
+      'carrot',
+      'milk',
+      'corn',
+      'eggs',
+      'wheat',
+    ];
+    const contractReserved = this.getContractReservedAmounts();
+    const hasWholesale = this.hasActiveWholesaleLogisticsChannel();
+
+    const pool: Array<{
+      key: TruckCargoKey;
+      avail: number;
+      overstock: number;
+      price: number;
+    }> = [];
+    let totalWholesaleLandAvail = 0;
+
+    for (const key of landCargoKeys) {
+      const b = this.getItemAllocationBreakdown(key, contractReserved, hasWholesale);
+      // Even if 0 trucks currently exist (hasWholesale=false), allow wholesale scan to inspect Stream 2 potential if auto-rent can deploy!
+      let avail = b.wholesaleAvailable;
+      if (avail <= 0 && !hasWholesale) {
+        const net = Math.max(0, b.totalStock - b.processingReserve - b.contractReserved);
+        const isProcOrFish = key === 'flour' || key === 'bread' || key === 'cheese';
+        avail = isProcOrFish
+          ? net
+          : Math.round((net * this.allocationConfig.wholesaleSharePct) / 100);
+      }
+      if (avail > 0) {
+        const def = TRUCK_CARGO_ITEMS.find((d) => d.key === key);
+        pool.push({
+          key,
+          avail,
+          overstock: b.overstockUnlocked,
+          price: def?.supermarketPrice ?? 25,
+        });
+        totalWholesaleLandAvail += avail;
+      }
+    }
+
+    if (totalWholesaleLandAvail < 15) return false;
+
+    const activeTrucks = this.vehicles.filter(
+      (v): v is Truck => v instanceof Truck && !v.impounded,
+    );
+    const idleTruckCapSum = activeTrucks
+      .filter((t) => t.truckState === 'IDLE' && !t.assignedContractId && !t.pendingReturnAfterTrip)
+      .reduce((sum, t) => sum + t.capacity, 0);
+
+    // Consolidate mixed small items (15-45 units) or build a large split contract (60-80 units) when stock is abundant
+    const targetCap =
+      totalWholesaleLandAvail >= 60 && (idleTruckCapSum >= 45 || activeTrucks.length >= 2)
+        ? Math.min(80, totalWholesaleLandAvail)
+        : Math.min(45, totalWholesaleLandAvail);
+
+    pool.sort((a, b) => {
+      if ((b.overstock > 0 ? 1 : 0) !== (a.overstock > 0 ? 1 : 0)) {
+        return (b.overstock > 0 ? 1 : 0) - (a.overstock > 0 ? 1 : 0);
+      }
+      return b.price - a.price;
+    });
+
+    const requirements: SupermarketContractRequirement[] = [];
+    let packedTotal = 0;
+    let estCargoGold = 0;
+
+    for (const item of pool) {
+      if (packedTotal >= targetCap) break;
+      const take = Math.min(item.avail, targetCap - packedTotal);
+      if (take > 0) {
+        requirements.push({
+          item: item.key,
+          required: take,
+          delivered: 0,
+        });
+        packedTotal += take;
+        estCargoGold += take * item.price;
+      }
+    }
+
+    if (packedTotal < 15 || requirements.length === 0) return false;
+
+    const salesLv = wholesaleUnit.salesLevel;
+    const targetArea: 'supermarket' | 'fine_dining' | 'grand_hotel' =
+      salesLv >= 3 && packedTotal >= 35
+        ? 'grand_hotel'
+        : salesLv >= 2 && packedTotal >= 25
+          ? 'fine_dining'
+          : 'supermarket';
+    const destName =
+      targetArea === 'grand_hotel'
+        ? 'Grand Hotel 5★'
+        : targetArea === 'fine_dining'
+          ? 'Fine Dining'
+          : 'Siêu Thị B2B';
+
+    const seq = this.nextContractSeq++;
+    const bonusGold = Math.max(180, Math.round(estCargoGold * 0.25));
+    const title =
+      packedTotal >= 55
+        ? `Lô Đại Tách Chuyến (${packedTotal} kiện) — ${destName}`
+        : requirements.length >= 2
+          ? `Đơn Gom Hàng Hỗn Hợp (${packedTotal} kiện) — ${destName}`
+          : `Đơn Sỉ Xuất Kho (${packedTotal} kiện) — ${destName}`;
+
+    const contract: SupermarketContract = {
+      id: `b2b-auto-${seq}`,
+      code: `B2B-${String(seq).padStart(2, '0')}`,
+      title,
+      requirements,
+      bonusGold,
+      durationDays: 3,
+      daysRemaining: 3,
+      issuedDay: this.gameDay,
+      completed: false,
+      acceptedBySales: this.autoCloseB2BContracts,
+      acceptedBySalesId: this.autoCloseB2BContracts ? wholesaleUnit.id : undefined,
+      isVip: targetArea !== 'supermarket',
+      vipPriority: this.autoCloseB2BContracts && targetArea !== 'supermarket',
+      targetArea,
+    };
+
+    this.supermarketContracts.unshift(contract);
+    if (this.autoCloseB2BContracts) {
+      wholesaleUnit.salesActiveContractId = contract.id;
+      this.spawnFloatingText(
+        this.office.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        `Bán sỉ tự chốt ${contract.code} (${packedTotal} kiện)!`,
+        'gold',
+      );
+    } else {
+      this.spawnFloatingText(
+        this.office.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        `Sales gom đơn ${contract.code} (${packedTotal} kiện) — Chờ duyệt!`,
+        'seed',
+      );
+    }
+    this.skipSaveOnUnload = false;
+    this.emitContracts();
+    this.emitResources();
+    this.emitInspector();
+    return true;
   }
 
   private recordSalesTransaction(salesUnit: Farmer | null, revenue: number): number {
@@ -6085,14 +6585,14 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         return c.requirements.some(
           (r) =>
             r.required - r.delivered > 0 &&
-            this.getBarnStockForTruckItem(r.item) - (this.reserveLimits[r.item] ?? 0) >= 5,
+            this.getBarnStockForTruckItem(r.item) - this.getEffectiveStream1Reserve(r.item) >= 5,
         );
       }
       return c.requirements.every((r) => {
         const rem = Math.max(0, r.required - r.delivered);
         const surplus = Math.max(
           0,
-          this.getBarnStockForTruckItem(r.item) - (this.reserveLimits[r.item] ?? 0),
+          this.getBarnStockForTruckItem(r.item) - this.getEffectiveStream1Reserve(r.item),
         );
         return surplus >= rem;
       });
@@ -6102,7 +6602,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     if (nonSeafoodEligible.length === 0) return null;
 
     if (activeTrucks.length === 0) {
-      if (activeDrivers.length > 0 && this.gold >= 260) {
+      const minRentCost = Math.round(
+        TRUCK_TIER_CONFIG.light.rentDaily * (1 - this.getActiveAccountantDiscount()),
+      );
+      if (activeDrivers.length > 0 && this.gold >= minRentCost) {
         return null;
       }
       return 'Sales cần ít nhất 1 Xe Tải tại Công ty Vận Tải để giao Hợp đồng!';
@@ -6113,7 +6616,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     const maxSingleCap = activeTrucks.reduce((m, t) => Math.max(m, t.capacity), 0);
     const sortedCaps = [...activeTrucks].map((t) => t.capacity).sort((a, b) => b - a);
-    const twoTruckCap = (sortedCaps[0] ?? 0) + (sortedCaps[1] ?? 0);
+    const multiTruckCap = (sortedCaps[0] ?? 0) + (sortedCaps[1] ?? 0) + (sortedCaps[2] ?? 0);
 
     for (const c of nonSeafoodEligible) {
       const remTotal = c.requirements.reduce(
@@ -6122,13 +6625,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       );
       if (remTotal > maxSingleCap) {
         if (activeTrucks.length < 2) {
-          return `${c.code} (${remTotal} kiện) vượt tải xe ${maxSingleCap} hàng — Cần thêm 1 Xe tải hoặc Xe Đầu Kéo (35–45 hàng)!`;
+          return `${c.code} (${remTotal} kiện) vượt tải xe ${maxSingleCap} hàng — Cần thêm Xe tải hoặc Xe Đầu Kéo (35–45 hàng)!`;
         }
         if (activeDrivers.length < 2) {
-          return `${c.code} (${remTotal} kiện) cần chia 2 xe chạy 2 làn song song — Tuyển thêm 1 Tài xế xe tải!`;
+          return `${c.code} (${remTotal} kiện) cần chia 2–3 xe chạy làn song song — Tuyển thêm Tài xế xe tải!`;
         }
-        if (remTotal > twoTruckCap) {
-          return `${c.code} (${remTotal} kiện) vượt tổng tải 2 xe hiện có (${twoTruckCap} hàng) — Cần nâng cấp Xe Tải Trung/Nặng/Siêu Tải!`;
+        if (remTotal > multiTruckCap) {
+          return `${c.code} (${remTotal} kiện) vượt tổng tải 3 làn xe hiện có (${multiTruckCap} hàng) — Cần nâng cấp Xe Tải Trung/Nặng/Siêu Tải!`;
         }
       }
     }
@@ -6173,13 +6676,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const matureTotals = this.getMaturePondFishTotals();
     const evalContract = (c: SupermarketContract) => {
       const isSeafood = c.targetArea === 'seafood_plant';
+      const otherReserved = this.getContractReservedAmounts(c.id);
       let totalRem = 0;
       let totalReady = 0;
       for (const req of c.requirements) {
         const rem = Math.max(0, req.required - req.delivered);
         if (rem <= 0) continue;
         totalRem += rem;
-        const keepMin = isSeafood ? 0 : (this.reserveLimits[req.item] ?? 0);
+        const keepMin = isSeafood
+          ? 0
+          : this.getEffectiveStream1Reserve(req.item) + (otherReserved[req.item] ?? 0);
         const pondExtra = isSeafood
           ? req.item === 'pangasius'
             ? matureTotals.pangasius
@@ -6206,6 +6712,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         return false;
       }
       if (salesUnit.profession === 'wholesale_sales' && c.targetArea === 'residential_area') {
+        return false;
+      }
+      // Respect Auto-Close B2B toggle for wholesale_sales
+      if (
+        salesUnit.profession === 'wholesale_sales' &&
+        !this.autoCloseB2BContracts &&
+        !c.acceptedBySales &&
+        !c.vipPriority
+      ) {
         return false;
       }
       if (c.targetArea === 'seafood_plant' && this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) {
@@ -6402,9 +6917,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const assignedTrucks = activeTrucks.filter((t) => t.assignedContractId === contract!.id);
 
     // Compute contract requirements not yet on/pending across all trucks assigned to this contract
+    const otherReserved = this.getContractReservedAmounts(contract.id);
     const stillNeeded: Partial<Record<TruckCargoKey, number>> = {};
     let totalStillNeeded = 0;
     let loadableInBarn = 0;
+    let estUncoveredValue = contract.bonusGold;
     for (const req of contract.requirements) {
       const rem = Math.max(0, req.required - req.delivered);
       let coveredByAssigned = 0;
@@ -6415,9 +6932,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       if (need > 0) {
         stillNeeded[req.item] = need;
         totalStillNeeded += need;
-        const keepMin = isSeafood ? 0 : (this.reserveLimits[req.item] ?? 0);
+        const keepMin = isSeafood
+          ? 0
+          : this.getEffectiveStream1Reserve(req.item) + (otherReserved[req.item] ?? 0);
         const avail = Math.max(0, this.getBarnStockForTruckItem(req.item) - keepMin);
         loadableInBarn += Math.min(need, avail);
+        const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
+        estUncoveredValue += need * (def?.supermarketPrice ?? 20);
       }
     }
 
@@ -6428,13 +6949,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       return { status: 'coordinating', contractCode: contract.code };
     }
 
-    // Tight-fit idle truck assignment + Auto-Rent when no idle truck fits
+    // Tight-fit idle truck assignment + Parallel 3-Lane Splitting + Auto-Rent when no idle truck fits
     const remainingCapacityOnAssigned = assignedTrucks.reduce(
       (sum, t) => sum + t.getRemainingCapacity(),
       0,
     );
-    const uncoveredNeed = totalStillNeeded - remainingCapacityOnAssigned;
-    if (uncoveredNeed > 0 && assignedTrucks.length < 2) {
+    let uncoveredNeed = totalStillNeeded - remainingCapacityOnAssigned;
+    if (uncoveredNeed > 0 && assignedTrucks.length < 3) {
       const idleCandidates = activeTrucks.filter((t) => {
         if (t.assignedContractId !== null || t.pendingReturnAfterTrip) return false;
         if (t.getTotalCargo() > 0 || t.hasPendingLoadOrder()) return false;
@@ -6476,14 +6997,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         return false;
       });
 
-      const tightFitIdle = [...usableIdle]
-        .filter((t) => t.capacity >= uncoveredNeed)
-        .sort((a, b) => {
-          if (a.capacity !== b.capacity) return a.capacity - b.capacity;
-          return (getTruckDriver(b) ? 1 : 0) - (getTruckDriver(a) ? 1 : 0);
-        })[0];
-
-      const tryAutoRentTightFitTruck = (needQty: number, lane: 0 | 1): Truck | null => {
+      const tryAutoRentTightFitTruck = (needQty: number, lane: 0 | 1 | 2): Truck | null => {
         if (this.getTruckCount() >= MAX_TRUCKS) return null;
         const freeDriver = this.farmers.find(
           (f) =>
@@ -6500,7 +7014,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           TRUCK_TIER_ORDER.find((tier) => TRUCK_TIER_CONFIG[tier].capacity >= needQty) ?? 'mega';
         const discount = 1 - this.getActiveAccountantDiscount();
         const rentCost = Math.round(TRUCK_TIER_CONFIG[fitTier].rentDaily * discount);
-        if (this.gold - rentCost < 200) return null;
+        // Auto-rent whenever estimated contract value > daily rent and farm has gold for rent
+        if (this.gold < rentCost || estUncoveredValue <= rentCost) return null;
 
         if (!this.acquireVehicle('truck', 'rent', 'transport_company', fitTier, false)) {
           return null;
@@ -6522,58 +7037,54 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         return rented;
       };
 
-      if (assignedTrucks.length === 0) {
-        if (tightFitIdle) {
-          tightFitIdle.assignedContractId = contract.id;
-          tightFitIdle.assignedLane = 0;
-          assignedTrucks.push(tightFitIdle);
-        } else {
-          const autoRented = tryAutoRentTightFitTruck(uncoveredNeed, 0);
-          if (autoRented) {
-            assignedTrucks.push(autoRented);
-          } else if (usableIdle.length > 0) {
-            const byCapDesc = [...usableIdle].sort((a, b) => {
-              if (a.capacity !== b.capacity) return b.capacity - a.capacity;
-              return (getTruckDriver(b) ? 1 : 0) - (getTruckDriver(a) ? 1 : 0);
-            });
-            const primary = byCapDesc[0];
-            if (primary) {
-              primary.assignedContractId = contract.id;
-              primary.assignedLane = 0;
-              assignedTrucks.push(primary);
-              const leftover = uncoveredNeed - primary.capacity;
-              if (leftover > 0 && byCapDesc[1]) {
-                const secondary =
-                  [...byCapDesc.slice(1)]
-                    .filter((t) => t.capacity >= leftover)
-                    .sort((a, b) => a.capacity - b.capacity)[0] ?? byCapDesc[1];
-                secondary.assignedContractId = contract.id;
-                secondary.assignedLane = 1;
-                assignedTrucks.push(secondary);
-              }
-            }
-          }
+      const pickFreeLoadingLane = (): 0 | 1 | 2 => {
+        const used = new Set(assignedTrucks.map((t) => t.assignedLane));
+        for (const candidate of [0, 1, 2] as const) {
+          if (!used.has(candidate)) return candidate;
         }
-      } else {
-        const occupiedLane = assignedTrucks[0].assignedLane;
-        const freeLane: 0 | 1 = occupiedLane === 0 ? 1 : 0;
-        if (tightFitIdle) {
-          tightFitIdle.assignedContractId = contract.id;
-          tightFitIdle.assignedLane = freeLane;
-          assignedTrucks.push(tightFitIdle);
-        } else {
-          const autoRented = tryAutoRentTightFitTruck(uncoveredNeed, freeLane);
-          if (autoRented) {
-            assignedTrucks.push(autoRented);
-          } else if (usableIdle.length > 0) {
-            const second = [...usableIdle].sort((a, b) => b.capacity - a.capacity)[0];
-            if (second) {
-              second.assignedContractId = contract.id;
-              second.assignedLane = freeLane;
-              assignedTrucks.push(second);
-            }
-          }
+        return (assignedTrucks.length % 3) as 0 | 1 | 2;
+      };
+
+      // Assign up to 3 idle trucks (or auto-rent 1 tight-fit if none available)
+      const remainingPool = [...usableIdle];
+      while (uncoveredNeed > 0 && assignedTrucks.length < 3) {
+        const lane = pickFreeLoadingLane();
+        const tightFitIdx = remainingPool
+          .map((t, idx) => ({ t, idx }))
+          .filter((item) => item.t.capacity >= uncoveredNeed)
+          .sort((a, b) => {
+            if (a.t.capacity !== b.t.capacity) return a.t.capacity - b.t.capacity;
+            return (getTruckDriver(b.t) ? 1 : 0) - (getTruckDriver(a.t) ? 1 : 0);
+          })[0]?.idx;
+
+        if (tightFitIdx !== undefined) {
+          const picked = remainingPool.splice(tightFitIdx, 1)[0];
+          picked.assignedContractId = contract.id;
+          picked.assignedLane = lane;
+          assignedTrucks.push(picked);
+          uncoveredNeed = Math.max(0, uncoveredNeed - picked.capacity);
+          break;
         }
+
+        if (remainingPool.length > 0) {
+          remainingPool.sort((a, b) => {
+            if (a.capacity !== b.capacity) return b.capacity - a.capacity;
+            return (getTruckDriver(b) ? 1 : 0) - (getTruckDriver(a) ? 1 : 0);
+          });
+          const picked = remainingPool.shift()!;
+          picked.assignedContractId = contract.id;
+          picked.assignedLane = lane;
+          assignedTrucks.push(picked);
+          uncoveredNeed = Math.max(0, uncoveredNeed - picked.capacity);
+          continue;
+        }
+
+        const autoRented = tryAutoRentTightFitTruck(uncoveredNeed, lane);
+        if (autoRented) {
+          assignedTrucks.push(autoRented);
+          uncoveredNeed = Math.max(0, uncoveredNeed - autoRented.capacity);
+        }
+        break;
       }
     }
 
@@ -6663,7 +7174,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           if (capLeft <= 0) break;
           const want = stillNeeded[def.key] ?? 0;
           if (want <= 0) continue;
-          const keepMin = isSeafood ? 0 : (this.reserveLimits[def.key] ?? 0);
+          const keepMin = isSeafood
+            ? 0
+            : this.getEffectiveStream1Reserve(def.key) + (otherReserved[def.key] ?? 0);
           const avail = Math.max(0, this.getBarnStockForTruckItem(def.key) - keepMin);
           const take = Math.min(want, capLeft, avail);
           if (take > 0) {
@@ -7118,14 +7631,17 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return this.supermarketContracts.some((c) => {
       if (c.completed || c.targetArea === 'seafood_plant') return false;
       if (!c.acceptedBySales) {
+        if (!this.autoCloseB2BContracts) return false;
         if (activeSales.length === 0) return false;
         if (c.targetArea === 'fine_dining' && maxSalesLv < 2) return false;
         if (c.targetArea === 'grand_hotel' && maxSalesLv < 3) return false;
       }
+      const otherReserved = this.getContractReservedAmounts(c.id);
       return c.requirements.some((req) => {
         const rem = Math.max(0, req.required - req.delivered);
         if (rem <= 0) return false;
-        const keepMin = this.reserveLimits[req.item] ?? 0;
+        const keepMin =
+          this.getEffectiveStream1Reserve(req.item) + (otherReserved[req.item] ?? 0);
         return this.getBarnStockForTruckItem(req.item) - keepMin > 0;
       });
     });
@@ -7541,17 +8057,21 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       return false;
     }
 
-    // Clamp each item by actual Barn stock (minus reserveLimits and locked seafood fish when Sales automates)
+    // Clamp each item by actual Barn stock (minus Stream 1 reserves and other contracts when Sales automates)
     const reservedFish = this.getReservedSeafoodFish();
+    const otherContractReserved = this.getContractReservedAmounts(
+      truck.assignedContractId ?? undefined,
+    );
     const sanitized: Partial<Record<TruckCargoKey, number>> = {};
     let totalRequested = 0;
     for (const def of TRUCK_CARGO_ITEMS) {
       const want = Math.max(0, Math.floor(order[def.key] ?? 0));
       let keepMin = 0;
       if (!options?.forSeafoodContract && options?.respectReserve) {
-        keepMin = this.reserveLimits[def.key] ?? 0;
-        if (def.key === 'pangasius') keepMin += reservedFish.pangasius;
-        else if (def.key === 'carp') keepMin += reservedFish.carp;
+        keepMin =
+          this.getEffectiveStream1Reserve(def.key) + (otherContractReserved[def.key] ?? 0);
+        if (def.key === 'pangasius') keepMin = Math.max(keepMin, reservedFish.pangasius);
+        else if (def.key === 'carp') keepMin = Math.max(keepMin, reservedFish.carp);
       }
       const inBarn = Math.max(0, this.getBarnStockForTruckItem(def.key) - keepMin);
       const count = Math.min(want, inBarn);
@@ -7686,6 +8206,31 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   private updateTruckLogisticsLoop(simDelta: number): void {
+    // Proactive Wholesale B2B scanning: every 10s OR immediately when idle truck rests in 5-slot lot
+    if (this.getFarmLevel() >= 4 && !this.isOnStrike) {
+      this.wholesaleScanTimer += simDelta;
+      const hasIdleParkedTruck = this.vehicles.some(
+        (v) =>
+          v instanceof Truck &&
+          !v.impounded &&
+          !v.pendingReturnAfterTrip &&
+          v.truckState === 'IDLE' &&
+          !v.assignedContractId &&
+          v.getTotalCargo() === 0 &&
+          !v.hasPendingLoadOrder(),
+      );
+      if (this.wholesaleScanTimer >= 10 || (hasIdleParkedTruck && this.wholesaleScanTimer >= 2.5)) {
+        this.wholesaleScanTimer = 0;
+        const ws = this.findActiveSalesUnit('wholesale_sales');
+        if (ws && !ws.isBusyEating) {
+          const created = this.runWholesaleProactiveMarketing(ws);
+          if (created && this.autoCloseB2BContracts) {
+            this.tryCoordinateSalesContract(ws);
+          }
+        }
+      }
+    }
+
     for (const v of this.vehicles) {
       if (!(v instanceof Truck) || v.impounded) continue;
 
@@ -7752,11 +8297,14 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
         if (!forcedByTimeout && contract && v.getRemainingCapacity() > 0 && v.loadingTimer < 6.0) {
           const isSeafood = contract.targetArea === 'seafood_plant';
+          const otherReserved = this.getContractReservedAmounts(contract.id);
           const canQueueMore = contract.requirements.some((req) => {
             const onBoard = v.truckCargo[req.item] ?? 0;
             const rem = Math.max(0, req.required - req.delivered - onBoard);
             if (rem <= 0) return false;
-            const keepMin = isSeafood ? 0 : (this.reserveLimits[req.item] ?? 0);
+            const keepMin = isSeafood
+              ? 0
+              : this.getEffectiveStream1Reserve(req.item) + (otherReserved[req.item] ?? 0);
             return this.getBarnStockForTruckItem(req.item) - keepMin > 0;
           });
           if (canQueueMore) continue;
@@ -11061,6 +11609,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.camDistDesired = 30;
   }
 
+  public focusOffice(): void {
+    const pos = this.office.group.position;
+    this.camTargetDesired.set(pos.x, 0, pos.z);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 26;
+    this.clampCameraTarget();
+  }
+
   public focusSupermarket(): void {
     this.camTargetDesired.set(76.5, 0, -6.0);
     this.camYawDesired = Math.PI * 0.25;
@@ -11103,14 +11660,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return this.fishBoatOwned || this.fishBoatRented;
   }
 
-  // --- SaveManager v26 Integration ---
+  // --- SaveManager v27 Integration ---
   public saveGame(): void {
     const payload: SavedGameState = {
-      version: 26,
+      version: 27,
       savedAt: Date.now(),
       farmXp: this.farmXp,
       farmExpKpiMilestone: this.farmExpKpiMilestone,
       reserveLimits: { ...this.reserveLimits },
+      allocationConfig: { ...this.allocationConfig },
+      autoCloseB2BContracts: this.autoCloseB2BContracts,
       hireCandidates: {
         farmer: { ...this.hireCandidates.farmer },
         worker: { ...this.hireCandidates.worker },
@@ -11341,6 +11900,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         }
       }
     }
+    this.allocationConfig = { ...DEFAULT_INVENTORY_ALLOCATION_CONFIG };
+    if (data.allocationConfig) {
+      this.setAllocationConfig(data.allocationConfig);
+    }
+    this.autoCloseB2BContracts =
+      typeof data.autoCloseB2BContracts === 'boolean' ? data.autoCloseB2BContracts : true;
+    this.wholesaleScanTimer = 0;
     this.silentTruckIds.clear();
     this.activeSeedType =
       data.activeSeedType in CROP_CONFIG ? data.activeSeedType : 'wheat';
@@ -11964,6 +12530,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.fishBoatFreeRentalGiftGranted = false;
     this.pendingNegotiateSeafoodContractId = null;
     this.reserveLimits = { ...DEFAULT_RESERVE_LIMITS };
+    this.allocationConfig = { ...DEFAULT_INVENTORY_ALLOCATION_CONFIG };
+    this.autoCloseB2BContracts = true;
+    this.wholesaleScanTimer = 0;
     this.silentTruckIds.clear();
     this.activeSeedType = 'wheat';
     this.nextFarmerSeq = 2;
@@ -12289,6 +12858,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       farmLevelProgressPct: farmLvInfo.progressPct,
       farmNextUnlockText: farmLvInfo.nextUnlockText,
       reserveLimits: { ...this.reserveLimits },
+      allocationConfig: { ...this.allocationConfig },
+      inventoryAllocations: this.getAllInventoryAllocations(),
+      autoCloseB2BContracts: this.autoCloseB2BContracts,
     });
   }
 
@@ -13089,6 +13661,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.audio.playSelect();
       if (
         clickedBuilding.type === 'barn' ||
+        clickedBuilding.type === 'office' ||
         clickedBuilding.type === 'market' ||
         clickedBuilding.type === 'labor_center' ||
         clickedBuilding.type === 'agri_center' ||
