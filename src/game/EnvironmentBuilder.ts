@@ -118,6 +118,9 @@ export class EnvironmentBuilder {
     // Bank & Tax Office entrance plaza aprons connecting to North Service Boulevard
     addRoadStrip(26.5, -25.0, 5.2, 2.4, 0.026);
     addRoadStrip(36.5, -25.0, 4.8, 2.4, 0.026);
+    // Cold Storage North apron connecting directly into North Service Boulevard (z=-23.5)
+    addRoadStrip(FARM_ZONE_BUILDINGS.coldStorage.x, -21.6, 3.8, 3.0, 0.026);
+    navGrid?.markWalkableRect(FARM_ZONE_BUILDINGS.coldStorage.x, -21.6, 4.2, 3.4);
 
     // South Fish Pond access roads: bridges + continuous East-West feeder along z=26.8 + 5 spurs + West Aquaculture warehouse road
     addRoadStrip(14.5, 8.2, 3.2, 3.6, 0.026);

@@ -41,6 +41,12 @@ import {
   BankSummary,
   BARN_EXP_VALUES,
   BUYER_MAX_COUNT,
+  COLD_STORAGE_AUTO_SELL_THRESHOLDS,
+  COLD_STORAGE_BUY_PRICE,
+  COLD_STORAGE_CAPACITY,
+  COLD_STORAGE_RENT_DAILY,
+  COLD_STORAGE_REQUIRED_LEVEL,
+  ColdStorageSummary,
   getBuyerDiscountRate,
   getBuyerProcurementPrice,
   AQUACULTURE_LOT_PRICE_GROWTH,
@@ -159,6 +165,15 @@ import {
   VehicleType,
   VET_BASE_FEE,
 } from './types';
+import {
+  getSeasonForDay,
+  MarketEconomy,
+  rollWeatherForSeason,
+  SEASON_META,
+  SeasonType,
+  WEATHER_META,
+  WeatherType,
+} from './MarketEconomy';
 import { Unit, WorldBridge } from './Unit';
 import { HandTiller, MiniTractor, Truck, Vehicle, Wheelbarrow } from './Vehicle';
 import { Veterinarian } from './Veterinarian';
@@ -221,6 +236,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
   private processors: ProcessingPlant[] = [];
   private barn!: Building;
+  private coldStorage!: Building;
   private office!: Building;
   private canteen!: Building;
   private fishWarehouse!: Building;
@@ -344,6 +360,35 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private salesLogisticsAlert: string | null = null;
   private eatingCommandToastAt = new Map<string, number>();
 
+  // Season, Weather, Market Economy & Cold Storage State
+  private hemiLight!: THREE.HemisphereLight;
+  private keyLight!: THREE.DirectionalLight;
+  private groundMat!: THREE.MeshStandardMaterial;
+  private weatherParticles: THREE.Points | null = null;
+  private weatherParticlePositions: Float32Array | null = null;
+  private weatherParticleSpeeds: Float32Array | null = null;
+  private weatherAnimTime = 0;
+  private currentSkyColor = new THREE.Color(SEASON_META.spring.skyHex);
+  private currentFogColor = new THREE.Color(SEASON_META.spring.fogHex);
+  private currentHemiSky = new THREE.Color(SEASON_META.spring.hemiSkyHex);
+  private currentHemiGround = new THREE.Color(SEASON_META.spring.hemiGroundHex);
+  private currentKeyLightColor = new THREE.Color(SEASON_META.spring.keyLightHex);
+  private currentGroundTint = new THREE.Color(SEASON_META.spring.groundTintHex);
+  private readonly weatherColorTarget = new THREE.Color();
+
+  private marketEconomy = new MarketEconomy();
+  private currentSeason: SeasonType = 'spring';
+  private seasonDay = 1;
+  private seasonYear = 1;
+  private weatherType: WeatherType = 'spring_breeze';
+  private tomorrowWeatherType: WeatherType = 'spring_breeze';
+  private coldStorageOwned = false;
+  private coldStorageRented = false;
+  private coldStorageRentedAtDay = 1;
+  private coldStorageInventory: Partial<Record<TruckCargoKey, number>> = {};
+  private coldStorageStashTargets: Partial<Record<TruckCargoKey, number>> = {};
+  private coldStorageAutoSellThreshold = 0;
+
   // Farm Level & Unit Candidate Offers
   private farmXp = 0;
   private lastFarmLevel = 1;
@@ -450,17 +495,21 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.applyCameraTransform();
 
     this.setupLighting();
-    EnvironmentBuilder.build(
+    const groundMesh = EnvironmentBuilder.build(
       this.scene,
       this.renderer.capabilities.getMaxAnisotropy(),
       this.navGrid,
     );
+    this.groundMat = groundMesh.material as THREE.MeshStandardMaterial;
     this.hireCandidates = {
       farmer: this.rollCandidate('farmer'),
       worker: this.rollCandidate('worker'),
     };
     this.setupFarmEntities();
+    this.setupWeatherParticles();
+    this.tomorrowWeatherType = rollWeatherForSeason(getSeasonForDay(this.gameDay + 1).season);
     this.loadGame();
+    this.applySeasonVisualsInstant();
     this.applyFarmProgressionLocks();
 
     if (!this.isSoftwareGl) {
@@ -484,6 +533,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private setupLighting(): void {
     const hemi = new THREE.HemisphereLight(0xa5d8ff, 0x4f5d3a, 0.72);
     hemi.position.set(16, 42, -10);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfff1d0, 1.55);
@@ -501,11 +551,182 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     keyLight.shadow.camera.far = 140;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
+    this.keyLight = keyLight;
     this.scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight(0xbbe1ff, 0.42);
     rimLight.position.set(-18, 18, -28);
     this.scene.add(rimLight);
+  }
+
+  private setupWeatherParticles(): void {
+    const count = 260;
+    const positions = new Float32Array(count * 3);
+    const speeds = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = 16 + (Math.random() - 0.5) * 96;
+      positions[i * 3 + 1] = Math.random() * 24 + 1;
+      positions[i * 3 + 2] = -4 + (Math.random() - 0.5) * 84;
+      speeds[i] = 0.8 + Math.random() * 0.4;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.34,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    points.visible = false;
+    this.weatherParticlePositions = positions;
+    this.weatherParticleSpeeds = speeds;
+    this.weatherParticles = points;
+    this.scene.add(points);
+  }
+
+  private applySeasonVisualsInstant(): void {
+    const meta = SEASON_META[this.currentSeason];
+    this.currentSkyColor.setHex(meta.skyHex);
+    this.currentFogColor.setHex(meta.fogHex);
+    this.currentHemiSky.setHex(meta.hemiSkyHex);
+    this.currentHemiGround.setHex(meta.hemiGroundHex);
+    this.currentKeyLightColor.setHex(meta.keyLightHex);
+    this.currentGroundTint.setHex(meta.groundTintHex);
+
+    this.scene.background = this.currentSkyColor.clone();
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.currentFogColor);
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.copy(this.currentHemiSky);
+      this.hemiLight.groundColor.copy(this.currentHemiGround);
+      this.hemiLight.intensity = meta.hemiIntensity;
+    }
+    if (this.keyLight) {
+      this.keyLight.color.copy(this.currentKeyLightColor);
+      this.keyLight.intensity = meta.keyLightIntensity;
+    }
+    if (this.groundMat) {
+      this.groundMat.color.copy(this.currentGroundTint);
+    }
+  }
+
+  private updateWeatherAndSeasonVisuals(rawDelta: number): void {
+    const meta = SEASON_META[this.currentSeason];
+    const t = Math.min(1, rawDelta * 1.6);
+
+    this.weatherColorTarget.setHex(meta.skyHex);
+    this.currentSkyColor.lerp(this.weatherColorTarget, t);
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.currentSkyColor);
+    }
+
+    this.weatherColorTarget.setHex(meta.fogHex);
+    this.currentFogColor.lerp(this.weatherColorTarget, t);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.currentFogColor);
+    }
+
+    if (this.hemiLight) {
+      this.weatherColorTarget.setHex(meta.hemiSkyHex);
+      this.currentHemiSky.lerp(this.weatherColorTarget, t);
+      this.hemiLight.color.copy(this.currentHemiSky);
+
+      this.weatherColorTarget.setHex(meta.hemiGroundHex);
+      this.currentHemiGround.lerp(this.weatherColorTarget, t);
+      this.hemiLight.groundColor.copy(this.currentHemiGround);
+
+      this.hemiLight.intensity += (meta.hemiIntensity - this.hemiLight.intensity) * t;
+    }
+
+    if (this.keyLight) {
+      this.weatherColorTarget.setHex(meta.keyLightHex);
+      this.currentKeyLightColor.lerp(this.weatherColorTarget, t);
+      this.keyLight.color.copy(this.currentKeyLightColor);
+      this.keyLight.intensity += (meta.keyLightIntensity - this.keyLight.intensity) * t;
+    }
+
+    if (this.groundMat) {
+      this.weatherColorTarget.setHex(meta.groundTintHex);
+      this.currentGroundTint.lerp(this.weatherColorTarget, t);
+      this.groundMat.color.copy(this.currentGroundTint);
+    }
+
+    if (!this.weatherParticles || !this.weatherParticlePositions || !this.weatherParticleSpeeds) {
+      return;
+    }
+
+    const w = this.weatherType;
+    const mat = this.weatherParticles.material as THREE.PointsMaterial;
+    if (w === 'summer_sun' || w === 'autumn_clear') {
+      this.weatherParticles.visible = false;
+      return;
+    }
+
+    this.weatherParticles.visible = true;
+    this.weatherAnimTime += rawDelta;
+
+    let fallSpeed = 2.5;
+    let driftX = 0;
+    let driftZ = 0;
+    let swayAmp = 0;
+    if (w === 'summer_rain') {
+      mat.color.setHex(0x9ad8ff);
+      mat.size = 0.42;
+      mat.opacity = 0.72;
+      fallSpeed = 24;
+      driftX = -2.2;
+      driftZ = 1.2;
+    } else if (w === 'spring_drizzle') {
+      mat.color.setHex(0xc7ebff);
+      mat.size = 0.28;
+      mat.opacity = 0.56;
+      fallSpeed = 12.5;
+      driftX = -1.0;
+      driftZ = 0.6;
+    } else if (w === 'spring_breeze') {
+      mat.color.setHex(0xfbcfe8);
+      mat.size = 0.32;
+      mat.opacity = 0.78;
+      fallSpeed = 2.0;
+      driftX = 1.6;
+      driftZ = 0.8;
+      swayAmp = 1.1;
+    } else {
+      // winter_frost
+      mat.color.setHex(0xf1f5f9);
+      mat.size = 0.36;
+      mat.opacity = 0.82;
+      fallSpeed = 3.1;
+      driftX = -0.8;
+      driftZ = 0.5;
+      swayAmp = 0.75;
+    }
+
+    const pos = this.weatherParticlePositions;
+    const speeds = this.weatherParticleSpeeds;
+    const count = speeds.length;
+    const centerX = this.camTarget.x;
+    const centerZ = this.camTarget.z;
+
+    for (let i = 0; i < count; i++) {
+      const idx = i * 3;
+      const spd = speeds[i];
+      pos[idx + 1] -= fallSpeed * spd * rawDelta;
+      pos[idx] += (driftX + (swayAmp > 0 ? Math.sin(this.weatherAnimTime * 1.4 + i) * swayAmp : 0)) * rawDelta;
+      pos[idx + 2] += (driftZ + (swayAmp > 0 ? Math.cos(this.weatherAnimTime * 1.1 + i) * swayAmp * 0.6 : 0)) * rawDelta;
+
+      if (pos[idx + 1] < 0.2 || Math.abs(pos[idx] - centerX) > 54 || Math.abs(pos[idx + 2] - centerZ) > 48) {
+        pos[idx] = centerX + (Math.random() - 0.5) * 96;
+        pos[idx + 1] = 20 + Math.random() * 8;
+        pos[idx + 2] = centerZ + (Math.random() - 0.5) * 84;
+      }
+    }
+    const attr = this.weatherParticles.geometry.attributes.position as THREE.BufferAttribute;
+    attr.needsUpdate = true;
   }
 
   private setupFarmEntities(): void {
@@ -577,7 +798,34 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       2.4,
     );
 
-    // 3b. Operations Office, Staff Canteen & Aquaculture Fish Warehouse
+    // 3b. Cold Storage Hall (Kho Lạnh Bảo Quản — Lv.8+), Operations Office, Staff Canteen & Aquaculture Fish Warehouse
+    this.coldStorage = new Building({
+      id: 'cold-storage-main',
+      type: 'cold_storage',
+      name: 'Kho Lạnh Bảo Quản',
+      position: new THREE.Vector3(
+        FARM_ZONE_BUILDINGS.coldStorage.x,
+        0,
+        FARM_ZONE_BUILDINGS.coldStorage.z,
+      ),
+      rotationY: FARM_ZONE_BUILDINGS.coldStorage.rotationY,
+      interactRadius: 4.5,
+    });
+    this.buildings.push(this.coldStorage);
+    this.scene.add(this.coldStorage.group);
+    this.navGrid.markRectObstacle(
+      FARM_ZONE_BUILDINGS.coldStorage.x,
+      FARM_ZONE_BUILDINGS.coldStorage.z,
+      6.2,
+      5.0,
+    );
+    this.navGrid.markWalkableRect(
+      this.coldStorage.interactPoint.x,
+      this.coldStorage.interactPoint.z,
+      3.0,
+      2.6,
+    );
+
     this.office = new Building({
       id: 'office-main',
       type: 'office',
@@ -1041,6 +1289,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       [19.8, -7.2, 8.2, 8.4],
       [30.6, -7.2, 8.6, 8.6],
       [25.2, -17.0, 8.6, 8.6],
+      [FARM_ZONE_BUILDINGS.coldStorage.x, FARM_ZONE_BUILDINGS.coldStorage.z, 8.6, 8.2],
       [FARM_ZONE_BUILDINGS.office.x, FARM_ZONE_BUILDINGS.office.z, 8.6, 7.2],
       [FARM_ZONE_BUILDINGS.canteen.x, FARM_ZONE_BUILDINGS.canteen.z - 0.4, 9.0, 8.2],
       [FARM_ZONE_BUILDINGS.fishWarehouse.x, FARM_ZONE_BUILDINGS.fishWarehouse.z, 7.6, 7.6],
@@ -1167,6 +1416,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         vehicle_rent: 0,
         land_rent: 0,
         factory_rent: 0,
+        cold_storage_rent: 0,
         tax: 0,
         supplies_livestock: 0,
         bank_repay: 0,
@@ -1204,6 +1454,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     if (category.includes('Trả nợ Ngân') || category.includes('Ngân hàng thu nợ')) {
       return 'bank_repay';
     }
+    if (category.includes('Kho Lạnh')) return 'cold_storage_rent';
     if (category.includes('Thuê xưởng')) return 'factory_rent';
     if (category.includes('Thuê đất')) return 'land_rent';
     if (category.includes('Thuê máy')) return 'vehicle_rent';
@@ -1267,11 +1518,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     vehicleRent: number;
     landRent: number;
     factoryRent: number;
+    coldStorageRent: number;
     hasAccountant: boolean;
     netWages: number;
     netRent: number;
     netLandRent: number;
     netFactoryRent: number;
+    netColdStorageRent: number;
     totalDueToday: number;
     salesCommission: number;
   } {
@@ -1316,6 +1569,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       (sum, proc) => sum + (proc.isRented ? proc.dailyRent : 0),
       0,
     );
+    const coldStorageRent =
+      !this.coldStorageOwned && this.coldStorageRented ? COLD_STORAGE_RENT_DAILY : 0;
     const accountant = this.farmers.find(
       (f) => f.profession === 'accountant' && !f.isOnStrike && !f.isDismissing(),
     );
@@ -1326,6 +1581,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const netRent = Math.round(vehicleRent * operatingCostFactor);
     const netLandRent = Math.round(landRent * operatingCostFactor);
     const netFactoryRent = Math.round(factoryRent * operatingCostFactor);
+    const netColdStorageRent = Math.round(coldStorageRent * operatingCostFactor);
     const salesCommission = this.farmers.reduce(
       (sum, f) => sum + (isSalesProfession(f.profession) ? f.salesCommissionAccrued : 0),
       0,
@@ -1335,13 +1591,21 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       vehicleRent,
       landRent,
       factoryRent,
+      coldStorageRent,
       hasAccountant,
       netWages,
       netRent,
       netLandRent,
       netFactoryRent,
+      netColdStorageRent,
       salesCommission,
-      totalDueToday: netWages + netRent + netLandRent + netFactoryRent + salesCommission,
+      totalDueToday:
+        netWages +
+        netRent +
+        netLandRent +
+        netFactoryRent +
+        netColdStorageRent +
+        salesCommission,
     };
   }
 
@@ -1353,10 +1617,41 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.emitBank();
   }
 
+  private applySummerRainIfWeatherActive(announce = true): void {
+    if (this.weatherType !== 'summer_rain') return;
+    let wateredCount = 0;
+    for (const plot of this.plots) {
+      if (plot.applyWeatherRain()) {
+        wateredCount++;
+      }
+    }
+    if (announce) {
+      const targetPos = (this.plots.find((p) => !p.locked) ?? this.barn.group).position
+        .clone()
+        .add(new THREE.Vector3(0, 4.2, 0));
+      this.spawnFloatingText(
+        targetPos,
+        wateredCount > 0
+          ? `☔ Mưa rào mùa Hạ: Đã tưới tự động ${wateredCount} ô ruộng!`
+          : '☔ Mưa rào mùa Hạ: Độ ẩm đất toàn trang trại dồi dào!',
+        'water',
+      );
+      this.emitInspector();
+    }
+  }
+
   private processEndOfDayPayroll(): void {
     const payrollDiscountRate = this.getActiveAccountantPayrollDiscount();
-    const { netWages, netRent, netLandRent, netFactoryRent, totalDueToday, hasAccountant, salesCommission } =
-      this.computePayrollBreakdown();
+    const {
+      netWages,
+      netRent,
+      netLandRent,
+      netFactoryRent,
+      netColdStorageRent,
+      totalDueToday,
+      hasAccountant,
+      salesCommission,
+    } = this.computePayrollBreakdown();
     for (const accountant of this.farmers) {
       if (accountant.profession === 'accountant' && !accountant.isOnStrike && !accountant.isDismissing()) {
         accountant.gainWorkXp(1, this);
@@ -1423,6 +1718,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             `Phí thuê xưởng chế biến Ngày ${this.gameDay}${accTag}`,
           );
         }
+        if (netColdStorageRent > 0) {
+          this.recordFinance(
+            'expense',
+            'cold_storage_rent',
+            'Thuê Kho Lạnh Bảo Quản',
+            netColdStorageRent,
+            `Phí vận hành Kho Lạnh Ngày ${this.gameDay}${accTag}`,
+          );
+        }
 
         this.audio.playCoin();
         this.spawnFloatingText(
@@ -1443,6 +1747,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         const paidLand = Math.min(paid, netLandRent);
         paid -= paidLand;
         const paidFactory = Math.min(paid, netFactoryRent);
+        paid -= paidFactory;
+        const paidColdStorage = Math.min(paid, netColdStorageRent);
 
         if (paidWages > 0) {
           this.recordFinance(
@@ -1502,6 +1808,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             `Thanh toán một phần cuối Ngày ${this.gameDay}`,
           );
         }
+        if (paidColdStorage > 0) {
+          this.recordFinance(
+            'expense',
+            'cold_storage_rent',
+            'Thuê Kho Lạnh Bảo Quản',
+            paidColdStorage,
+            `Thanh toán một phần cuối Ngày ${this.gameDay}`,
+          );
+        }
 
         this.setStrikeState(true);
         this.audio.playWarn();
@@ -1517,6 +1832,43 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.processEndOfDayTaxes();
 
     this.gameDay += 1;
+
+    // 1. Advance 4-Season Cycle (3 days/season) & Tomorrow Weather Forecast
+    const prevSeason = this.currentSeason;
+    const seasonInfo = getSeasonForDay(this.gameDay);
+    this.currentSeason = seasonInfo.season;
+    this.seasonDay = seasonInfo.seasonDay;
+    this.seasonYear = seasonInfo.year;
+    this.weatherType = this.tomorrowWeatherType;
+    const nextDaySeason = getSeasonForDay(this.gameDay + 1).season;
+    this.tomorrowWeatherType = rollWeatherForSeason(nextDaySeason);
+
+    // 2. Advance Supply-Demand Dynamic Market Prices
+    const { peakItems } = this.marketEconomy.advanceDay(this.currentSeason);
+
+    // 3. Cold Storage End-of-Day Auto-Stash & Auto-Sell Profit Taking
+    this.applyColdStorageDailyAutoStash();
+    this.applyColdStorageDailyAutoSell();
+
+    // 4. Summer Rain Auto-Watering
+    this.applySummerRainIfWeatherActive(true);
+
+    if (this.currentSeason !== prevSeason) {
+      const sMeta = SEASON_META[this.currentSeason];
+      this.spawnFloatingText(
+        this.barn.group.position.clone().add(new THREE.Vector3(0, 5.4, 0)),
+        `Chuyển sang ${sMeta.label} (Năm ${this.seasonYear}): ${sMeta.effectSummary}`,
+        'seed',
+      );
+    } else if (peakItems.length > 0) {
+      const top = peakItems[0];
+      this.spawnFloatingText(
+        this.office.group.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+        `Thị trường hôm nay: ${top.label} lập đỉnh ${top.multiplier.toFixed(2)}x!`,
+        'gold',
+      );
+    }
+
     this.advanceSupermarketContractsForNewDay(this.gameDay);
     this.generateDailyBuyerProposal();
     this.triggerAccountantTaxFilingIfReady();
@@ -2361,6 +2713,14 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     });
   }
 
+  public getSeasonHarvestYieldMultiplier(): number {
+    return SEASON_META[this.currentSeason].harvestYieldMultiplier;
+  }
+
+  public getVehicleSpeedMultiplier(): number {
+    return SEASON_META[this.currentSeason].vehicleSpeedMultiplier;
+  }
+
   private applyFarmProgressionLocks(): void {
     const lv = this.getFarmLevel();
     if (lv >= FISH_POND_REQUIRED_LEVEL && !this.fishBoatFreeRentalGiftGranted) {
@@ -2390,6 +2750,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.supermarket?.setLockedRequiredLevel(lv < 4 ? 4 : null);
     this.seafoodPlant?.setLockedRequiredLevel(
       lv < FISH_POND_REQUIRED_LEVEL ? FISH_POND_REQUIRED_LEVEL : null,
+    );
+    this.coldStorage?.setLockedRequiredLevel(
+      lv < COLD_STORAGE_REQUIRED_LEVEL ? COLD_STORAGE_REQUIRED_LEVEL : null,
     );
   }
 
@@ -2613,20 +2976,33 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     };
 
     const totalGold =
-      wheatSold * CROP_CONFIG.wheat.sellPrice +
-      cornSold * CROP_CONFIG.corn.sellPrice +
-      newCropCounts.carrot * CROP_CONFIG.carrot.sellPrice +
-      newCropCounts.tomato * CROP_CONFIG.tomato.sellPrice +
-      newCropCounts.potato * CROP_CONFIG.potato.sellPrice +
-      eggsSold * LIVESTOCK_CONFIG.chicken_coop.productPrice +
-      milkSold * LIVESTOCK_CONFIG.cow_barn.productPrice +
-      flourSold * PROCESSING_RECIPES.flour.sellPrice +
-      breadSold * PROCESSING_RECIPES.bread.sellPrice +
-      cheeseSold * PROCESSING_RECIPES.cheese.sellPrice +
-      pangasiusSold * FISH_CONFIG.pangasius.marketPrice +
-      carpSold * FISH_CONFIG.carp.marketPrice;
+      wheatSold * this.marketEconomy.getDynamicPrice(CROP_CONFIG.wheat.sellPrice, 'wheat') +
+      cornSold * this.marketEconomy.getDynamicPrice(CROP_CONFIG.corn.sellPrice, 'corn') +
+      newCropCounts.carrot * this.marketEconomy.getDynamicPrice(CROP_CONFIG.carrot.sellPrice, 'carrot') +
+      newCropCounts.tomato * this.marketEconomy.getDynamicPrice(CROP_CONFIG.tomato.sellPrice, 'tomato') +
+      newCropCounts.potato * this.marketEconomy.getDynamicPrice(CROP_CONFIG.potato.sellPrice, 'potato') +
+      eggsSold * this.marketEconomy.getDynamicPrice(LIVESTOCK_CONFIG.chicken_coop.productPrice, 'eggs') +
+      milkSold * this.marketEconomy.getDynamicPrice(LIVESTOCK_CONFIG.cow_barn.productPrice, 'milk') +
+      flourSold * this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.flour.sellPrice, 'flour') +
+      breadSold * this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.bread.sellPrice, 'bread') +
+      cheeseSold * this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.cheese.sellPrice, 'cheese') +
+      pangasiusSold * this.marketEconomy.getDynamicPrice(FISH_CONFIG.pangasius.marketPrice, 'pangasius') +
+      carpSold * this.marketEconomy.getDynamicPrice(FISH_CONFIG.carp.marketPrice, 'carp');
 
     if (totalGold > 0) {
+      this.marketEconomy.recordSale('wheat', wheatSold);
+      this.marketEconomy.recordSale('corn', cornSold);
+      this.marketEconomy.recordSale('carrot', newCropCounts.carrot);
+      this.marketEconomy.recordSale('tomato', newCropCounts.tomato);
+      this.marketEconomy.recordSale('potato', newCropCounts.potato);
+      this.marketEconomy.recordSale('eggs', eggsSold);
+      this.marketEconomy.recordSale('milk', milkSold);
+      this.marketEconomy.recordSale('flour', flourSold);
+      this.marketEconomy.recordSale('bread', breadSold);
+      this.marketEconomy.recordSale('cheese', cheeseSold);
+      this.marketEconomy.recordSale('pangasius', pangasiusSold);
+      this.marketEconomy.recordSale('carp', carpSold);
+
       this.gold += totalGold;
       this.wheatStored = 0;
       this.cornStored = 0;
@@ -2671,8 +3047,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   public sellCarriedCrops(wheat: number, corn: number): { totalGold: number } {
     const totalGold =
-      wheat * CROP_CONFIG.wheat.sellPrice + corn * CROP_CONFIG.corn.sellPrice;
+      wheat * this.marketEconomy.getDynamicPrice(CROP_CONFIG.wheat.sellPrice, 'wheat') +
+      corn * this.marketEconomy.getDynamicPrice(CROP_CONFIG.corn.sellPrice, 'corn');
     if (totalGold > 0) {
+      this.marketEconomy.recordSale('wheat', wheat);
+      this.marketEconomy.recordSale('corn', corn);
       this.gold += totalGold;
       const parts: string[] = [];
       if (wheat > 0) parts.push(`${wheat} Lúa`);
@@ -2712,20 +3091,33 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     };
 
     const totalGold =
-      wheatSold * CROP_CONFIG.wheat.sellPrice +
-      cornSold * CROP_CONFIG.corn.sellPrice +
-      newCropCounts.carrot * CROP_CONFIG.carrot.sellPrice +
-      newCropCounts.tomato * CROP_CONFIG.tomato.sellPrice +
-      newCropCounts.potato * CROP_CONFIG.potato.sellPrice +
-      eggsSold * LIVESTOCK_CONFIG.chicken_coop.productPrice +
-      milkSold * LIVESTOCK_CONFIG.cow_barn.productPrice +
-      flourSold * PROCESSING_RECIPES.flour.sellPrice +
-      breadSold * PROCESSING_RECIPES.bread.sellPrice +
-      cheeseSold * PROCESSING_RECIPES.cheese.sellPrice +
-      pangasiusSold * FISH_CONFIG.pangasius.marketPrice +
-      carpSold * FISH_CONFIG.carp.marketPrice;
+      wheatSold * this.marketEconomy.getDynamicPrice(CROP_CONFIG.wheat.sellPrice, 'wheat') +
+      cornSold * this.marketEconomy.getDynamicPrice(CROP_CONFIG.corn.sellPrice, 'corn') +
+      newCropCounts.carrot * this.marketEconomy.getDynamicPrice(CROP_CONFIG.carrot.sellPrice, 'carrot') +
+      newCropCounts.tomato * this.marketEconomy.getDynamicPrice(CROP_CONFIG.tomato.sellPrice, 'tomato') +
+      newCropCounts.potato * this.marketEconomy.getDynamicPrice(CROP_CONFIG.potato.sellPrice, 'potato') +
+      eggsSold * this.marketEconomy.getDynamicPrice(LIVESTOCK_CONFIG.chicken_coop.productPrice, 'eggs') +
+      milkSold * this.marketEconomy.getDynamicPrice(LIVESTOCK_CONFIG.cow_barn.productPrice, 'milk') +
+      flourSold * this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.flour.sellPrice, 'flour') +
+      breadSold * this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.bread.sellPrice, 'bread') +
+      cheeseSold * this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.cheese.sellPrice, 'cheese') +
+      pangasiusSold * this.marketEconomy.getDynamicPrice(FISH_CONFIG.pangasius.marketPrice, 'pangasius') +
+      carpSold * this.marketEconomy.getDynamicPrice(FISH_CONFIG.carp.marketPrice, 'carp');
 
     if (totalGold > 0) {
+      this.marketEconomy.recordSale('wheat', wheatSold);
+      this.marketEconomy.recordSale('corn', cornSold);
+      this.marketEconomy.recordSale('carrot', newCropCounts.carrot);
+      this.marketEconomy.recordSale('tomato', newCropCounts.tomato);
+      this.marketEconomy.recordSale('potato', newCropCounts.potato);
+      this.marketEconomy.recordSale('eggs', eggsSold);
+      this.marketEconomy.recordSale('milk', milkSold);
+      this.marketEconomy.recordSale('flour', flourSold);
+      this.marketEconomy.recordSale('bread', breadSold);
+      this.marketEconomy.recordSale('cheese', cheeseSold);
+      this.marketEconomy.recordSale('pangasius', pangasiusSold);
+      this.marketEconomy.recordSale('carp', carpSold);
+
       this.gold += totalGold;
       this.wheatStored = 0;
       this.carrotStored = 0;
@@ -2772,76 +3164,51 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     if (req <= 0) return false;
 
     let stock = 0;
-    let unitPrice = 0;
-    let label = '';
+    const meta = this.getMarketItemMeta(item);
+    const unitPrice = meta.unitPrice;
+    const label = meta.label;
 
     switch (item) {
       case 'wheat':
         stock = this.wheatStored;
-        unitPrice = CROP_CONFIG.wheat.sellPrice;
-        label = 'Lúa mì';
         break;
       case 'corn':
         stock = this.cornStored;
-        unitPrice = CROP_CONFIG.corn.sellPrice;
-        label = 'Ngô';
         break;
       case 'carrot':
       case 'tomato':
       case 'potato':
         stock = this.getStoredCropCount(item);
-        unitPrice = CROP_CONFIG[item].sellPrice;
-        label = CROP_CONFIG[item].label;
         break;
       case 'eggs':
         stock = this.eggsStored;
-        unitPrice = LIVESTOCK_CONFIG.chicken_coop.productPrice;
-        label = 'Vỉ trứng gà';
         break;
       case 'milk':
         stock = this.milkStored;
-        unitPrice = LIVESTOCK_CONFIG.cow_barn.productPrice;
-        label = 'Thùng sữa bò';
         break;
       case 'straw':
         stock = this.strawStored;
-        unitPrice = SUPPLY_PRICES.strawSell;
-        label = 'Bó rơm rạ';
         break;
       case 'freshGrass':
         stock = this.freshGrassStored;
-        unitPrice = SUPPLY_PRICES.freshGrassSell;
-        label = 'Bó cỏ tươi';
         break;
       case 'chickenFeed':
         stock = this.chickenFeedBags;
-        unitPrice = SUPPLY_PRICES.chickenFeedSell;
-        label = 'Bao cám gà';
         break;
       case 'fishFeed':
         stock = this.fishFeedBags;
-        unitPrice = SUPPLY_PRICES.fishFeedSell;
-        label = 'Thức ăn nuôi cá';
         break;
       case 'specialFishFeed':
         stock = this.specialFishFeedBags;
-        unitPrice = SUPPLY_PRICES.specialFishFeedSell;
-        label = 'Thức ăn cá chuyên biệt';
         break;
       case 'flour':
         stock = this.flourStored;
-        unitPrice = PROCESSING_RECIPES.flour.sellPrice;
-        label = 'Bao Bột mì';
         break;
       case 'bread':
         stock = this.breadStored;
-        unitPrice = PROCESSING_RECIPES.bread.sellPrice;
-        label = 'Khay Bánh mì';
         break;
       case 'cheese':
         stock = this.cheeseStored;
-        unitPrice = PROCESSING_RECIPES.cheese.sellPrice;
-        label = 'Bánh Phô mai';
         break;
       case 'pangasius': {
         const reserved = this.getReservedSeafoodFish().pangasius;
@@ -2855,8 +3222,6 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           );
           return false;
         }
-        unitPrice = FISH_CONFIG.pangasius.marketPrice;
-        label = 'Cá Tra';
         break;
       }
       case 'carp': {
@@ -2871,8 +3236,6 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           );
           return false;
         }
-        unitPrice = FISH_CONFIG.carp.marketPrice;
-        label = 'Cá Chép';
         break;
       }
     }
@@ -2930,6 +3293,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         break;
     }
 
+    this.marketEconomy.recordSale(item, actualQty);
     const salesUnit = this.findActiveSalesUnit('retail_sales');
     const saleMultiplier = this.getSalesPriceMultiplier(salesUnit);
     const totalGold = Math.round(actualQty * unitPrice * saleMultiplier);
@@ -3425,7 +3789,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
         deliverySalesUnit ??= salesUnit;
         req.delivered += take;
-        const unitPrice = this.getSeafoodWholesalePrice(req.item as FishSpecies);
+        const species = req.item as FishSpecies;
+        this.marketEconomy.recordSale(species, take);
+        const unitPrice = this.getSeafoodWholesalePrice(species);
         const itemGold = Math.round(take * unitPrice * saleMultiplier);
         totalGold += itemGold;
         contract.deliveredValueGold = (contract.deliveredValueGold ?? 0) + itemGold;
@@ -3466,6 +3832,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       if (qty <= 0) continue;
       if (sp === 'carp') boat.cargoCarp = 0;
       else boat.cargoPangasius = 0;
+      this.marketEconomy.recordSale(sp, qty);
       const salesUnit =
         deliverySalesUnit ?? this.findActiveSalesUnit('wholesale_sales');
       deliverySalesUnit ??= salesUnit;
@@ -5758,17 +6125,32 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private getMarketItemMeta(item: MarketSellItemKey): { label: string; unitPrice: number } {
     switch (item) {
       case 'wheat':
-        return { label: 'Lúa mì', unitPrice: CROP_CONFIG.wheat.sellPrice };
+        return {
+          label: 'Lúa mì',
+          unitPrice: this.marketEconomy.getDynamicPrice(CROP_CONFIG.wheat.sellPrice, 'wheat'),
+        };
       case 'corn':
-        return { label: 'Ngô', unitPrice: CROP_CONFIG.corn.sellPrice };
+        return {
+          label: 'Ngô',
+          unitPrice: this.marketEconomy.getDynamicPrice(CROP_CONFIG.corn.sellPrice, 'corn'),
+        };
       case 'carrot':
       case 'tomato':
       case 'potato':
-        return { label: CROP_CONFIG[item].label, unitPrice: CROP_CONFIG[item].sellPrice };
+        return {
+          label: CROP_CONFIG[item].label,
+          unitPrice: this.marketEconomy.getDynamicPrice(CROP_CONFIG[item].sellPrice, item),
+        };
       case 'straw':
-        return { label: 'Rơm rạ', unitPrice: SUPPLY_PRICES.strawSell };
+        return {
+          label: 'Rơm rạ',
+          unitPrice: this.marketEconomy.getDynamicPrice(SUPPLY_PRICES.strawSell, 'straw'),
+        };
       case 'freshGrass':
-        return { label: 'Cỏ tươi', unitPrice: SUPPLY_PRICES.freshGrassSell };
+        return {
+          label: 'Cỏ tươi',
+          unitPrice: this.marketEconomy.getDynamicPrice(SUPPLY_PRICES.freshGrassSell, 'freshGrass'),
+        };
       case 'chickenFeed':
         return { label: 'Cám gà', unitPrice: SUPPLY_PRICES.chickenFeedSell };
       case 'fishFeed':
@@ -5776,19 +6158,43 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       case 'specialFishFeed':
         return { label: 'Thức ăn cá chuyên biệt', unitPrice: SUPPLY_PRICES.specialFishFeedSell };
       case 'eggs':
-        return { label: 'Trứng gà', unitPrice: LIVESTOCK_CONFIG.chicken_coop.productPrice };
+        return {
+          label: 'Trứng gà',
+          unitPrice: this.marketEconomy.getDynamicPrice(
+            LIVESTOCK_CONFIG.chicken_coop.productPrice,
+            'eggs',
+          ),
+        };
       case 'milk':
-        return { label: 'Sữa bò', unitPrice: LIVESTOCK_CONFIG.cow_barn.productPrice };
+        return {
+          label: 'Sữa bò',
+          unitPrice: this.marketEconomy.getDynamicPrice(LIVESTOCK_CONFIG.cow_barn.productPrice, 'milk'),
+        };
       case 'flour':
-        return { label: 'Bột mì', unitPrice: PROCESSING_RECIPES.flour.sellPrice };
+        return {
+          label: 'Bột mì',
+          unitPrice: this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.flour.sellPrice, 'flour'),
+        };
       case 'bread':
-        return { label: 'Bánh mì', unitPrice: PROCESSING_RECIPES.bread.sellPrice };
+        return {
+          label: 'Bánh mì',
+          unitPrice: this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.bread.sellPrice, 'bread'),
+        };
       case 'cheese':
-        return { label: 'Phô mai', unitPrice: PROCESSING_RECIPES.cheese.sellPrice };
+        return {
+          label: 'Phô mai',
+          unitPrice: this.marketEconomy.getDynamicPrice(PROCESSING_RECIPES.cheese.sellPrice, 'cheese'),
+        };
       case 'pangasius':
-        return { label: 'Cá Tra', unitPrice: FISH_CONFIG.pangasius.marketPrice };
+        return {
+          label: 'Cá Tra',
+          unitPrice: this.marketEconomy.getDynamicPrice(FISH_CONFIG.pangasius.marketPrice, 'pangasius'),
+        };
       case 'carp':
-        return { label: 'Cá Chép', unitPrice: FISH_CONFIG.carp.marketPrice };
+        return {
+          label: 'Cá Chép',
+          unitPrice: this.marketEconomy.getDynamicPrice(FISH_CONFIG.carp.marketPrice, 'carp'),
+        };
     }
   }
 
@@ -6105,6 +6511,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       avail: number;
       overstock: number;
       price: number;
+      mult: number;
     }> = [];
     let totalWholesaleLandAvail = 0;
 
@@ -6121,11 +6528,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       }
       if (avail > 0) {
         const def = TRUCK_CARGO_ITEMS.find((d) => d.key === key);
+        const mult = this.marketEconomy.getMultiplier(key);
         pool.push({
           key,
           avail,
           overstock: b.overstockUnlocked,
-          price: def?.supermarketPrice ?? 25,
+          price: this.marketEconomy.getDynamicPrice(def?.supermarketPrice ?? 25, key),
+          mult,
         });
         totalWholesaleLandAvail += avail;
       }
@@ -6147,9 +6556,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         : Math.min(45, totalWholesaleLandAvail);
 
     pool.sort((a, b) => {
+      const aPeak = a.mult >= 1.2 ? 1 : 0;
+      const bPeak = b.mult >= 1.2 ? 1 : 0;
+      if (bPeak !== aPeak) return bPeak - aPeak;
       if ((b.overstock > 0 ? 1 : 0) !== (a.overstock > 0 ? 1 : 0)) {
         return (b.overstock > 0 ? 1 : 0) - (a.overstock > 0 ? 1 : 0);
       }
+      if (Math.abs(b.mult - a.mult) > 0.04) return b.mult - a.mult;
       return b.price - a.price;
     });
 
@@ -6286,6 +6699,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       const qty = Math.max(0, Math.floor(rawQty ?? 0));
       if (qty <= 0) continue;
       const meta = this.getMarketItemMeta(k);
+      this.marketEconomy.recordSale(k, qty);
       totalGold += Math.round(qty * meta.unitPrice * (1 + negotiationBonus) * levelBonus);
       itemCount += qty;
       notes.push(`${qty} ${meta.label}`);
@@ -6335,7 +6749,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   }
 
   public getSeafoodWholesalePrice(species: FishSpecies): number {
-    return FISH_CONFIG[species].seafoodPlantPrice;
+    return this.marketEconomy.getDynamicPrice(FISH_CONFIG[species].seafoodPlantPrice, species);
   }
 
   private createSeafoodContractTemplates(day: number): SupermarketContract[] {
@@ -6772,16 +7186,25 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         .map(evalContract)
         .filter((e) => e.totalRem > 0);
 
+      const peakScoreForContract = (c: SupermarketContract) =>
+        c.requirements.some(
+          (r) => r.required > r.delivered && this.marketEconomy.getMultiplier(r.item) >= 1.2,
+        )
+          ? 4500
+          : 0;
+
       const priority1 = evaluated
         .filter((e) => e.isFullReady)
         .sort((a, b) => {
           const aScore =
             (a.contract.vipPriority ? 10000 : 0) +
+            peakScoreForContract(a.contract) +
             (a.contract.isVip ? 2000 : 0) +
             (a.contract.acceptedBySales ? 1000 : 0) +
             a.contract.bonusGold;
           const bScore =
             (b.contract.vipPriority ? 10000 : 0) +
+            peakScoreForContract(b.contract) +
             (b.contract.isVip ? 2000 : 0) +
             (b.contract.acceptedBySales ? 1000 : 0) +
             b.contract.bonusGold;
@@ -6791,6 +7214,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       const priority2 = evaluated
         .filter((e) => e.contract.isVip && e.ratio >= 0.6)
         .sort((a, b) => {
+          const bPeak = peakScoreForContract(b.contract);
+          const aPeak = peakScoreForContract(a.contract);
+          if (bPeak !== aPeak) return bPeak - aPeak;
           if (Math.abs(b.ratio - a.ratio) > 0.001) return b.ratio - a.ratio;
           return b.contract.bonusGold - a.contract.bonusGold;
         });
@@ -6949,7 +7375,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         const avail = Math.max(0, this.getBarnStockForTruckItem(req.item) - keepMin);
         loadableInBarn += Math.min(need, avail);
         const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
-        estUncoveredValue += need * (def?.supermarketPrice ?? 20);
+        estUncoveredValue += need * this.marketEconomy.getDynamicPrice(def?.supermarketPrice ?? 20, req.item);
       }
     }
 
@@ -7678,12 +8104,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     for (const def of TRUCK_CARGO_ITEMS) {
       const q = remaining[def.key] ?? 0;
       if (q <= 0) continue;
-      let unitPrice = def.supermarketPrice;
+      let unitPrice = this.marketEconomy.getDynamicPrice(def.supermarketPrice, def.key);
       if (isSeafoodBay && (def.key === 'pangasius' || def.key === 'carp')) {
         unitPrice = this.getSeafoodWholesalePrice(def.key);
       } else if (area === 'fine_dining' || area === 'grand_hotel') {
-        unitPrice = Math.max(def.supermarketPrice, def.marketPrice);
+        unitPrice = this.marketEconomy.getDynamicPrice(
+          Math.max(def.supermarketPrice, def.marketPrice),
+          def.key,
+        );
       }
+      this.marketEconomy.recordSale(def.key, q);
       wholesaleGold += Math.round(q * unitPrice * saleMultiplier);
       parts.push(`${q} ${def.label}`);
     }
@@ -8388,11 +8818,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           deliveredSeafoodGoods ||= isSeafood;
           req.delivered += take;
           const def = TRUCK_CARGO_ITEMS.find((d) => d.key === req.item);
-          const unitPrice = isSeafood
-            ? this.getSeafoodWholesalePrice(req.item as FishSpecies)
+          const baseUnitPrice = isSeafood
+            ? FISH_CONFIG[req.item as FishSpecies].seafoodPlantPrice
             : contract.isVip
               ? (def?.marketPrice ?? 20)
               : (def?.supermarketPrice ?? 20);
+          const unitPrice = this.marketEconomy.getDynamicPrice(baseUnitPrice, req.item);
+          this.marketEconomy.recordSale(req.item, take);
           const itemGold = Math.round(take * unitPrice * (1 + negotiationBonus) * levelBonus);
           totalDeliveredGold += itemGold;
           if (isSeafood) {
@@ -8499,6 +8931,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
     const sold = truck.unloadTruckItem(species, qty);
     if (sold <= 0) return false;
+    this.marketEconomy.recordSale(species, sold);
     const unitPrice = this.getSeafoodWholesalePrice(species);
     const salesUnit = this.findActiveSalesUnit('wholesale_sales');
     const revenue = Math.round(sold * unitPrice * this.getSalesPriceMultiplier(salesUnit));
@@ -8510,7 +8943,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       'supermarket_wholesale',
       'Bán sỉ Nhà Máy Thủy Sản',
       revenue,
-      `Bán sỉ ${sold} ${label} (${unitPrice}V/con giá cơ bản)`,
+      `Bán sỉ ${sold} ${label} (${unitPrice}V/con)`,
     );
     this.seafoodPlant.triggerPulse();
     this.audio.playCoin();
@@ -8541,6 +8974,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       if (q > 0) {
         const sold = truck.unloadTruckItem(sp, q);
         if (sold > 0) {
+          this.marketEconomy.recordSale(sp, sold);
           totalGold += Math.round(sold * this.getSeafoodWholesalePrice(sp) * saleMultiplier);
           parts.push(`${sold} ${FISH_CONFIG[sp].label}`);
         }
@@ -8579,8 +9013,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
     const sold = truck.unloadTruckItem(item, qty);
     if (sold <= 0) return false;
+    this.marketEconomy.recordSale(item, sold);
     const def = TRUCK_CARGO_ITEMS.find((d) => d.key === item);
-    const unitPrice = def?.supermarketPrice ?? 20;
+    const unitPrice = this.marketEconomy.getDynamicPrice(def?.supermarketPrice ?? 20, item);
     const salesUnit = this.findActiveSalesUnit('wholesale_sales');
     const revenue = Math.round(sold * unitPrice * this.getSalesPriceMultiplier(salesUnit));
     this.recordSalesTransaction(salesUnit, revenue);
@@ -8619,7 +9054,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     for (const def of TRUCK_CARGO_ITEMS) {
       const q = remaining[def.key] ?? 0;
       if (q > 0) {
-        totalGold += q * def.supermarketPrice;
+        this.marketEconomy.recordSale(def.key, q);
+        totalGold += q * this.marketEconomy.getDynamicPrice(def.supermarketPrice, def.key);
         parts.push(`${q} ${def.label}`);
       }
     }
@@ -11629,6 +12065,390 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.clampCameraTarget();
   }
 
+  public focusColdStorage(): void {
+    const pos = this.coldStorage.group.position;
+    this.camTargetDesired.set(pos.x, 0, pos.z);
+    this.camYawDesired = Math.PI * 0.25;
+    this.camPitchDesired = 0.72;
+    this.camDistDesired = 26;
+    this.clampCameraTarget();
+  }
+
+  public isColdStorageAvailable(): boolean {
+    return (
+      this.getFarmLevel() >= COLD_STORAGE_REQUIRED_LEVEL &&
+      (this.coldStorageOwned || this.coldStorageRented)
+    );
+  }
+
+  public getColdStorageUsed(): number {
+    let sum = 0;
+    for (const def of TRUCK_CARGO_ITEMS) {
+      sum += Math.max(0, Math.floor(this.coldStorageInventory[def.key] ?? 0));
+    }
+    return sum;
+  }
+
+  public getColdStorageSummary(): ColdStorageSummary {
+    const unlocked = this.getFarmLevel() >= COLD_STORAGE_REQUIRED_LEVEL;
+    const active = unlocked && (this.coldStorageOwned || this.coldStorageRented);
+    const used = this.getColdStorageUsed();
+    let estimatedBaseValue = 0;
+    let estimatedDynamicValue = 0;
+    const invCopy: Partial<Record<TruckCargoKey, number>> = {};
+    const targetCopy: Partial<Record<TruckCargoKey, number>> = {};
+
+    for (const def of TRUCK_CARGO_ITEMS) {
+      const qty = Math.max(0, Math.floor(this.coldStorageInventory[def.key] ?? 0));
+      if (qty > 0) {
+        invCopy[def.key] = qty;
+        const basePrice =
+          def.key === 'pangasius' || def.key === 'carp'
+            ? FISH_CONFIG[def.key].marketPrice
+            : this.getMarketItemMeta(def.key).unitPrice / Math.max(0.01, this.marketEconomy.getMultiplier(def.key));
+        const cleanBase = Math.max(1, Math.round(basePrice));
+        const dynPrice = this.marketEconomy.getDynamicPrice(cleanBase, def.key);
+        estimatedBaseValue += qty * cleanBase;
+        estimatedDynamicValue += qty * dynPrice;
+      }
+      const target = Math.max(0, Math.floor(this.coldStorageStashTargets[def.key] ?? 0));
+      if (target > 0) {
+        targetCopy[def.key] = target;
+      }
+    }
+
+    return {
+      unlocked,
+      owned: this.coldStorageOwned,
+      rented: this.coldStorageRented,
+      active,
+      capacity: COLD_STORAGE_CAPACITY,
+      used,
+      rentDaily: Math.round(COLD_STORAGE_RENT_DAILY * (1 - this.getActiveAccountantDiscount())),
+      buyPrice: COLD_STORAGE_BUY_PRICE,
+      autoSellThreshold: this.coldStorageAutoSellThreshold,
+      inventory: invCopy,
+      stashTargets: targetCopy,
+      estimatedBaseValue,
+      estimatedDynamicValue,
+    };
+  }
+
+  public rentColdStorage(): boolean {
+    if (this.getFarmLevel() < COLD_STORAGE_REQUIRED_LEVEL) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+        `Kho Lạnh mở khóa ở Trang trại Lv.${COLD_STORAGE_REQUIRED_LEVEL}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (this.coldStorageOwned || this.coldStorageRented) return false;
+    const factor = 1 - this.getActiveAccountantDiscount();
+    const cost = Math.round(COLD_STORAGE_RENT_DAILY * factor);
+    if (this.gold < cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+        `Cần ${cost} Vàng để thuê Kho Lạnh!`,
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= cost;
+    this.coldStorageRented = true;
+    this.coldStorageRentedAtDay = this.gameDay;
+    this.recordFinance(
+      'expense',
+      'cold_storage_rent',
+      'Thuê Kho Lạnh Bảo Quản',
+      cost,
+      `Thuê Kho Lạnh (${COLD_STORAGE_RENT_DAILY}V/ngày)`,
+    );
+    this.coldStorage.triggerPulse();
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+      `Đã thuê Kho Lạnh (-${cost}V) · Sức chứa ${COLD_STORAGE_CAPACITY}!`,
+      'gold',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitInspector();
+    return true;
+  }
+
+  public returnColdStorage(): boolean {
+    if (!this.coldStorageRented || this.coldStorageOwned) return false;
+    let returnedTotal = 0;
+    for (const def of TRUCK_CARGO_ITEMS) {
+      const qty = Math.max(0, Math.floor(this.coldStorageInventory[def.key] ?? 0));
+      if (qty > 0) {
+        this.addBarnStockForMarketItem(def.key, qty);
+        returnedTotal += qty;
+      }
+    }
+    this.coldStorageInventory = {};
+    this.coldStorageRented = false;
+    this.skipSaveOnUnload = false;
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+      returnedTotal > 0
+        ? `Đã trả Kho Lạnh & chuyển ${returnedTotal} hàng về Nhà Kho!`
+        : 'Đã trả Kho Lạnh (Ngưng phí thuê ngày)',
+      'warn',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitInspector();
+    return true;
+  }
+
+  public buyColdStorage(): boolean {
+    if (this.getFarmLevel() < COLD_STORAGE_REQUIRED_LEVEL) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+        `Kho Lạnh mở khóa ở Trang trại Lv.${COLD_STORAGE_REQUIRED_LEVEL}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (this.coldStorageOwned) return false;
+    if (this.gold < COLD_STORAGE_BUY_PRICE) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.0, 0)),
+        `Cần ${COLD_STORAGE_BUY_PRICE} Vàng để mua đứt Kho Lạnh!`,
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= COLD_STORAGE_BUY_PRICE;
+    this.coldStorageOwned = true;
+    this.coldStorageRented = false;
+    this.recordFinance(
+      'expense',
+      'supplies_livestock',
+      'Mua đứt Kho Lạnh Bảo Quản',
+      COLD_STORAGE_BUY_PRICE,
+      'Sở hữu vĩnh viễn Kho Lạnh 200 sức chứa (0V thuê/ngày)',
+    );
+    this.coldStorage.triggerPulse();
+    this.skipSaveOnUnload = false;
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+      `Sở hữu vĩnh viễn Kho Lạnh (-${COLD_STORAGE_BUY_PRICE}V)!`,
+      'gold',
+    );
+    this.emitResources();
+    this.emitFinance();
+    this.emitInspector();
+    return true;
+  }
+
+  public depositToColdStorage(item: TruckCargoKey, qty: number, silent = false): number {
+    if (!this.isColdStorageAvailable()) {
+      if (!silent) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+          'Hãy mở khóa (Lv.8) & thuê/mua Kho Lạnh trước!',
+          'warn',
+        );
+      }
+      return 0;
+    }
+    const req = Math.max(0, Math.floor(qty));
+    if (req <= 0) return 0;
+    const freeSpace = Math.max(0, COLD_STORAGE_CAPACITY - this.getColdStorageUsed());
+    const barnStock = this.getBarnStockForTruckItem(item);
+    const take = Math.min(req, freeSpace, barnStock);
+    if (take <= 0) {
+      if (!silent) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+          freeSpace <= 0 ? 'Kho Lạnh đã đầy 200/200!' : 'Nhà Kho không đủ hàng!',
+          'warn',
+        );
+      }
+      return 0;
+    }
+    const consumed = this.consumeBarnStockForTruck(item, take);
+    if (consumed <= 0) return 0;
+    this.coldStorageInventory[item] =
+      Math.max(0, Math.floor(this.coldStorageInventory[item] ?? 0)) + consumed;
+    this.skipSaveOnUnload = false;
+    if (!silent) {
+      this.coldStorage.triggerPulse();
+      this.audio.playSelect();
+    }
+    this.emitResources();
+    return consumed;
+  }
+
+  public withdrawFromColdStorage(item: TruckCargoKey, qty: number): number {
+    if (!this.isColdStorageAvailable()) return 0;
+    const req = Math.max(0, Math.floor(qty));
+    const stored = Math.max(0, Math.floor(this.coldStorageInventory[item] ?? 0));
+    const give = Math.min(req, stored);
+    if (give <= 0) return 0;
+    this.coldStorageInventory[item] = stored - give;
+    if ((this.coldStorageInventory[item] ?? 0) <= 0) {
+      delete this.coldStorageInventory[item];
+    }
+    this.addBarnStockForMarketItem(item, give);
+    this.skipSaveOnUnload = false;
+    this.coldStorage.triggerPulse();
+    this.audio.playSelect();
+    this.emitResources();
+    return give;
+  }
+
+  public setColdStorageStashTarget(item: TruckCargoKey, targetQty: number): void {
+    const clean = Math.max(0, Math.min(COLD_STORAGE_CAPACITY, Math.floor(targetQty)));
+    if (clean === 0) {
+      delete this.coldStorageStashTargets[item];
+    } else {
+      this.coldStorageStashTargets[item] = clean;
+    }
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public setColdStorageAutoSellThreshold(threshold: number): void {
+    const valid = COLD_STORAGE_AUTO_SELL_THRESHOLDS.includes(
+      threshold as (typeof COLD_STORAGE_AUTO_SELL_THRESHOLDS)[number],
+    )
+      ? threshold
+      : 0;
+    this.coldStorageAutoSellThreshold = valid;
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+  }
+
+  public releaseAndSellColdStorage(targetItem?: TruckCargoKey): { totalGold: number; totalUnits: number } {
+    if (!this.isColdStorageAvailable()) return { totalGold: 0, totalUnits: 0 };
+    const entries = (
+      targetItem ? ([targetItem] as TruckCargoKey[]) : TRUCK_CARGO_ITEMS.map((d) => d.key)
+    )
+      .map((key) => ({
+        key,
+        qty: Math.max(0, Math.floor(this.coldStorageInventory[key] ?? 0)),
+      }))
+      .filter((e) => e.qty > 0);
+
+    if (entries.length === 0) {
+      this.audio.playWarn();
+      return { totalGold: 0, totalUnits: 0 };
+    }
+
+    const salesUnit = this.findActiveSalesUnit('retail_sales');
+    const salesMult = this.getSalesPriceMultiplier(salesUnit);
+    let totalGold = 0;
+    let totalUnits = 0;
+    const notes: string[] = [];
+
+    for (const entry of entries) {
+      const meta = this.getMarketItemMeta(entry.key);
+      const earned = Math.max(1, Math.round(entry.qty * meta.unitPrice * salesMult));
+      totalGold += earned;
+      totalUnits += entry.qty;
+      this.marketEconomy.recordSale(entry.key, entry.qty);
+      notes.push(`${entry.qty} ${meta.label} (${this.marketEconomy.getMultiplier(entry.key).toFixed(2)}x)`);
+      delete this.coldStorageInventory[entry.key];
+    }
+
+    this.gold += totalGold;
+    this.recordSalesTransaction(salesUnit, totalGold);
+    this.recordFinance(
+      'income',
+      'market_retail',
+      'Xả Kho Lạnh Chốt Lời',
+      totalGold,
+      notes.join(', '),
+    );
+    this.coldStorage.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.3, 0)),
+      `Xả Kho Lạnh chốt lời +${totalGold}V (${totalUnits} hàng)!`,
+      'gold',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    this.emitInspector();
+    return { totalGold, totalUnits };
+  }
+
+  private applyColdStorageDailyAutoStash(): void {
+    if (!this.isColdStorageAvailable()) return;
+    let movedTotal = 0;
+    for (const def of TRUCK_CARGO_ITEMS) {
+      const target = Math.max(0, Math.floor(this.coldStorageStashTargets[def.key] ?? 0));
+      if (target <= 0) continue;
+      const curInCold = Math.max(0, Math.floor(this.coldStorageInventory[def.key] ?? 0));
+      const need = target - curInCold;
+      if (need <= 0) continue;
+      movedTotal += this.depositToColdStorage(def.key, need, true);
+    }
+    if (movedTotal > 0) {
+      this.spawnFloatingText(
+        this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 3.8, 0)),
+        `Kho Lạnh tự gom +${movedTotal} hàng bảo quản cuối ngày`,
+        'seed',
+      );
+    }
+  }
+
+  private applyColdStorageDailyAutoSell(): void {
+    if (!this.isColdStorageAvailable() || this.coldStorageAutoSellThreshold <= 0) return;
+    let totalGold = 0;
+    let totalUnits = 0;
+    const notes: string[] = [];
+    const salesUnit = this.findActiveSalesUnit('retail_sales');
+    const salesMult = this.getSalesPriceMultiplier(salesUnit);
+
+    for (const def of TRUCK_CARGO_ITEMS) {
+      const qty = Math.max(0, Math.floor(this.coldStorageInventory[def.key] ?? 0));
+      if (qty <= 0) continue;
+      const mult = this.marketEconomy.getMultiplier(def.key);
+      if (mult < this.coldStorageAutoSellThreshold) continue;
+      const meta = this.getMarketItemMeta(def.key);
+      const earned = Math.max(1, Math.round(qty * meta.unitPrice * salesMult));
+      totalGold += earned;
+      totalUnits += qty;
+      this.marketEconomy.recordSale(def.key, qty);
+      notes.push(`${qty} ${meta.label} (${mult.toFixed(2)}x)`);
+      delete this.coldStorageInventory[def.key];
+    }
+
+    if (totalGold > 0) {
+      this.gold += totalGold;
+      this.recordSalesTransaction(salesUnit, totalGold);
+      this.recordFinance(
+        'income',
+        'market_retail',
+        'Kho Lạnh Tự Chốt Lời',
+        totalGold,
+        `Đạt ngưỡng >=${this.coldStorageAutoSellThreshold.toFixed(2)}x: ${notes.join(', ')}`,
+      );
+      this.coldStorage.triggerPulse();
+      this.audio.playCoin();
+      this.spawnFloatingText(
+        this.coldStorage.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        `Kho Lạnh tự chốt lời +${totalGold}V (${totalUnits} hàng đỉnh giá)!`,
+        'gold',
+      );
+    }
+  }
+
   public focusSupermarket(): void {
     this.camTargetDesired.set(76.5, 0, -6.0);
     this.camYawDesired = Math.PI * 0.25;
@@ -11671,16 +12491,28 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return this.fishBoatOwned || this.fishBoatRented;
   }
 
-  // --- SaveManager v27 Integration ---
+  // --- SaveManager v28 Integration ---
   public saveGame(): void {
     const payload: SavedGameState = {
-      version: 27,
+      version: 28,
       savedAt: Date.now(),
       farmXp: this.farmXp,
       farmExpKpiMilestone: this.farmExpKpiMilestone,
       reserveLimits: { ...this.reserveLimits },
       allocationConfig: { ...this.allocationConfig },
       autoCloseB2BContracts: this.autoCloseB2BContracts,
+      currentSeason: this.currentSeason,
+      seasonDay: this.seasonDay,
+      seasonYear: this.seasonYear,
+      weatherType: this.weatherType,
+      tomorrowWeatherType: this.tomorrowWeatherType,
+      marketEconomy: this.marketEconomy.serialize(),
+      coldStorageOwned: this.coldStorageOwned,
+      coldStorageRented: this.coldStorageRented,
+      coldStorageRentedAtDay: this.coldStorageRentedAtDay,
+      coldStorageInventory: { ...this.coldStorageInventory },
+      coldStorageStashTargets: { ...this.coldStorageStashTargets },
+      coldStorageAutoSellThreshold: this.coldStorageAutoSellThreshold,
       hireCandidates: {
         farmer: { ...this.hireCandidates.farmer },
         worker: { ...this.hireCandidates.worker },
@@ -11951,6 +12783,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         rec.expense.vehicle_rent = Math.max(0, Math.floor(d.expense?.vehicle_rent ?? 0));
         rec.expense.land_rent = Math.max(0, Math.floor(d.expense?.land_rent ?? 0));
         rec.expense.factory_rent = Math.max(0, Math.floor(d.expense?.factory_rent ?? 0));
+        rec.expense.cold_storage_rent = Math.max(0, Math.floor(d.expense?.cold_storage_rent ?? 0));
         rec.expense.tax = Math.max(0, Math.floor(d.expense?.tax ?? 0));
         rec.expense.supplies_livestock = Math.max(0, Math.floor(d.expense?.supplies_livestock ?? 0));
         rec.expense.bank_repay = Math.max(0, Math.floor(d.expense?.bank_repay ?? 0));
@@ -11962,6 +12795,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           rec.expense.vehicle_rent +
           rec.expense.land_rent +
           rec.expense.factory_rent +
+          rec.expense.cold_storage_rent +
           rec.expense.tax +
           rec.expense.supplies_livestock +
           rec.expense.bank_repay;
@@ -12488,10 +13322,54 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           ? this.buildCandidateOffer('worker', savedWorkerOffer.level)
           : this.rollCandidate('worker'),
     };
+    const derivedSeason = getSeasonForDay(this.gameDay);
+    this.currentSeason =
+      data.currentSeason && data.currentSeason in SEASON_META
+        ? data.currentSeason
+        : derivedSeason.season;
+    this.seasonDay = Math.max(1, Math.floor(data.seasonDay ?? derivedSeason.seasonDay));
+    this.seasonYear = Math.max(1, Math.floor(data.seasonYear ?? derivedSeason.year));
+    this.weatherType =
+      data.weatherType && data.weatherType in WEATHER_META
+        ? data.weatherType
+        : rollWeatherForSeason(this.currentSeason);
+    const nextDaySeason = getSeasonForDay(this.gameDay + 1).season;
+    this.tomorrowWeatherType =
+      data.tomorrowWeatherType && data.tomorrowWeatherType in WEATHER_META
+        ? data.tomorrowWeatherType
+        : rollWeatherForSeason(nextDaySeason);
+    this.marketEconomy.restore(data.marketEconomy, this.currentSeason);
+
+    this.coldStorageOwned = Boolean(data.coldStorageOwned);
+    this.coldStorageRented = Boolean(data.coldStorageRented && !this.coldStorageOwned);
+    this.coldStorageRentedAtDay = Math.max(1, Math.floor(data.coldStorageRentedAtDay ?? this.gameDay));
+    this.coldStorageInventory = {};
+    if (data.coldStorageInventory) {
+      for (const def of TRUCK_CARGO_ITEMS) {
+        const qty = Math.max(0, Math.floor(data.coldStorageInventory[def.key] ?? 0));
+        if (qty > 0) this.coldStorageInventory[def.key] = qty;
+      }
+    }
+    this.coldStorageStashTargets = {};
+    if (data.coldStorageStashTargets) {
+      for (const def of TRUCK_CARGO_ITEMS) {
+        const tgt = Math.max(0, Math.floor(data.coldStorageStashTargets[def.key] ?? 0));
+        if (tgt > 0) this.coldStorageStashTargets[def.key] = tgt;
+      }
+    }
+    this.coldStorageAutoSellThreshold =
+      typeof data.coldStorageAutoSellThreshold === 'number' &&
+      COLD_STORAGE_AUTO_SELL_THRESHOLDS.includes(
+        data.coldStorageAutoSellThreshold as (typeof COLD_STORAGE_AUTO_SELL_THRESHOLDS)[number],
+      )
+        ? data.coldStorageAutoSellThreshold
+        : 0;
+
     this.applyFarmProgressionLocks();
     if (this.getFarmLevel() >= FISH_POND_REQUIRED_LEVEL) {
       this.ensureSeafoodContractsIfNeeded(this.gameDay);
     }
+    this.applySeasonVisualsInstant();
     this.emitCandidates();
 
     this.callbacks.onAutoSave?.(data.savedAt ?? null);
@@ -12568,6 +13446,20 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.bankDefaulted = false;
     this.seizedAsset = null;
     this.nextLoanSeq = 1;
+
+    this.currentSeason = 'spring';
+    this.seasonDay = 1;
+    this.seasonYear = 1;
+    this.weatherType = 'spring_breeze';
+    this.tomorrowWeatherType = rollWeatherForSeason('spring');
+    this.marketEconomy.resetDefaults('spring');
+    this.coldStorageOwned = false;
+    this.coldStorageRented = false;
+    this.coldStorageRentedAtDay = 1;
+    this.coldStorageInventory = {};
+    this.coldStorageStashTargets = {};
+    this.coldStorageAutoSellThreshold = 0;
+    this.applySeasonVisualsInstant();
 
     this.setSelection([]);
     this.setSelectedPlot(null);
@@ -12762,6 +13654,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const fishManagerQueuedCost = this.getReservedFishManagerPurchaseCost();
     const fishFryCapacity = this.getAvailableFishFryCapacity();
 
+    const marketMultipliers: Partial<Record<MarketSellItemKey, number>> = {};
+    for (const def of RESERVE_LIMIT_ITEMS) {
+      marketMultipliers[def.key] = this.marketEconomy.getMultiplier(def.key);
+    }
+    const seasonMeta = SEASON_META[this.currentSeason];
+
     this.callbacks.onStateChange({
       gold: this.gold,
       wheatSeeds: this.wheatSeeds,
@@ -12840,6 +13738,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       dailyVehicleRent: payroll.netRent,
       dailyLandRent: payroll.netLandRent,
       dailyFactoryRent: payroll.netFactoryRent,
+      dailyColdStorageRent: payroll.netColdStorageRent,
       vipBonusPct: Math.round(getVipLevelBonusRate(farmLvInfo.level) * 100),
       fishBoatStatus: this.fishBoat.getStatusText(),
       maturePondFishCount: this.getMaturePondFishTotals(),
@@ -12872,6 +13771,18 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       allocationConfig: { ...this.allocationConfig },
       inventoryAllocations: this.getAllInventoryAllocations(),
       autoCloseB2BContracts: this.autoCloseB2BContracts,
+      currentSeason: this.currentSeason,
+      seasonDay: this.seasonDay,
+      seasonYear: this.seasonYear,
+      weatherType: this.weatherType,
+      tomorrowWeatherType: this.tomorrowWeatherType,
+      seasonLabel: seasonMeta.label,
+      weatherLabel: WEATHER_META[this.weatherType].label,
+      tomorrowWeatherLabel: WEATHER_META[this.tomorrowWeatherType].label,
+      seasonEffectSummary: seasonMeta.effectSummary,
+      marketMultipliers,
+      marketPrices: this.marketEconomy.getSnapshots(this.currentSeason),
+      coldStorage: this.getColdStorageSummary(),
     });
   }
 
@@ -12890,6 +13801,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         vehicle_rent: 0,
         land_rent: 0,
         factory_rent: 0,
+        cold_storage_rent: 0,
         tax: 0,
         supplies_livestock: 0,
         bank_repay: 0,
@@ -12905,6 +13817,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         categoryBreakdown.expense.vehicle_rent += d.expense.vehicle_rent;
         categoryBreakdown.expense.land_rent += d.expense.land_rent;
         categoryBreakdown.expense.factory_rent += d.expense.factory_rent ?? 0;
+        categoryBreakdown.expense.cold_storage_rent += d.expense.cold_storage_rent ?? 0;
         categoryBreakdown.expense.tax += d.expense.tax;
         categoryBreakdown.expense.supplies_livestock += d.expense.supplies_livestock;
         categoryBreakdown.expense.bank_repay += d.expense.bank_repay;
@@ -12929,6 +13842,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       projectedVehicleRent: payroll.netRent,
       projectedLandRent: payroll.netLandRent,
       projectedFactoryRent: payroll.netFactoryRent,
+      projectedColdStorageRent: payroll.netColdStorageRent,
       wageDebt: this.wageDebt,
       transactions: [...this.transactions],
     });
@@ -13851,7 +14765,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         clickedBuilding.type === 'tax_office' ||
         clickedBuilding.type === 'transport_company' ||
         clickedBuilding.type === 'supermarket' ||
-        clickedBuilding.type === 'seafood_plant'
+        clickedBuilding.type === 'seafood_plant' ||
+        clickedBuilding.type === 'cold_storage'
       ) {
         this.openShop(clickedBuilding.type);
       }
@@ -14370,6 +15285,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       const simDelta = rawDelta * this.timeScale;
 
       this.updateCamera(rawDelta);
+      this.updateWeatherAndSeasonVisuals(rawDelta);
       this.waterPond.update(rawDelta);
       this.restArea.update(rawDelta);
       this.fishRestArea.update(rawDelta);
@@ -14381,15 +15297,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         this.processEndOfDayPayroll();
       }
 
+      const seasonMeta = SEASON_META[this.currentSeason];
       for (const plot of this.plots) {
-        plot.update(simDelta);
+        plot.update(simDelta, seasonMeta.cropGrowthMultiplier, seasonMeta.waterDemandMultiplier);
       }
       for (const pond of this.fishPonds) {
-        pond.update(simDelta);
+        pond.update(simDelta, seasonMeta.diseaseRateMultiplier);
       }
       const vetUnlocked = this.getFarmLevel() >= 3;
       for (const pen of this.pens) {
-        pen.update(simDelta, vetUnlocked);
+        pen.update(simDelta, vetUnlocked, seasonMeta.diseaseRateMultiplier);
       }
       for (const proc of this.processors) {
         const activeCount =
@@ -14410,7 +15327,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.serviceTruck.update(simDelta, this.navGrid, (order) =>
         this.deliverServiceTruckCargo(order),
       );
-      if (this.isFishBoatAvailable()) this.fishBoat.update(simDelta, rawDelta, this);
+      if (this.isFishBoatAvailable()) {
+        this.fishBoat.update(simDelta, rawDelta, this, seasonMeta.vehicleSpeedMultiplier);
+      }
       this.updateTruckLogisticsLoop(simDelta);
       this.boss.update(simDelta);
       this.veterinarian.updateWithWorld(simDelta, this);
@@ -14499,7 +15418,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     canvas.removeEventListener('webglcontextrestored', this.onWebGLContextRestored);
 
     this.scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
         obj.geometry.dispose();
         if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
         else obj.material.dispose();

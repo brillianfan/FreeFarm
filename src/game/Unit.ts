@@ -1278,6 +1278,8 @@ export interface WorldBridge {
   resumeSavedTruckDrive(truck: import('./Vehicle').Truck): void;
   hasWaitingContractForTruck?(truck: import('./Vehicle').Truck): boolean;
   hasActiveAccountant(): boolean;
+  getSeasonHarvestYieldMultiplier?(): number;
+  getVehicleSpeedMultiplier?(): number;
   openShop(shop: ServiceModalType): void;
   openPlannedPlotModal(plotId: string): void;
   openLivestockLotModal(lotId: string): void;

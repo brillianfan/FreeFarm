@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import type {
+  MarketPriceSnapshotItem,
+  SavedMarketEconomyState,
+  SeasonType,
+  WeatherType,
+} from './MarketEconomy';
 
 export type CropType = 'wheat' | 'corn' | 'carrot' | 'tomato' | 'potato';
 export type PenType = 'chicken_coop' | 'cow_barn';
@@ -76,6 +82,7 @@ export function getSalesNegotiationBonus(level: number): number {
 }
 export type BuildingType =
   | 'barn'
+  | 'cold_storage'
   | 'office'
   | 'canteen'
   | 'fish_warehouse'
@@ -902,7 +909,7 @@ export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   5: 'Tối đa 8 ô đất (+1 ô), mở khóa Khoai tây',
   6: 'Tối đa 9 ô đất (+1 ô), mở khóa 10 Lô Ao Cá, Tàu Chở Cá, Nhà Máy Thủy Sản & Quản Lý Vùng Nuôi Cá',
   7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
-  8: 'Tối đa 11 ô đất (+1 ô), tối ưu chuỗi cung ứng liên hoàn',
+  8: 'Tối đa 11 ô đất (+1 ô), mở khóa Kho Lạnh Bảo Quản (200 sức chứa)',
   9: 'Tối đa 12 ô đất (+1 ô), tiệm cận quy hoạch trang trại tối đa',
   10: 'Tối đa 13 ô đất (+1 ô), mở rộng quy hoạch nông trại',
   11: 'Tối đa 14 ô đất (+1 ô), mở rộng quy hoạch nông trại',
@@ -979,6 +986,7 @@ export type FinanceExpenseCategory =
   | 'vehicle_rent'
   | 'land_rent'
   | 'factory_rent'
+  | 'cold_storage_rent'
   | 'tax'
   | 'supplies_livestock'
   | 'bank_repay';
@@ -1044,8 +1052,31 @@ export interface FinanceSummary {
   projectedVehicleRent: number;
   projectedLandRent: number;
   projectedFactoryRent: number;
+  projectedColdStorageRent: number;
   wageDebt: number;
   transactions: FinanceEntry[];
+}
+
+export const COLD_STORAGE_REQUIRED_LEVEL = 8;
+export const COLD_STORAGE_RENT_DAILY = 70;
+export const COLD_STORAGE_BUY_PRICE = 1400;
+export const COLD_STORAGE_CAPACITY = 200;
+export const COLD_STORAGE_AUTO_SELL_THRESHOLDS = [0, 1.2, 1.25, 1.3] as const;
+
+export interface ColdStorageSummary {
+  unlocked: boolean;
+  owned: boolean;
+  rented: boolean;
+  active: boolean;
+  capacity: number;
+  used: number;
+  rentDaily: number;
+  buyPrice: number;
+  autoSellThreshold: number;
+  inventory: Partial<Record<TruckCargoKey, number>>;
+  stashTargets: Partial<Record<TruckCargoKey, number>>;
+  estimatedBaseValue: number;
+  estimatedDynamicValue: number;
 }
 
 export type TruckLogisticsState =
@@ -1288,6 +1319,7 @@ export interface GameResources {
   dailyVehicleRent: number;
   dailyLandRent: number;
   dailyFactoryRent: number;
+  dailyColdStorageRent: number;
   vipBonusPct: number;
   fishBoatStatus: string;
   maturePondFishCount: { pangasius: number; carp: number };
@@ -1320,6 +1352,18 @@ export interface GameResources {
   allocationConfig: InventoryAllocationConfig;
   inventoryAllocations: ItemAllocationBreakdown[];
   autoCloseB2BContracts: boolean;
+  currentSeason: SeasonType;
+  seasonDay: number;
+  seasonYear: number;
+  weatherType: WeatherType;
+  tomorrowWeatherType: WeatherType;
+  seasonLabel: string;
+  weatherLabel: string;
+  tomorrowWeatherLabel: string;
+  seasonEffectSummary: string;
+  marketMultipliers: Partial<Record<MarketSellItemKey, number>>;
+  marketPrices: MarketPriceSnapshotItem[];
+  coldStorage: ColdStorageSummary;
 }
 
 export type FloatingTextTone = 'gold' | 'seed' | 'rice' | 'corn' | 'farmer' | 'water' | 'warn';
@@ -1770,8 +1814,21 @@ export interface SavedGameState {
     | 24
     | 25
     | 26
-    | 27;
+    | 27
+    | 28;
   savedAt: number;
+  currentSeason?: SeasonType;
+  seasonDay?: number;
+  seasonYear?: number;
+  weatherType?: WeatherType;
+  tomorrowWeatherType?: WeatherType;
+  marketEconomy?: SavedMarketEconomyState;
+  coldStorageOwned?: boolean;
+  coldStorageRented?: boolean;
+  coldStorageRentedAtDay?: number;
+  coldStorageInventory?: Partial<Record<TruckCargoKey, number>>;
+  coldStorageStashTargets?: Partial<Record<TruckCargoKey, number>>;
+  coldStorageAutoSellThreshold?: number;
   farmXp?: number;
   farmExpKpiMilestone?: number;
   reserveLimits?: Partial<ReserveLimits>;
@@ -1853,6 +1910,7 @@ export interface SavedGameState {
 
 export type ServiceModalType =
   | 'barn'
+  | 'cold_storage'
   | 'market'
   | 'labor_center'
   | 'agri_center'

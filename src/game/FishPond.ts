@@ -680,7 +680,7 @@ export class FishPond {
     this.syncVisuals();
   }
 
-  public harvestFish(): {
+  public harvestFish(harvestYieldMultiplier = 1): {
     species: FishSpecies;
     count: number;
     stockedCount: number;
@@ -692,13 +692,14 @@ export class FishPond {
     const stockedCount = Math.max(this.fishCount, this.stockedCount || this.fishCount);
     const minRate = this.specialFeedActive ? 0.85 : 0.80;
     const survivalRate = minRate + Math.random() * (0.90 - minRate);
-    const count = Math.max(
+    const baseCount = Math.max(
       1,
       Math.min(
         this.fishCount,
         Math.round(this.fishCount * (this.diseaseHarvestPenalty ? 0.5 : survivalRate)),
       ),
     );
+    const count = Math.max(1, Math.floor(baseCount * Math.max(1, harvestYieldMultiplier)));
     const survivalPct = Math.round((count / stockedCount) * 100);
     const species = this.species;
     this.fishCount = 0;
@@ -843,7 +844,7 @@ export class FishPond {
     }
   }
 
-  public update(delta: number): void {
+  public update(delta: number, diseaseRateMultiplier = 1): void {
     this.animTime += delta;
     if (this.statusSprite.visible) {
       this.statusSprite.position.y = 2.7 + Math.sin(this.animTime * 2.4) * 0.14;
@@ -887,7 +888,11 @@ export class FishPond {
       !this.needsFeed &&
       !this.readyToHarvest
     ) {
-      if (!this.hasDisease && !this.diseaseHarvestPenalty && Math.random() < delta * 0.00004) {
+      if (
+        !this.hasDisease &&
+        !this.diseaseHarvestPenalty &&
+        Math.random() < delta * 0.00004 * Math.max(0.25, diseaseRateMultiplier)
+      ) {
         this.hasDisease = true;
         this.diseaseTimer = 75;
         this.pondStage = 'diseased';

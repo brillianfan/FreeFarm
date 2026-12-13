@@ -1224,7 +1224,7 @@ export class LivestockPen {
     Object.values(this.iconTextures).forEach((tex) => tex.dispose());
   }
 
-  public update(delta: number, vetUnlocked = true): void {
+  public update(delta: number, vetUnlocked = true, diseaseRateMultiplier = 1): void {
     this.swayTime += delta * 2.4;
     if (this.statusSprite.visible) {
       this.statusSprite.position.y = 3.35 + Math.sin(this.swayTime * 1.4) * 0.14;
@@ -1270,7 +1270,7 @@ export class LivestockPen {
     // 2-Day Periodic Health Checkup Timer (only runs once Vet Center is unlocked at Farm Lv.3)
     if (vetUnlocked) {
       if (!this.needsVet) {
-        this.vetTimer += delta;
+        this.vetTimer += delta * diseaseRateMultiplier;
         if (this.vetTimer >= VET_CHECKUP_INTERVAL) {
           this.needsVet = true;
           this.vetOverdueTimer = 0;

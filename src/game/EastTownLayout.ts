@@ -58,6 +58,7 @@ export const FARM_ZONE_BUILDINGS = {
   canteen: { x: 35.2, z: 15.2, rotationY: Math.PI },
   fishWarehouse: { x: 4.5, z: 32.0, rotationY: Math.PI },
   fishRestArea: { x: 4.5, z: 39.8 },
+  coldStorage: { x: -4.2, z: -18.0, rotationY: Math.PI },
 } as const;
 
 export const EAST_TOWN_BUILDINGS = {

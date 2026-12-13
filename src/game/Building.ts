@@ -38,6 +38,7 @@ export class Building {
   private highlightRing: THREE.Mesh;
   private bankCoinGroup: THREE.Group | null = null;
   private taxScaleGroup: THREE.Group | null = null;
+  private coldFanGroups: THREE.Group[] = [];
   private lockBadgeSprite: THREE.Sprite | null = null;
   private lockedRequiredLevel: number | null = null;
   private bouncePhase = 0;
@@ -65,6 +66,8 @@ export class Building {
 
     if (this.type === 'barn') {
       this.buildRedBarn();
+    } else if (this.type === 'cold_storage') {
+      this.buildColdStorage();
     } else if (this.type === 'office') {
       this.buildExecutiveOffice();
     } else if (this.type === 'canteen') {
@@ -183,7 +186,7 @@ export class Building {
           ? 5.6
           : this.type === 'fine_dining' || this.type === 'residential_area'
             ? 5.2
-        : this.type === 'barn' || this.type === 'fish_warehouse'
+        : this.type === 'barn' || this.type === 'fish_warehouse' || this.type === 'cold_storage'
           ? 3.8
           : this.type === 'office'
             ? 4.0
@@ -1910,6 +1913,106 @@ export class Building {
     this.group.add(sign);
   }
 
+  private buildColdStorage(): void {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 });
+    const whitePanelMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.38, metalness: 0.08 });
+    const frostBlueMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.22 });
+    const iceCyanMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.32,
+      roughness: 0.25,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.65 });
+    const fanBladeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.32, metalness: 0.45 });
+
+    // Insulated concrete slab foundation
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.34, 5.0), concreteMat);
+    plinth.position.y = 0.17;
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    this.group.add(plinth);
+
+    // Main insulated white cold-room hall
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.85, 4.4), whitePanelMat);
+    hall.position.y = 1.76;
+    hall.castShadow = true;
+    hall.receiveShadow = true;
+    this.group.add(hall);
+
+    // Blue thermal accent ribs & cornice roof fascia
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(5.95, 0.38, 4.75), frostBlueMat);
+    roofCap.position.y = 3.36;
+    roofCap.castShadow = true;
+    roofCap.receiveShadow = true;
+    this.group.add(roofCap);
+
+    [-2.5, 0, 2.5].forEach((rx) => {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.88, 4.48), frostBlueMat);
+      rib.position.set(rx, 1.76, 0);
+      this.group.add(rib);
+    });
+
+    // Heavy insulated sliding door facing front (+Z) + glowing icy status strip
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.25, 0.18), steelMat);
+    doorFrame.position.set(0, 1.46, 2.18);
+    const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.02, 0.14), frostBlueMat);
+    doorLeaf.position.set(0, 1.38, 2.24);
+    const doorStripe = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.14, 0.18), iceCyanMat);
+    doorStripe.position.set(0, 2.1, 2.26);
+    this.group.add(doorFrame, doorLeaf, doorStripe);
+
+    // External cooling pipes & frosted refrigerant tank on side wall
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.9, 12), steelMat);
+    tank.position.set(-2.95, 1.3, 0.4);
+    tank.castShadow = true;
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.3, 8), iceCyanMat);
+    pipe.position.set(-2.95, 2.4, 0.4);
+    this.group.add(tank, pipe);
+
+    // Rooftop Industrial Chiller Condensers with 3D Spinning Ventilation Fans
+    const condenserHousing = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.56, 1.5), steelMat);
+    condenserHousing.position.set(0, 3.82, -0.35);
+    condenserHousing.castShadow = true;
+    this.group.add(condenserHousing);
+
+    [-1.05, 1.05].forEach((fx) => {
+      const shroud = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.56, 0.6, 0.32, 14, 1, true),
+        frostBlueMat,
+      );
+      shroud.position.set(fx, 4.18, -0.35);
+      this.group.add(shroud);
+
+      const fanPivot = new THREE.Group();
+      fanPivot.position.set(fx, 4.22, -0.35);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.14, 10), steelMat);
+      fanPivot.add(hub);
+      for (let b = 0; b < 4; b++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.13), fanBladeMat);
+        const angle = (b / 4) * Math.PI * 2;
+        blade.position.set(Math.cos(angle) * 0.24, 0, Math.sin(angle) * 0.24);
+        blade.rotation.y = -angle;
+        blade.rotation.x = 0.25;
+        fanPivot.add(blade);
+      }
+      this.group.add(fanPivot);
+      this.coldFanGroups.push(fanPivot);
+    });
+
+    // Illuminated Signboard
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 0.72, 0.16),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#0369a1', '#7dd3fc', 'KHO LẠNH BẢO QUẢN', '#ffffff'),
+        roughness: 0.4,
+      }),
+    );
+    sign.position.set(0, 3.25, 2.38);
+    sign.castShadow = true;
+    this.group.add(sign);
+  }
+
   public setLockedRequiredLevel(level: number | null): void {
     if (this.lockedRequiredLevel === level) return;
     this.lockedRequiredLevel = level;
@@ -1976,6 +2079,11 @@ export class Building {
     }
     if (this.taxScaleGroup) {
       this.taxScaleGroup.rotation.z = Math.sin(performance.now() * 0.0016) * 0.06;
+    }
+    if (this.coldFanGroups.length > 0 && this.lockedRequiredLevel === null) {
+      for (let i = 0; i < this.coldFanGroups.length; i++) {
+        this.coldFanGroups[i].rotation.y += delta * (i % 2 === 0 ? 5.2 : -5.2);
+      }
     }
 
     if (this.pulseAmount > 0) {

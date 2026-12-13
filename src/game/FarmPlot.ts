@@ -551,6 +551,19 @@ export class FarmPlot {
     this.syncCareSprite();
   }
 
+  public applyWeatherRain(): boolean {
+    if (this.locked || this.state !== 'growing' || !this.needsWater) return false;
+    this.needsWater = false;
+    // Also advance visual growth cleanly without blocking care pipeline
+    if (this.careCycle >= 2 && this.currentStage < 2) {
+      this.currentStage = 2;
+    }
+    this.syncSoilVisuals(true);
+    this.syncStageMeshes();
+    this.syncCareSprite();
+    return true;
+  }
+
   public fertilizeCrop(): void {
     if (this.state !== 'growing') return;
     this.needsFertilizer = false;
@@ -754,7 +767,7 @@ export class FarmPlot {
     mat.opacity = 0.75;
   }
 
-  public update(delta: number): void {
+  public update(delta: number, growthMult = 1, waterDemandMult = 1): void {
     this.swayTime += delta * 2.2;
 
     if (this.careSprite.visible) {
@@ -780,13 +793,15 @@ export class FarmPlot {
       const cfg = CROP_CONFIG[this.cropType];
       const cycleCap = Math.min(cfg.growDuration, this.careCycle * cfg.careInterval);
 
-      // Growth pauses at the end of a 60s care cycle if water or fertilizer hasn't been applied yet
+      // Growth pauses at the end of a care cycle if water or fertilizer hasn't been applied yet
+      // In Summer (waterDemandMult > 1), soil moisture evaporates faster so care milestones arrive sooner without slowing total maturity
+      const effectiveGrowthDelta = delta * Math.max(0.5, growthMult) * (this.careCycle < cfg.careCycles ? Math.max(1, waterDemandMult) : 1);
       const waitingOnCare = this.needsWater || this.needsFertilizer;
       if (!waitingOnCare || this.growthTimer < cycleCap - 0.05) {
-        this.growthTimer = Math.min(cycleCap, this.growthTimer + delta);
+        this.growthTimer = Math.min(cycleCap, this.growthTimer + effectiveGrowthDelta);
       }
 
-      // Trigger next 60s care round once previous care is done and timer hits threshold
+      // Trigger next care round once previous care is done and timer hits threshold
       if (!waitingOnCare && this.growthTimer >= cycleCap - 0.01) {
         if (this.careCycle < cfg.careCycles) {
           this.careCycle += 1;

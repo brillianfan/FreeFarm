@@ -13,6 +13,8 @@ import {
   ChevronUp,
   ClipboardList,
   Clock,
+  CloudRain,
+  CloudSnow,
   Coins,
   Download,
   Droplets,
@@ -21,6 +23,7 @@ import {
   Hammer,
   HelpCircle,
   Landmark,
+  Leaf,
   Lock,
   Map as MapIcon,
   MapPin,
@@ -38,12 +41,18 @@ import {
   Settings,
   ShoppingBag,
   Smartphone,
+  Snowflake,
+  Sparkles,
   Sprout,
   Star,
   Stethoscope,
   Store,
+  Sun,
+  ThermometerSnowflake,
   Tractor,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   Truck,
   UserMinus,
   UserPlus,
@@ -55,6 +64,12 @@ import {
 } from 'lucide-react';
 import * as THREE from 'three';
 import { GameEngine, SelectionBoxRect } from './game/GameEngine';
+import {
+  DAYS_PER_SEASON,
+  SEASON_META,
+  WEATHER_META,
+  WeatherType,
+} from './game/MarketEconomy';
 import { MAX_WORKERS_PER_PLANT } from './game/ProcessingPlant';
 import { SaveManager } from './game/SaveManager';
 import {
@@ -68,6 +83,11 @@ import {
   BankSummary,
   BUYER_MAX_COUNT,
   BUYER_WHOLESALE_DISCOUNT,
+  COLD_STORAGE_AUTO_SELL_THRESHOLDS,
+  COLD_STORAGE_BUY_PRICE,
+  COLD_STORAGE_CAPACITY,
+  COLD_STORAGE_RENT_DAILY,
+  COLD_STORAGE_REQUIRED_LEVEL,
   CROP_CONFIG,
   CropType,
   DAY_DURATION,
@@ -890,6 +910,33 @@ export default function App() {
     allocationConfig: { ...DEFAULT_INVENTORY_ALLOCATION_CONFIG },
     inventoryAllocations: [],
     autoCloseB2BContracts: true,
+    dailyColdStorageRent: 0,
+    currentSeason: 'spring',
+    seasonDay: 1,
+    seasonYear: 1,
+    weatherType: 'spring_breeze',
+    tomorrowWeatherType: 'spring_breeze',
+    seasonLabel: SEASON_META.spring.label,
+    weatherLabel: WEATHER_META.spring_breeze.label,
+    tomorrowWeatherLabel: WEATHER_META.spring_breeze.label,
+    seasonEffectSummary: SEASON_META.spring.effectSummary,
+    marketMultipliers: {},
+    marketPrices: [],
+    coldStorage: {
+      unlocked: false,
+      owned: false,
+      rented: false,
+      active: false,
+      capacity: COLD_STORAGE_CAPACITY,
+      used: 0,
+      rentDaily: COLD_STORAGE_RENT_DAILY,
+      buyPrice: COLD_STORAGE_BUY_PRICE,
+      autoSellThreshold: 0,
+      inventory: {},
+      stashTargets: {},
+      estimatedBaseValue: 0,
+      estimatedDynamicValue: 0,
+    },
   });
 
   const [hireCandidates, setHireCandidates] = useState<
@@ -966,6 +1013,7 @@ export default function App() {
         vehicle_rent: 0,
         land_rent: 0,
         factory_rent: 0,
+        cold_storage_rent: 0,
         tax: 0,
         supplies_livestock: 0,
         bank_repay: 0,
@@ -977,6 +1025,7 @@ export default function App() {
     projectedVehicleRent: 0,
     projectedLandRent: 0,
     projectedFactoryRent: 0,
+    projectedColdStorageRent: 0,
     wageDebt: 0,
     transactions: [],
   });
@@ -1103,6 +1152,7 @@ export default function App() {
   });
 
   const [activeShop, setActiveShop] = useState<ServiceModalType | null>(null);
+  const [officeTab, setOfficeTab] = useState<'allocation' | 'market'>('allocation');
   const [barnTab, setBarnTab] = useState<'inventory' | 'reserve'>('inventory');
   const [financeOpen, setFinanceOpen] = useState(false);
   const [hrOpen, setHrOpen] = useState(false);
@@ -1755,6 +1805,31 @@ export default function App() {
     }
   };
 
+  const getDynamicMultiplier = (key: MarketSellItemKey): number => {
+    return resources.marketMultipliers?.[key] ?? 1.0;
+  };
+
+  const getDynPrice = (basePrice: number, key: MarketSellItemKey): number => {
+    return Math.max(1, Math.round(basePrice * getDynamicMultiplier(key)));
+  };
+
+  const renderWeatherBadgeIcon = (weather: WeatherType, sizeClass = 'w-3.5 h-3.5') => {
+    switch (weather) {
+      case 'spring_breeze':
+        return <Leaf className={`${sizeClass} text-emerald-300 shrink-0`} />;
+      case 'spring_drizzle':
+        return <CloudRain className={`${sizeClass} text-teal-300 shrink-0`} />;
+      case 'summer_sun':
+        return <Sun className={`${sizeClass} text-amber-300 shrink-0`} />;
+      case 'summer_rain':
+        return <CloudRain className={`${sizeClass} text-sky-300 shrink-0`} />;
+      case 'autumn_clear':
+        return <Leaf className={`${sizeClass} text-orange-300 shrink-0`} />;
+      case 'winter_frost':
+        return <CloudSnow className={`${sizeClass} text-cyan-200 shrink-0`} />;
+    }
+  };
+
   const renderThreeStreamAllocationPanel = (showFleetAndContracts: boolean) => {
     const cfg = resources.allocationConfig;
     const allocations = resources.inventoryAllocations;
@@ -2207,6 +2282,8 @@ export default function App() {
     unit: string;
     stock: number;
     price: number;
+    basePrice: number;
+    mult: number;
     feedNote?: string;
   }> = [
     {
@@ -2214,7 +2291,9 @@ export default function App() {
       label: 'Lúa mì',
       unit: 'bó',
       stock: resources.wheatStored,
-      price: CROP_CONFIG.wheat.sellPrice,
+      price: getDynPrice(CROP_CONFIG.wheat.sellPrice, 'wheat'),
+      basePrice: CROP_CONFIG.wheat.sellPrice,
+      mult: getDynamicMultiplier('wheat'),
       feedNote: 'Bột / Thức ăn Gà',
     },
     {
@@ -2222,7 +2301,9 @@ export default function App() {
       label: 'Ngô',
       unit: 'bắp',
       stock: resources.cornStored,
-      price: CROP_CONFIG.corn.sellPrice,
+      price: getDynPrice(CROP_CONFIG.corn.sellPrice, 'corn'),
+      basePrice: CROP_CONFIG.corn.sellPrice,
+      mult: getDynamicMultiplier('corn'),
       feedNote: 'Thức ăn Gà',
     },
     {
@@ -2230,56 +2311,72 @@ export default function App() {
       label: 'Cà rốt',
       unit: 'củ',
       stock: resources.carrotStored,
-      price: CROP_CONFIG.carrot.sellPrice,
+      price: getDynPrice(CROP_CONFIG.carrot.sellPrice, 'carrot'),
+      basePrice: CROP_CONFIG.carrot.sellPrice,
+      mult: getDynamicMultiplier('carrot'),
     },
     {
       key: 'tomato',
       label: 'Cà chua',
       unit: 'quả',
       stock: resources.tomatoStored,
-      price: CROP_CONFIG.tomato.sellPrice,
+      price: getDynPrice(CROP_CONFIG.tomato.sellPrice, 'tomato'),
+      basePrice: CROP_CONFIG.tomato.sellPrice,
+      mult: getDynamicMultiplier('tomato'),
     },
     {
       key: 'potato',
       label: 'Khoai tây',
       unit: 'củ',
       stock: resources.potatoStored,
-      price: CROP_CONFIG.potato.sellPrice,
+      price: getDynPrice(CROP_CONFIG.potato.sellPrice, 'potato'),
+      basePrice: CROP_CONFIG.potato.sellPrice,
+      mult: getDynamicMultiplier('potato'),
     },
     {
       key: 'eggs',
       label: 'Trứng gà',
       unit: 'vỉ',
       stock: resources.eggsStored,
-      price: LIVESTOCK_CONFIG.chicken_coop.productPrice,
+      price: getDynPrice(LIVESTOCK_CONFIG.chicken_coop.productPrice, 'eggs'),
+      basePrice: LIVESTOCK_CONFIG.chicken_coop.productPrice,
+      mult: getDynamicMultiplier('eggs'),
     },
     {
       key: 'milk',
       label: 'Sữa bò',
       unit: 'thùng',
       stock: resources.milkStored,
-      price: LIVESTOCK_CONFIG.cow_barn.productPrice,
+      price: getDynPrice(LIVESTOCK_CONFIG.cow_barn.productPrice, 'milk'),
+      basePrice: LIVESTOCK_CONFIG.cow_barn.productPrice,
+      mult: getDynamicMultiplier('milk'),
     },
     {
       key: 'pangasius',
       label: 'Cá Tra tươi',
       unit: 'con',
       stock: resources.pangasiusStored,
-      price: FISH_CONFIG.pangasius.marketPrice,
+      price: getDynPrice(FISH_CONFIG.pangasius.marketPrice, 'pangasius'),
+      basePrice: FISH_CONFIG.pangasius.marketPrice,
+      mult: getDynamicMultiplier('pangasius'),
     },
     {
       key: 'carp',
       label: 'Cá Chép tươi',
       unit: 'con',
       stock: resources.carpStored,
-      price: FISH_CONFIG.carp.marketPrice,
+      price: getDynPrice(FISH_CONFIG.carp.marketPrice, 'carp'),
+      basePrice: FISH_CONFIG.carp.marketPrice,
+      mult: getDynamicMultiplier('carp'),
     },
     {
       key: 'straw',
       label: 'Rơm rạ',
       unit: 'bó',
       stock: resources.strawStored,
-      price: SUPPLY_PRICES.strawSell,
+      price: getDynPrice(SUPPLY_PRICES.strawSell, 'straw'),
+      basePrice: SUPPLY_PRICES.strawSell,
+      mult: getDynamicMultiplier('straw'),
       feedNote: 'Thức ăn Bò',
     },
     {
@@ -2287,7 +2384,9 @@ export default function App() {
       label: 'Cỏ tươi',
       unit: 'bó',
       stock: resources.freshGrassStored,
-      price: SUPPLY_PRICES.freshGrassSell,
+      price: getDynPrice(SUPPLY_PRICES.freshGrassSell, 'freshGrass'),
+      basePrice: SUPPLY_PRICES.freshGrassSell,
+      mult: getDynamicMultiplier('freshGrass'),
       feedNote: 'Thức ăn Bò',
     },
     ...(resources.chickenFeedBags > 0
@@ -2298,6 +2397,8 @@ export default function App() {
             unit: 'bao',
             stock: resources.chickenFeedBags,
             price: SUPPLY_PRICES.chickenFeedSell,
+            basePrice: SUPPLY_PRICES.chickenFeedSell,
+            mult: 1,
           },
         ]
       : []),
@@ -2307,6 +2408,8 @@ export default function App() {
       unit: 'bao',
       stock: resources.fishFeedBags,
       price: SUPPLY_PRICES.fishFeedSell,
+      basePrice: SUPPLY_PRICES.fishFeedSell,
+      mult: 1,
       feedNote: 'Thức ăn Cá',
     },
     {
@@ -2315,6 +2418,8 @@ export default function App() {
       unit: 'bao',
       stock: resources.specialFishFeedBags,
       price: SUPPLY_PRICES.specialFishFeedSell,
+      basePrice: SUPPLY_PRICES.specialFishFeedSell,
+      mult: 1,
       feedNote: 'Cá 1.5x',
     },
     {
@@ -2322,21 +2427,27 @@ export default function App() {
       label: 'Bột mì',
       unit: 'bao',
       stock: resources.flourStored,
-      price: PROCESSING_RECIPES.flour.sellPrice,
+      price: getDynPrice(PROCESSING_RECIPES.flour.sellPrice, 'flour'),
+      basePrice: PROCESSING_RECIPES.flour.sellPrice,
+      mult: getDynamicMultiplier('flour'),
     },
     {
       key: 'bread',
       label: 'Bánh mì',
       unit: 'khay',
       stock: resources.breadStored,
-      price: PROCESSING_RECIPES.bread.sellPrice,
+      price: getDynPrice(PROCESSING_RECIPES.bread.sellPrice, 'bread'),
+      basePrice: PROCESSING_RECIPES.bread.sellPrice,
+      mult: getDynamicMultiplier('bread'),
     },
     {
       key: 'cheese',
       label: 'Phô mai',
       unit: 'bánh',
       stock: resources.cheeseStored,
-      price: PROCESSING_RECIPES.cheese.sellPrice,
+      price: getDynPrice(PROCESSING_RECIPES.cheese.sellPrice, 'cheese'),
+      basePrice: PROCESSING_RECIPES.cheese.sellPrice,
+      mult: getDynamicMultiplier('cheese'),
     },
   ];
 
@@ -2404,6 +2515,34 @@ export default function App() {
 
             <span className="h-3.5 w-px bg-white/15 shrink-0" aria-hidden="true" />
 
+            {/* 1b. Season, Weather & Tomorrow Forecast */}
+            <button
+              type="button"
+              onClick={() => {
+                setOfficeTab('market');
+                openShopModal('office');
+                engineRef.current?.focusOffice();
+              }}
+              className="flex items-center gap-1.5 shrink-0 px-1.5 py-0.5 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
+              title={`${resources.seasonLabel} (Ngày ${resources.seasonDay}/${DAYS_PER_SEASON}, Năm ${resources.seasonYear}) · ${resources.weatherLabel} · Hiệu ứng: ${resources.seasonEffectSummary} · Ngày mai: ${resources.tomorrowWeatherLabel} — Bấm mở Bảng Giá Thị Trường`}
+            >
+              {renderWeatherBadgeIcon(resources.weatherType)}
+              <span className="text-xs font-bold text-emerald-100">
+                {SEASON_META[resources.currentSeason].shortLabel}{' '}
+                <span className="font-mono-num text-[11px] text-slate-300">
+                  {resources.seasonDay}/{DAYS_PER_SEASON}
+                </span>
+              </span>
+              <span className="text-[11px] text-sky-200 max-[899px]:hidden">
+                · {WEATHER_META[resources.weatherType].shortLabel}
+              </span>
+              <span className="text-[10px] text-slate-400 max-[1080px]:hidden">
+                (Mai: {WEATHER_META[resources.tomorrowWeatherType].shortLabel})
+              </span>
+            </button>
+
+            <span className="h-3.5 w-px bg-white/15 shrink-0" aria-hidden="true" />
+
             {/* 2. Current Gold & Net Daily Expense */}
             <div className="flex items-center gap-1.5 shrink-0">
               <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -2412,13 +2551,14 @@ export default function App() {
               </span>
               <span
                 className="font-mono-num text-[11px] text-slate-300 tabular-nums"
-                title="Dự chi cuối ngày (Lương + Thuê máy + Thuê đất + Thuê xưởng)"
+                title="Dự chi cuối ngày (Lương + Thuê máy + Thuê đất + Thuê xưởng + Kho Lạnh)"
               >
                 (Chi -
                 {resources.dailyWagesNet +
                   resources.dailyVehicleRent +
                   resources.dailyLandRent +
-                  resources.dailyFactoryRent}
+                  resources.dailyFactoryRent +
+                  resources.dailyColdStorageRent}
                 V)
               </span>
               {resources.bankDebt > 0 && (
@@ -3025,6 +3165,7 @@ export default function App() {
                   | 'vehicle_rent'
                   | 'land_rent'
                   | 'factory_rent'
+                  | 'cold_storage_rent'
                   | 'tax'
                   | 'supplies_livestock'
                   | 'bank_repay'
@@ -3062,6 +3203,12 @@ export default function App() {
                   label: 'Thuê xưởng sản xuất',
                   value: viewExpense.factory_rent ?? 0,
                   accent: 'text-orange-200',
+                },
+                {
+                  key: 'cold_storage_rent',
+                  label: 'Thuê Kho Lạnh Bảo Quản',
+                  value: viewExpense.cold_storage_rent ?? 0,
+                  accent: 'text-cyan-200',
                 },
                 {
                   key: 'tax',
@@ -3280,6 +3427,10 @@ export default function App() {
                     <div className="flex justify-between text-orange-200">
                       <span>Phí thuê xưởng chế biến/ngày:</span>
                       <span className="font-mono-num">{finance.projectedFactoryRent}V/ngày</span>
+                    </div>
+                    <div className="flex justify-between text-cyan-200">
+                      <span>Phí thuê Kho Lạnh Bảo Quản/ngày:</span>
+                      <span className="font-mono-num">{finance.projectedColdStorageRent}V/ngày</span>
                     </div>
                     <div className="flex justify-between text-blue-200 pt-1 border-t border-white/10">
                       <span>Thuế kinh doanh (10% · chu kỳ 3 ngày):</span>
@@ -4800,12 +4951,12 @@ export default function App() {
 
       {/* Executive Office Modal (Văn Phòng Điều Hành) */}
       {activeShop === 'office' && (
-        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[860px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[900px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
             <div className="flex items-center gap-2 min-w-0">
               <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
               <h2 className="text-sm font-semibold text-white truncate">
-                Văn Phòng Điều Hành — Phân Bổ Tồn Kho 3 Luồng & Logistics B2B
+                Văn Phòng Điều Hành — Điều Phối Kho, B2B & Thị Trường
               </h2>
             </div>
             <button
@@ -4816,7 +4967,511 @@ export default function App() {
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="mt-3">{renderThreeStreamAllocationPanel(true)}</div>
+
+          <div className="mt-3 grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-[#121914] border border-white/10 text-xs">
+            <button
+              type="button"
+              onClick={() => setOfficeTab('allocation')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-md font-semibold cursor-pointer transition-colors ${
+                officeTab === 'allocation'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:bg-white/5'
+              }`}
+            >
+              Phân Bổ 3 Luồng & B2B
+            </button>
+            <button
+              type="button"
+              onClick={() => setOfficeTab('market')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-md font-semibold cursor-pointer transition-colors flex items-center justify-center gap-1.5 ${
+                officeTab === 'market'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-300 hover:bg-white/5'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span>Thị Trường & Giá Cả</span>
+            </button>
+          </div>
+
+          {officeTab === 'allocation' ? (
+            <div className="mt-3">{renderThreeStreamAllocationPanel(true)}</div>
+          ) : (
+            <div className="mt-3 space-y-3 text-xs">
+              {/* Season & Weather Banner */}
+              <div className="p-3 rounded-lg bg-[#142329] border border-sky-400/35 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <div className="flex items-start gap-2">
+                  {renderWeatherBadgeIcon(resources.weatherType, 'w-5 h-5 mt-0.5')}
+                  <div>
+                    <div className="font-semibold text-white">
+                      {resources.seasonLabel} · Ngày {resources.seasonDay}/{DAYS_PER_SEASON} (Năm{' '}
+                      {resources.seasonYear})
+                    </div>
+                    <div className="text-[11px] text-emerald-300 mt-0.5">
+                      {resources.seasonEffectSummary}
+                    </div>
+                  </div>
+                </div>
+                <div className="p-2 rounded bg-[#101c22] border border-white/10">
+                  <div className="text-[10px] uppercase text-slate-400">Thời tiết hôm nay</div>
+                  <div className="font-semibold text-sky-200 mt-0.5">{resources.weatherLabel}</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">
+                    {WEATHER_META[resources.weatherType].detail}
+                  </div>
+                </div>
+                <div className="p-2 rounded bg-[#101c22] border border-white/10">
+                  <div className="text-[10px] uppercase text-slate-400">Dự báo ngày mai</div>
+                  <div className="font-semibold text-amber-200 mt-0.5 flex items-center gap-1.5">
+                    {renderWeatherBadgeIcon(resources.tomorrowWeatherType, 'w-3.5 h-3.5')}
+                    <span>{resources.tomorrowWeatherLabel}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Giá thay đổi hằng ngày theo sản lượng bán ra & cao điểm mùa.
+                  </div>
+                </div>
+              </div>
+
+              {/* Market Price Board */}
+              <div className="rounded-lg bg-[#202c24] border border-white/10 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                      <tr className="bg-[#151e18] text-slate-400 border-b border-white/10">
+                        <th className="py-2 px-2.5 font-semibold">Mặt hàng</th>
+                        <th className="py-2 px-2 font-semibold text-right">Giá gốc</th>
+                        <th className="py-2 px-2 font-semibold text-right">Hôm nay</th>
+                        <th className="py-2 px-2 font-semibold text-center">Hệ số</th>
+                        <th className="py-2 px-2 font-semibold text-center">Xu hướng</th>
+                        <th className="py-2 px-2 font-semibold text-center">Biểu đồ 7 ngày</th>
+                        <th className="py-2 px-2.5 font-semibold">Dự báo ngày mai</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {(resources.marketPrices ?? []).map((row) => {
+                        const multBadgeClass =
+                          row.multiplier >= 1.2
+                            ? 'bg-emerald-900/75 border-emerald-400/50 text-emerald-200'
+                            : row.multiplier >= 1.08
+                              ? 'bg-teal-900/60 border-teal-400/35 text-teal-200'
+                              : row.multiplier <= 0.9
+                                ? 'bg-rose-900/70 border-rose-400/45 text-rose-200'
+                                : 'bg-slate-800/70 border-white/15 text-slate-200';
+                        return (
+                          <tr key={row.key} className="hover:bg-white/[0.03]">
+                            <td className="py-2 px-2.5 font-semibold text-slate-100">
+                              <div>{row.label}</div>
+                              <div className="text-[10px] font-normal text-slate-400">
+                                Hôm qua bán: {row.soldYesterday} · Hôm nay: {row.soldToday}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono-num text-slate-400">
+                              {row.baseMarketPrice}V
+                              {row.isTruckCargo && row.baseSupermarketPrice !== row.baseMarketPrice && (
+                                <div className="text-[10px] text-slate-500">
+                                  Sỉ {row.baseSupermarketPrice}V
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono-num font-bold text-amber-300">
+                              {row.dynamicMarketPrice}V
+                              {row.isTruckCargo && row.dynamicSupermarketPrice !== row.dynamicMarketPrice && (
+                                <div className="text-[10px] font-semibold text-emerald-300">
+                                  Sỉ {row.dynamicSupermarketPrice}V
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 px-2 text-center">
+                              <span
+                                className={`inline-block px-1.5 py-0.5 rounded border font-mono-num font-bold ${multBadgeClass}`}
+                              >
+                                {row.multiplier.toFixed(2)}x
+                              </span>
+                            </td>
+                            <td className="py-2 px-2 text-center font-semibold">
+                              {row.trend === 'up' ? (
+                                <span className="inline-flex items-center gap-0.5 text-emerald-300">
+                                  <TrendingUp className="w-3 h-3" /> Tăng
+                                </span>
+                              ) : row.trend === 'down' ? (
+                                <span className="inline-flex items-center gap-0.5 text-rose-300">
+                                  <TrendingDown className="w-3 h-3" /> Giảm
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Ổn định</span>
+                              )}
+                            </td>
+                            <td className="py-2 px-2">
+                              <div className="flex items-end justify-center gap-0.5 h-6">
+                                {(row.history.length > 0 ? row.history : [row.multiplier]).map(
+                                  (val, i) => {
+                                    const pct = Math.max(
+                                      18,
+                                      Math.min(100, Math.round(((val - 0.78) / 0.58) * 100)),
+                                    );
+                                    const barCls =
+                                      val >= 1.2
+                                        ? 'bg-emerald-400'
+                                        : val <= 0.9
+                                          ? 'bg-rose-400'
+                                          : 'bg-sky-400/80';
+                                    return (
+                                      <span
+                                        key={i}
+                                        className={`w-1.5 rounded-t-xs ${barCls}`}
+                                        style={{ height: `${pct}%` }}
+                                        title={`${val.toFixed(2)}x`}
+                                      />
+                                    );
+                                  },
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2.5">
+                              <div
+                                className={`font-semibold ${
+                                  row.tomorrowForecast === 'up'
+                                    ? 'text-emerald-300'
+                                    : row.tomorrowForecast === 'down'
+                                      ? 'text-rose-300'
+                                      : 'text-slate-300'
+                                }`}
+                              >
+                                {row.tomorrowForecast === 'up'
+                                  ? '▲ Dự báo tăng'
+                                  : row.tomorrowForecast === 'down'
+                                    ? '▼ Có thể giảm'
+                                    : '➖ Đi ngang'}
+                              </div>
+                              <div className="text-[10px] text-slate-400">{row.tomorrowReason}</div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Cold Storage Modal (Kho Lạnh Bảo Quản — Lv.8) */}
+      {activeShop === 'cold_storage' && (
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[860px] max-w-[94vw] rounded-xl bg-[#132028]/96 border border-cyan-400/45 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2 min-w-0">
+              <Snowflake className="w-4 h-4 text-cyan-300 shrink-0" />
+              <h2 className="text-sm font-semibold text-white truncate">
+                Kho Lạnh Bảo Quản · Cách Ly Giá Trị Cao (Lv.{COLD_STORAGE_REQUIRED_LEVEL})
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!resources.coldStorage.unlocked ? (
+            <div className="mt-3 p-4 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-100 text-xs flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-semibold">
+                  Kho Lạnh Bảo Quản mở khóa ở Trang trại Lv.{COLD_STORAGE_REQUIRED_LEVEL}
+                </div>
+                <p className="text-[11px] text-amber-200/85">
+                  Hiện tại Trang trại đang ở Lv.{resources.farmLevel}. Hãy tích trữ nông sản, thủy
+                  sản, thành phẩm khi thị trường giảm giá (0.8x) vào Kho Lạnh sức chứa 200 để đợi
+                  đỉnh giá (1.2x - 1.35x) rồi xả chốt lời!
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-3 text-xs">
+              {/* Ownership / Rental & Capacity Banner */}
+              <div className="p-3 rounded-lg bg-[#192b35] border border-cyan-400/35 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-cyan-200 flex items-center gap-1.5">
+                      <ThermometerSnowflake className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <span>
+                        {resources.coldStorage.owned
+                          ? 'Đang Sở Hữu Vĩnh Viễn (0V thuê/ngày)'
+                          : resources.coldStorage.rented
+                            ? `Đang Thuê (${resources.coldStorage.rentDaily}V/ngày)`
+                            : 'Chưa kích hoạt vận hành (Chọn Thuê hoặc Mua đứt)'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-300 mt-0.5">
+                      Hàng trong Kho Lạnh tách biệt hoàn toàn: Sales & Xưởng chế biến không tự lấy.
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {!resources.coldStorage.owned && !resources.coldStorage.rented && (
+                      <button
+                        type="button"
+                        disabled={resources.gold < resources.coldStorage.rentDaily}
+                        onClick={() => engineRef.current?.rentColdStorage()}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                      >
+                        Thuê ({resources.coldStorage.rentDaily}V/ngày)
+                      </button>
+                    )}
+                    {resources.coldStorage.rented && !resources.coldStorage.owned && (
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.returnColdStorage()}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-semibold cursor-pointer"
+                      >
+                        Trả Kho (Hoàn hàng về Nhà Kho)
+                      </button>
+                    )}
+                    {!resources.coldStorage.owned && (
+                      <button
+                        type="button"
+                        disabled={resources.gold < resources.coldStorage.buyPrice}
+                        onClick={() => engineRef.current?.buyColdStorage()}
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold cursor-pointer"
+                      >
+                        Mua đứt ({resources.coldStorage.buyPrice.toLocaleString('vi-VN')}V)
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Capacity Bar & Bulk Sell Profit Action */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t border-white/10 items-center">
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-slate-300">Sức chứa Kho Lạnh</span>
+                      <span className="font-mono-num font-bold text-cyan-200">
+                        {resources.coldStorage.used} / {resources.coldStorage.capacity} kiện
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-sky-300 transition-all duration-200"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.round(
+                              (resources.coldStorage.used /
+                                Math.max(1, resources.coldStorage.capacity)) *
+                                100,
+                            ),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex justify-between text-[11px] font-mono-num">
+                      <span className="text-slate-400">
+                        Giá gốc: {resources.coldStorage.estimatedBaseValue.toLocaleString('vi-VN')}V
+                      </span>
+                      <span className="text-emerald-300 font-semibold">
+                        Giá hôm nay:{' '}
+                        {resources.coldStorage.estimatedDynamicValue.toLocaleString('vi-VN')}V
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#101c22] border border-white/10">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span className="text-[11px] text-slate-300 whitespace-nowrap">
+                        Tự chốt lời khi ≥
+                      </span>
+                      <select
+                        value={resources.coldStorage.autoSellThreshold}
+                        disabled={!resources.coldStorage.active}
+                        onChange={(e) =>
+                          engineRef.current?.setColdStorageAutoSellThreshold(Number(e.target.value))
+                        }
+                        className="bg-[#162730] text-amber-200 font-mono-num font-semibold text-[11px] px-1.5 py-1 rounded border border-white/15 focus:outline-none cursor-pointer"
+                      >
+                        {COLD_STORAGE_AUTO_SELL_THRESHOLDS.map((t) => (
+                          <option key={t} value={t}>
+                            {t === 0 ? 'Tắt tự động' : `${t.toFixed(2)}x`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!resources.coldStorage.active || resources.coldStorage.used <= 0}
+                      onClick={() => engineRef.current?.releaseAndSellColdStorage()}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold font-mono-num cursor-pointer whitespace-nowrap"
+                    >
+                      Xả Kho Chốt Lời (+
+                      {resources.coldStorage.estimatedDynamicValue.toLocaleString('vi-VN')}V)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-item Deposit / Withdraw / Auto-Stash Controls */}
+              <div className="space-y-1.5 max-h-[48vh] overflow-y-auto pr-1">
+                {TRUCK_CARGO_ITEMS.map((item) => {
+                  const barnStock = getBarnStockForTruckKey(item.key);
+                  const coldQty = resources.coldStorage.inventory[item.key] ?? 0;
+                  const targetQty = resources.coldStorage.stashTargets[item.key] ?? 0;
+                  const mult = getDynamicMultiplier(item.key);
+                  const basePrice =
+                    item.key === 'pangasius' || item.key === 'carp'
+                      ? FISH_CONFIG[item.key].marketPrice
+                      : item.marketPrice;
+                  const dynPrice = getDynPrice(basePrice, item.key);
+                  const freeSpace = Math.max(
+                    0,
+                    resources.coldStorage.capacity - resources.coldStorage.used,
+                  );
+
+                  return (
+                    <div
+                      key={item.key}
+                      className="p-2.5 rounded-lg bg-[#192730] border border-white/10 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="min-w-[190px]">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-white">{item.label}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-mono-num text-[10px] font-bold border ${
+                              mult >= 1.2
+                                ? 'bg-emerald-900/75 border-emerald-400/50 text-emerald-200'
+                                : mult <= 0.9
+                                  ? 'bg-rose-900/70 border-rose-400/45 text-rose-200'
+                                  : 'bg-slate-800/75 border-white/15 text-slate-200'
+                            }`}
+                          >
+                            {mult.toFixed(2)}x · {dynPrice}V/{item.unit}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono-num mt-0.5 text-slate-300 flex items-center gap-2">
+                          <span>
+                            Nhà Kho: <strong className="text-sky-300">{barnStock}</strong>
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Kho Lạnh: <strong className="text-cyan-200">{coldQty}</strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {/* Deposit controls */}
+                        <div className="flex items-center gap-1 bg-[#111c23] p-1 rounded-md border border-white/10">
+                          <span className="text-[10px] text-slate-400 px-1">Cất:</span>
+                          <button
+                            type="button"
+                            disabled={!resources.coldStorage.active || barnStock <= 0 || freeSpace <= 0}
+                            onClick={() => engineRef.current?.depositToColdStorage(item.key, 5)}
+                            className="px-2 py-1 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-40 text-[11px] font-mono-num text-white cursor-pointer"
+                          >
+                            +5
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!resources.coldStorage.active || barnStock <= 0 || freeSpace <= 0}
+                            onClick={() => engineRef.current?.depositToColdStorage(item.key, 10)}
+                            className="px-2 py-1 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-40 text-[11px] font-mono-num text-white cursor-pointer"
+                          >
+                            +10
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!resources.coldStorage.active || barnStock <= 0 || freeSpace <= 0}
+                            onClick={() =>
+                              engineRef.current?.depositToColdStorage(
+                                item.key,
+                                Math.min(barnStock, freeSpace),
+                              )
+                            }
+                            className="px-2 py-1 rounded bg-cyan-700 hover:bg-cyan-600 disabled:opacity-40 text-[11px] text-white font-semibold cursor-pointer"
+                          >
+                            Nạp hết
+                          </button>
+                        </div>
+
+                        {/* Withdraw controls */}
+                        <div className="flex items-center gap-1 bg-[#111c23] p-1 rounded-md border border-white/10">
+                          <span className="text-[10px] text-slate-400 px-1">Rút:</span>
+                          <button
+                            type="button"
+                            disabled={!resources.coldStorage.active || coldQty <= 0}
+                            onClick={() => engineRef.current?.withdrawFromColdStorage(item.key, 5)}
+                            className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-[11px] font-mono-num text-white cursor-pointer"
+                          >
+                            -5
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!resources.coldStorage.active || coldQty <= 0}
+                            onClick={() =>
+                              engineRef.current?.withdrawFromColdStorage(item.key, coldQty)
+                            }
+                            className="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-[11px] text-white cursor-pointer"
+                          >
+                            Rút hết
+                          </button>
+                        </div>
+
+                        {/* Auto-stash daily target */}
+                        <div
+                          className="flex items-center gap-1 bg-[#111c23] p-1 rounded-md border border-white/10"
+                          title="Mức tự động gom vào Kho Lạnh cuối mỗi ngày nếu Nhà Kho có dư"
+                        >
+                          <span className="text-[10px] text-slate-400 px-1">Tự gom:</span>
+                          <button
+                            type="button"
+                            disabled={!resources.coldStorage.active || targetQty <= 0}
+                            onClick={() =>
+                              engineRef.current?.setColdStorageStashTarget(
+                                item.key,
+                                Math.max(0, targetQty - 5),
+                              )
+                            }
+                            className="px-1.5 py-0.5 rounded bg-[#182730] hover:bg-white/10 disabled:opacity-40 text-[10px] font-mono-num text-slate-200 cursor-pointer"
+                          >
+                            -5
+                          </button>
+                          <span className="w-7 text-center font-mono-num font-bold text-cyan-200 text-[11px]">
+                            {targetQty}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!resources.coldStorage.active}
+                            onClick={() =>
+                              engineRef.current?.setColdStorageStashTarget(
+                                item.key,
+                                Math.min(COLD_STORAGE_CAPACITY, targetQty + 5),
+                              )
+                            }
+                            className="px-1.5 py-0.5 rounded bg-cyan-800/70 hover:bg-cyan-700 disabled:opacity-40 text-[10px] font-mono-num text-cyan-100 cursor-pointer"
+                          >
+                            +5
+                          </button>
+                        </div>
+
+                        {/* Per-item Sell Profit */}
+                        <button
+                          type="button"
+                          disabled={!resources.coldStorage.active || coldQty <= 0}
+                          onClick={() => engineRef.current?.releaseAndSellColdStorage(item.key)}
+                          className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-semibold font-mono-num cursor-pointer"
+                        >
+                          Chốt lời ({coldQty * dynPrice}V)
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -4869,18 +5524,18 @@ export default function App() {
           {barnTab === 'inventory' ? (
             (() => {
               const estGoodsValue =
-                resources.wheatStored * CROP_CONFIG.wheat.sellPrice +
-                resources.cornStored * CROP_CONFIG.corn.sellPrice +
-                resources.carrotStored * CROP_CONFIG.carrot.sellPrice +
-                resources.tomatoStored * CROP_CONFIG.tomato.sellPrice +
-                resources.potatoStored * CROP_CONFIG.potato.sellPrice +
-                resources.eggsStored * LIVESTOCK_CONFIG.chicken_coop.productPrice +
-                resources.milkStored * LIVESTOCK_CONFIG.cow_barn.productPrice +
-                resources.pangasiusStored * FISH_CONFIG.pangasius.marketPrice +
-                resources.carpStored * FISH_CONFIG.carp.marketPrice +
-                resources.flourStored * PROCESSING_RECIPES.flour.sellPrice +
-                resources.breadStored * PROCESSING_RECIPES.bread.sellPrice +
-                resources.cheeseStored * PROCESSING_RECIPES.cheese.sellPrice;
+                resources.wheatStored * getDynPrice(CROP_CONFIG.wheat.sellPrice, 'wheat') +
+                resources.cornStored * getDynPrice(CROP_CONFIG.corn.sellPrice, 'corn') +
+                resources.carrotStored * getDynPrice(CROP_CONFIG.carrot.sellPrice, 'carrot') +
+                resources.tomatoStored * getDynPrice(CROP_CONFIG.tomato.sellPrice, 'tomato') +
+                resources.potatoStored * getDynPrice(CROP_CONFIG.potato.sellPrice, 'potato') +
+                resources.eggsStored * getDynPrice(LIVESTOCK_CONFIG.chicken_coop.productPrice, 'eggs') +
+                resources.milkStored * getDynPrice(LIVESTOCK_CONFIG.cow_barn.productPrice, 'milk') +
+                resources.pangasiusStored * getDynPrice(FISH_CONFIG.pangasius.marketPrice, 'pangasius') +
+                resources.carpStored * getDynPrice(FISH_CONFIG.carp.marketPrice, 'carp') +
+                resources.flourStored * getDynPrice(PROCESSING_RECIPES.flour.sellPrice, 'flour') +
+                resources.breadStored * getDynPrice(PROCESSING_RECIPES.bread.sellPrice, 'bread') +
+                resources.cheeseStored * getDynPrice(PROCESSING_RECIPES.cheese.sellPrice, 'cheese');
 
               return (
                 <div className="mt-3 space-y-2.5 text-xs">
@@ -5416,10 +6071,25 @@ export default function App() {
                             </span>
                           )}
                         </div>
-                        <div className="font-mono-num text-right shrink-0">
+                        <div className="font-mono-num text-right shrink-0 flex items-center gap-1.5">
                           <span className="text-sky-300 font-semibold">Kho: {item.stock}</span>
-                          <span className="text-slate-500 mx-1">·</span>
-                          <span className="text-amber-300">{item.price}V/{item.unit}</span>
+                          <span className="text-slate-500">·</span>
+                          <span className="text-amber-300 font-semibold">
+                            {item.price}V/{item.unit}
+                          </span>
+                          {Math.abs(item.mult - 1) >= 0.03 && (
+                            <span
+                              className={`px-1 py-0.5 rounded text-[10px] font-bold ${
+                                item.mult >= 1.15
+                                  ? 'bg-emerald-900/75 text-emerald-200 border border-emerald-400/40'
+                                  : item.mult <= 0.9
+                                    ? 'bg-rose-900/75 text-rose-200 border border-rose-400/40'
+                                    : 'bg-slate-800 text-slate-200 border border-white/15'
+                              }`}
+                            >
+                              {item.mult.toFixed(2)}x
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -8916,7 +9586,8 @@ export default function App() {
                                   </span>
                                 </div>
                                 <div className="text-[10px] font-mono-num text-emerald-300">
-                                  Giá Siêu Thị: {item.supermarketPrice}V/{item.unit} (+30%)
+                                  Giá Siêu Thị: {getDynPrice(item.supermarketPrice, item.key)}V/
+                                  {item.unit} ({getDynamicMultiplier(item.key).toFixed(2)}x)
                                 </div>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
@@ -9104,9 +9775,9 @@ export default function App() {
                                   {item.label}: <span className="text-amber-300">{qty}</span>
                                 </span>
                                 <span className="font-mono-num text-emerald-300 font-semibold">
-                                  {item.supermarketPrice}V/{item.unit}{' '}
-                                  <span className="text-[10px] text-slate-400 line-through">
-                                    {item.marketPrice}V
+                                  {getDynPrice(item.supermarketPrice, item.key)}V/{item.unit}{' '}
+                                  <span className="text-[10px] text-slate-400">
+                                    ({getDynamicMultiplier(item.key).toFixed(2)}x)
                                   </span>
                                 </span>
                               </div>
@@ -9181,8 +9852,10 @@ export default function App() {
                     <div key={item.key} className="flex justify-between">
                       <span className="text-slate-300">{item.label}</span>
                       <span className="font-mono-num text-emerald-300 font-semibold">
-                        {item.supermarketPrice}V{' '}
-                        <span className="text-slate-500 font-normal">({item.marketPrice}V)</span>
+                        {getDynPrice(item.supermarketPrice, item.key)}V{' '}
+                        <span className="text-slate-400 font-normal">
+                          ({getDynamicMultiplier(item.key).toFixed(2)}x)
+                        </span>
                       </span>
                     </div>
                   ))}
@@ -9583,7 +10256,7 @@ export default function App() {
                           const qty = activeSeafoodTruck.truckCargo?.[sp] ?? 0;
                           if (qty <= 0) return null;
                           const cfg = FISH_CONFIG[sp];
-                          const wholesalePrice = cfg.seafoodPlantPrice;
+                          const wholesalePrice = getDynPrice(cfg.seafoodPlantPrice, sp);
                           return (
                             <div
                               key={sp}
@@ -9595,8 +10268,8 @@ export default function App() {
                                 </span>
                                 <span className="font-mono-num text-cyan-300 font-semibold">
                                   {wholesalePrice}V/con{' '}
-                                  <span className="text-[10px] text-slate-400 line-through">
-                                    Chợ {cfg.marketPrice}V
+                                  <span className="text-[10px] text-slate-400">
+                                    ({getDynamicMultiplier(sp).toFixed(2)}x)
                                   </span>
                                 </span>
                               </div>
@@ -9668,14 +10341,14 @@ export default function App() {
                 </div>
                 {(Object.keys(FISH_CONFIG) as FishSpecies[]).map((sp) => {
                   const cfg = FISH_CONFIG[sp];
-                  const wholesalePrice = cfg.seafoodPlantPrice;
+                  const wholesalePrice = getDynPrice(cfg.seafoodPlantPrice, sp);
                   return (
                     <div key={sp} className="flex items-center justify-between text-[11px]">
                       <span className="text-slate-200">{cfg.label} thương phẩm</span>
                       <span className="font-mono-num text-cyan-300 font-semibold">
                         {wholesalePrice}V/con{' '}
-                        <span className="text-slate-500 font-normal">
-                          (giá Chợ {cfg.marketPrice}V)
+                        <span className="text-slate-400 font-normal">
+                          ({getDynamicMultiplier(sp).toFixed(2)}x)
                         </span>
                       </span>
                     </div>
@@ -11383,6 +12056,46 @@ export default function App() {
           >
             <Warehouse className="w-3.5 h-3.5 text-rose-400 shrink-0" />
             <span>Nhà Kho</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeShop === 'cold_storage') {
+                setActiveShop(null);
+              } else {
+                openShopModal('cold_storage');
+                engineRef.current?.focusColdStorage();
+              }
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.farmLevel < COLD_STORAGE_REQUIRED_LEVEL
+                ? 'bg-white/[0.02] hover:bg-white/10 text-slate-400 border-white/10'
+                : activeShop === 'cold_storage'
+                  ? 'bg-cyan-700/85 border-cyan-400/60 text-white'
+                  : 'bg-white/5 hover:bg-white/15 text-cyan-100 border-cyan-400/30'
+            }`}
+            title={
+              resources.farmLevel < COLD_STORAGE_REQUIRED_LEVEL
+                ? `Mở khóa Kho Lạnh Bảo Quản ở Trang trại Lv.${COLD_STORAGE_REQUIRED_LEVEL}`
+                : 'Mở Kho Lạnh Bảo Quản (Sức chứa 200)'
+            }
+          >
+            {resources.farmLevel < COLD_STORAGE_REQUIRED_LEVEL ? (
+              <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            )}
+            <span>Kho Lạnh</span>
+            {resources.farmLevel < COLD_STORAGE_REQUIRED_LEVEL ? (
+              <span className="text-[10px] font-mono-num text-amber-300">
+                Lv.{COLD_STORAGE_REQUIRED_LEVEL}
+              </span>
+            ) : resources.coldStorage.used > 0 ? (
+              <span className="text-[10px] font-mono-num text-cyan-200">
+                ({resources.coldStorage.used})
+              </span>
+            ) : null}
           </button>
 
           <button

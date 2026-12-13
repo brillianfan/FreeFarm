@@ -446,7 +446,12 @@ export class FishBoat {
     return false;
   }
 
-  public update(simDelta: number, rawDelta: number, world: FishBoatWorldBridge): void {
+  public update(
+    simDelta: number,
+    rawDelta: number,
+    world: FishBoatWorldBridge,
+    vehicleSpeedMultiplier = 1,
+  ): void {
     this.animTime += rawDelta;
 
     // Gentle river bobbing
@@ -468,9 +473,10 @@ export class FishBoat {
     }
 
     if (simDelta <= 0) return;
+    const sailDelta = simDelta * Math.max(0.5, vehicleSpeedMultiplier);
 
     if (this.state === 'SAILING_TO_PIER') {
-      const arrived = this.moveAlongPath(simDelta);
+      const arrived = this.moveAlongPath(sailDelta);
       if (arrived) {
         this.state = 'LOADING_FISH';
         this.loadingIdleTimer = 0;
@@ -523,7 +529,7 @@ export class FishBoat {
         this.returnToMoor(world.navGrid);
       }
     } else if (this.state === 'SAILING_TO_PLANT') {
-      const arrived = this.moveAlongPath(simDelta);
+      const arrived = this.moveAlongPath(sailDelta);
       if (arrived) {
         this.state = 'UNLOADING';
         this.unloadTimer = 0;
@@ -544,7 +550,7 @@ export class FishBoat {
         this.returnToMoor(world.navGrid);
       }
     } else if (this.state === 'RETURNING_TO_MOOR') {
-      const arrived = this.moveAlongPath(simDelta);
+      const arrived = this.moveAlongPath(sailDelta);
       if (arrived) {
         this.state = 'MOORED';
         this.group.position.set(FISH_BOAT_MOOR.x, 0, FISH_BOAT_MOOR.z);

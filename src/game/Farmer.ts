@@ -3000,6 +3000,10 @@ export class Farmer extends Unit {
     const goWaterPlot = () => {
       this.taskState = 'movingToWater';
       this.moveToAStar(plot.position, PLOT_ARRIVAL_THRESHOLD, () => {
+        if (!plot.needsWater) {
+          this.advanceAssignedPipeline(plot, world);
+          return;
+        }
         const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
         this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
         this.taskState = 'watering';
@@ -5654,14 +5658,17 @@ export class Farmer extends Unit {
       this.workTimer -= workDelta;
       if (this.workTimer <= 0) {
         const plot = world.findPlotById(this.assignedPlotId);
-        this.canFilled = false;
         if (plot) {
-          plot.waterCrop();
-          this.grantWorkKpiExp(2, world);
-          world.playSound('plant');
-          world.spawnFloatingText(plot.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 'Đã tưới nước', 'water');
+          if (plot.needsWater) {
+            this.canFilled = false;
+            plot.waterCrop();
+            this.grantWorkKpiExp(2, world);
+            world.playSound('plant');
+            world.spawnFloatingText(plot.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 'Đã tưới nước', 'water');
+          }
           this.advanceAssignedPipeline(plot, world);
         } else {
+          this.canFilled = false;
           this.taskState = 'idle';
           this.activity = 'idle';
         }
@@ -5689,7 +5696,9 @@ export class Farmer extends Unit {
         const plot = world.findPlotById(this.assignedPlotId);
         const harvested = plot ? plot.harvest() : null;
         if (harvested) {
-          const yieldAmount = CROP_CONFIG[harvested].harvestYield;
+          const baseYield = CROP_CONFIG[harvested].harvestYield;
+          const yieldMult = world.getSeasonHarvestYieldMultiplier?.() ?? 1;
+          const yieldAmount = Math.max(1, Math.floor(baseYield * yieldMult));
           world.grantCropHarvestExperience(
             harvested,
             plot?.position.clone().add(new THREE.Vector3(0, 1.4, 0)) ?? this.getHeadWorldPosition(),
@@ -6313,7 +6322,7 @@ export class Farmer extends Unit {
       if (this.workTimer <= 0) {
         const pond = world.findFishPondById(this.assignedFishPondId);
         if (pond && pond.readyToHarvest) {
-          const res = pond.harvestFish();
+          const res = pond.harvestFish(world.getSeasonHarvestYieldMultiplier?.() ?? 1);
           if (res.count > 0) {
             this.carryingFishSpecies = res.species;
             this.carryingFishCount = res.count;
@@ -6391,7 +6400,8 @@ export class Farmer extends Unit {
         }
       }
     } else if (this.taskState === 'drivingTruck') {
-      const moved = this.updateMovement(delta, speedMult);
+      const truckSpeedMult = speedMult * (world.getVehicleSpeedMultiplier?.() ?? 1);
+      const moved = this.updateMovement(delta, truckSpeedMult);
       const truck = this.attachedVehicle instanceof Truck ? this.attachedVehicle : null;
       if (truck) {
         if (
