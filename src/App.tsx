@@ -4,6 +4,7 @@ import {
   ArrowUpCircle,
   BarChart3,
   BookOpen,
+  BoxSelect,
   Briefcase,
   Building2,
   Camera,
@@ -23,16 +24,20 @@ import {
   Lock,
   Map as MapIcon,
   MapPin,
+  Maximize2,
+  Minimize2,
   Minus,
   Package,
   Palette,
   Plus,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Save,
   Scale,
   Settings,
   ShoppingBag,
+  Smartphone,
   Sprout,
   Star,
   Stethoscope,
@@ -1141,6 +1146,105 @@ export default function App() {
   const [contextLost, setContextLost] = useState(false);
   const [floatingTexts, setFloatingTexts] = useState<FloatingTextItem[]>([]);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0 ||
+      window.matchMedia('(pointer: coarse)').matches
+    );
+  });
+  const [isPortrait, setIsPortrait] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
+  );
+  const [portraitBannerDismissed, setPortraitBannerDismissed] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+  });
+  const [touchMarqueeMode, setTouchMarqueeMode] = useState(false);
+
+  useEffect(() => {
+    const syncViewportAndFullscreen = () => {
+      const portrait = window.innerHeight > window.innerWidth;
+      setIsPortrait(portrait);
+      if (!portrait) {
+        setPortraitBannerDismissed(false);
+      }
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+      setIsTouchDevice(
+        'ontouchstart' in window ||
+          navigator.maxTouchPoints > 0 ||
+          window.matchMedia('(pointer: coarse)').matches,
+      );
+    };
+
+    syncViewportAndFullscreen();
+    window.addEventListener('resize', syncViewportAndFullscreen);
+    window.addEventListener('orientationchange', syncViewportAndFullscreen);
+    document.addEventListener('fullscreenchange', syncViewportAndFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncViewportAndFullscreen);
+    return () => {
+      window.removeEventListener('resize', syncViewportAndFullscreen);
+      window.removeEventListener('orientationchange', syncViewportAndFullscreen);
+      document.removeEventListener('fullscreenchange', syncViewportAndFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncViewportAndFullscreen);
+    };
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const rootEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } else {
+        if (rootEl.requestFullscreen) {
+          await rootEl.requestFullscreen();
+        } else if (rootEl.webkitRequestFullscreen) {
+          await rootEl.webkitRequestFullscreen();
+        }
+        if (isTouchDevice) {
+          try {
+            await (
+              screen.orientation as ScreenOrientation & {
+                lock?: (orientation: string) => Promise<void>;
+              }
+            )?.lock?.('landscape');
+          } catch {
+            // Safari/desktop browsers may disallow orientation.lock
+          }
+        }
+      }
+    } catch {
+      // Ignore fullscreen denial when unsupported or outside trusted gesture
+    }
+  };
+
+  const handleToggleTouchMarquee = () => {
+    setTouchMarqueeMode((prev) => {
+      const next = !prev;
+      engineRef.current?.setTouchMarqueeMode(next);
+      return next;
+    });
+  };
+
+  const handleClearAllSelection = () => {
+    engineRef.current?.clearSelection();
+    setTouchMarqueeMode(false);
+    engineRef.current?.setTouchMarqueeMode(false);
+  };
 
   const handleToggleAutoShowGuide = (next: boolean) => {
     setAutoShowGuideOnNewGame(next);
@@ -2282,11 +2386,11 @@ export default function App() {
         ))}
       </div>
 
-      {/* Top Bar (1-Line Core HUD + 3 System Controls) */}
-      <header className="pointer-events-none fixed top-2.5 left-3 right-3 z-30 flex items-start justify-between gap-3">
+      {/* Top Bar (1-Line Core HUD + System Controls) */}
+      <header className="pointer-events-none fixed top-2.5 left-3 right-3 max-[899px]:top-1.5 max-[899px]:left-1.5 max-[899px]:right-1.5 z-30 flex items-start justify-between gap-3 max-[899px]:gap-1.5">
         {/* Top-Left: 4 Core Badges on 1 Single Line + Urgent Alerts Below */}
-        <div className="flex flex-col items-start gap-1.5 min-w-0">
-          <div className="pointer-events-auto flex flex-nowrap items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#121b15]/80 backdrop-blur-md border border-white/15 shadow-lg whitespace-nowrap overflow-x-auto max-w-full">
+        <div className="flex flex-col items-start gap-1.5 min-w-0 flex-1">
+          <div className="pointer-events-auto flex flex-nowrap items-center gap-2.5 max-[899px]:gap-1.5 px-3 py-1.5 max-[899px]:px-2 max-[899px]:py-1 rounded-xl max-[899px]:rounded-lg bg-[#121b15]/80 backdrop-blur-md border border-white/15 shadow-lg whitespace-nowrap overflow-x-auto no-scrollbar max-w-full max-[899px]:text-[11px]">
             {/* 1. Date & Clock */}
             <div
               className="flex items-center gap-1.5 shrink-0"
@@ -2631,11 +2735,14 @@ export default function App() {
         </div>
 
         {/* Top-Right: Main System Controls (1 compact row) */}
-        <div ref={settingsMenuRef} className="pointer-events-auto relative shrink-0 flex items-center gap-1.5">
+        <div
+          ref={settingsMenuRef}
+          className="pointer-events-auto relative shrink-0 flex items-center gap-1.5 max-[899px]:gap-1"
+        >
           <button
             type="button"
             onClick={() => (financeOpen ? setFinanceOpen(false) : openFinanceModal())}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+            className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-[899px]:px-2 max-[899px]:py-1 max-[899px]:min-h-[36px] rounded-xl max-[899px]:rounded-lg border text-xs max-[899px]:text-[11px] font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
               financeOpen
                 ? 'bg-emerald-700/90 border-emerald-400/60 text-white'
                 : resources.hasAccountant
@@ -2649,13 +2756,14 @@ export default function App() {
             }
           >
             <BarChart3 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Sổ Thu - Chi</span>
+            <span className="max-[899px]:hidden">Sổ Thu - Chi</span>
+            <span className="hidden max-[899px]:inline">Thu-Chi</span>
           </button>
 
           <button
             type="button"
             onClick={handleSpeedToggle}
-            className="px-2.5 py-1.5 rounded-xl bg-[#121b15]/80 hover:bg-[#1b2920] border border-white/15 text-xs font-semibold text-slate-100 shadow-lg transition-colors cursor-pointer whitespace-nowrap font-mono-num tabular-nums backdrop-blur-md"
+            className="px-2.5 py-1.5 max-[899px]:px-2 max-[899px]:py-1 max-[899px]:min-h-[36px] max-[899px]:min-w-[36px] rounded-xl max-[899px]:rounded-lg bg-[#121b15]/80 hover:bg-[#1b2920] border border-white/15 text-xs max-[899px]:text-[11px] font-semibold text-slate-100 shadow-lg transition-colors cursor-pointer whitespace-nowrap font-mono-num tabular-nums backdrop-blur-md"
             title="Đổi tốc độ mô phỏng (1x / 2x / 5x)"
           >
             {speed}x
@@ -2664,7 +2772,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => (guideOpen ? setGuideOpen(false) : openGuideModal(guideTab))}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+            className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-[899px]:px-2 max-[899px]:py-1 max-[899px]:min-h-[36px] max-[899px]:min-w-[36px] rounded-xl max-[899px]:rounded-lg border text-xs max-[899px]:text-[11px] font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
               guideOpen
                 ? 'bg-amber-600/90 border-amber-300/70 text-white'
                 : 'bg-[#121b15]/80 hover:bg-[#1b2920] border-amber-400/35 text-amber-200'
@@ -2674,13 +2782,31 @@ export default function App() {
             title="Cẩm Nang Tân Thủ & Hướng Dẫn Chơi"
           >
             <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>Hướng dẫn</span>
+            <span className="max-[899px]:hidden">Hướng dẫn</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-[899px]:px-2 max-[899px]:py-1 max-[899px]:min-h-[36px] max-[899px]:min-w-[36px] rounded-xl max-[899px]:rounded-lg border text-xs max-[899px]:text-[11px] font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+              isFullscreen
+                ? 'bg-emerald-700/90 border-emerald-400/60 text-white'
+                : 'bg-[#121b15]/80 hover:bg-[#1b2920] border-white/15 text-slate-100'
+            }`}
+            aria-label={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+            title={isFullscreen ? 'Thoát toàn màn hình (ESC)' : 'Chế độ Toàn màn hình'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 text-slate-200 shrink-0" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
+            className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-[899px]:px-2 max-[899px]:py-1 max-[899px]:min-h-[36px] max-[899px]:min-w-[36px] rounded-xl max-[899px]:rounded-lg border text-xs max-[899px]:text-[11px] font-semibold shadow-lg transition-colors cursor-pointer whitespace-nowrap backdrop-blur-md ${
               settingsOpen
                 ? 'bg-[#223127] border-emerald-400/45 text-white'
                 : 'bg-[#121b15]/80 hover:bg-[#1b2920] border-white/15 text-slate-100'
@@ -2689,7 +2815,7 @@ export default function App() {
             aria-label="Mở Cài đặt hệ thống"
           >
             <Settings className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-            <span>Cài đặt</span>
+            <span className="max-[899px]:hidden">Cài đặt</span>
           </button>
 
           {settingsOpen && (
@@ -2766,9 +2892,46 @@ export default function App() {
         </div>
       </header>
 
+      {/* Non-blocking Portrait Orientation Prompt for Mobile Touch Devices */}
+      {isTouchDevice && isPortrait && !portraitBannerDismissed && (
+        <div className="pointer-events-auto fixed top-14 left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-md rounded-xl bg-[#13221a]/94 backdrop-blur-md border border-amber-400/50 shadow-2xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0">
+              <Smartphone className="w-4 h-4 text-amber-300 rotate-90" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-semibold text-amber-200 truncate">
+                Xoay ngang màn hình để chơi tốt hơn
+              </div>
+              <div className="text-[11px] text-slate-300 truncate">
+                Chế độ ngang (Landscape) giúp quan sát trang trại 3D rộng rãi hơn.
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="flex items-center gap-1 px-2.5 min-h-[40px] rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <RotateCw className="w-3.5 h-3.5 shrink-0" />
+              <span>Toàn màn hình</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPortraitBannerDismissed(true)}
+              className="flex items-center justify-center min-h-[40px] min-w-[40px] rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              aria-label="Ẩn thông báo xoay ngang"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Finance Ledger Modal (Sổ Thu - Chi Chi Tiết Theo Ngày & Lũy Kế) */}
       {financeOpen && (
-        <aside className="pointer-events-auto absolute top-14 right-3 z-40 w-[680px] max-w-[95vw] rounded-xl bg-[#18211b]/96 backdrop-blur-md border border-emerald-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <aside className="game-modal pointer-events-auto absolute top-14 right-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 max-[899px]:right-auto z-40 w-[680px] max-w-[94vw] rounded-xl bg-[#18211b]/96 backdrop-blur-md border border-emerald-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-emerald-400" />
@@ -3191,8 +3354,8 @@ export default function App() {
       {/* Smart Bottom-Left Context Panel (Compact max 280px x 180px) */}
       {showContextPanel && (
         <aside
-          className={`pointer-events-auto fixed left-3 z-30 w-[280px] max-w-[280px] max-h-[200px] overflow-hidden rounded-xl bg-[#121b15]/84 backdrop-blur-md border border-white/15 shadow-2xl p-2.5 flex flex-col justify-between gap-2 transition-all duration-200 ${
-            dockCollapsed ? 'bottom-3' : 'bottom-12'
+          className={`pointer-events-auto fixed left-3 max-[899px]:left-1.5 z-30 w-[280px] max-w-[280px] max-[899px]:w-[216px] max-[899px]:max-w-[216px] max-h-[200px] overflow-hidden rounded-xl bg-[#121b15]/84 backdrop-blur-md border border-white/15 shadow-2xl p-2.5 max-[899px]:p-2 flex flex-col justify-between gap-2 transition-all duration-200 ${
+            dockCollapsed ? 'bottom-3' : 'bottom-12 max-[899px]:bottom-13'
           }`}
         >
           {inspector.selectedFarmer ? (
@@ -3942,8 +4105,8 @@ export default function App() {
 
       {/* Plot, Livestock, Fish Pond & Processing Assignment Modal (On-Demand) */}
       {assignModalOpen && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4">
-          <aside className="w-[440px] max-w-[95vw] rounded-xl bg-[#162019]/98 backdrop-blur-md border border-sky-400/35 shadow-2xl p-4 max-h-[85vh] overflow-y-auto">
+        <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-3">
+          <aside className="game-modal w-[440px] max-w-[94vw] rounded-xl bg-[#162019]/98 backdrop-blur-md border border-sky-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
               <div className="flex items-center gap-2">
                 {assignMode === 'proc' ? (
@@ -4637,7 +4800,7 @@ export default function App() {
 
       {/* Executive Office Modal (Văn Phòng Điều Hành) */}
       {activeShop === 'office' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[860px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[860px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
             <div className="flex items-center gap-2 min-w-0">
               <Briefcase className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -4660,7 +4823,7 @@ export default function App() {
       {/* Red Barn Modal */}
       {activeShop === 'barn' && (
         <div
-          className={`pointer-events-auto absolute top-14 left-3 z-40 max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-white/15 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto transition-[width] ${
+          className={`game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-white/15 shadow-2xl p-4 max-h-[86vh] overflow-y-auto transition-[width] ${
             barnTab === 'reserve' ? 'w-[740px]' : 'w-[430px]'
           }`}
         >
@@ -5188,7 +5351,7 @@ export default function App() {
 
       {/* Rural Market Modal — 2-Column Active Trading */}
       {activeShop === 'market' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[760px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-sky-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[760px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-sky-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Store className="w-4 h-4 text-sky-400" />
@@ -5628,7 +5791,7 @@ export default function App() {
 
       {/* Labor Supply Center Modal (Trung tâm Cung ứng Lao động) */}
       {activeShop === 'labor_center' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-96 rounded-xl bg-[#18211b]/96 border border-blue-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-96 max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-blue-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Briefcase className="w-4 h-4 text-blue-400" />
@@ -5849,7 +6012,7 @@ export default function App() {
 
       {/* Agricultural Service Center Modal (Trung tâm Dịch vụ Nông nghiệp - Giá sỉ -20% & Xe Tải Dịch Vụ) */}
       {activeShop === 'agri_center' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[430px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[430px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Tractor className="w-4 h-4 text-emerald-400" />
@@ -6496,7 +6659,7 @@ export default function App() {
 
       {/* Veterinary Center Modal (Trung tâm Thú y) */}
       {activeShop === 'vet_center' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-92 rounded-xl bg-[#18211b]/96 border border-teal-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-92 max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-teal-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Stethoscope className="w-4 h-4 text-rose-400" />
@@ -6612,7 +6775,7 @@ export default function App() {
 
       {/* Bank Financial Modal (Ngân Hàng) */}
       {activeShop === 'bank' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[400px] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[400px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Landmark className="w-4 h-4 text-amber-300" />
@@ -6799,7 +6962,7 @@ export default function App() {
 
       {/* Tax Office Modal (Chi Cục Thuế Nhà Nước) */}
       {activeShop === 'tax_office' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#141c28]/97 border border-blue-400/45 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#141c28]/97 border border-blue-400/45 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Scale className="w-4 h-4 text-amber-300" />
@@ -6954,7 +7117,7 @@ export default function App() {
 
       {/* Land Planning Modal (30 Ô Đất Trồng · 10 Lô Chăn Nuôi Tây · 10 Ao Cá Nam) */}
       {activeShop === 'land_expansion' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[470px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-lime-400/35 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[470px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-lime-400/35 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <MapIcon className="w-4 h-4 text-lime-400" />
@@ -7490,7 +7653,7 @@ export default function App() {
 
       {/* Dedicated West Livestock Lot Modal */}
       {activeShop === 'livestock_lot' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[420px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[420px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Hammer className="w-4 h-4 text-amber-400" />
@@ -7718,7 +7881,7 @@ export default function App() {
 
       {/* Dedicated South Aquaculture Fish Pond Modal (Lv.6+) */}
       {activeShop === 'fish_pond' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#132024]/96 border border-cyan-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#132024]/96 border border-cyan-400/40 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Fish className="w-4 h-4 text-cyan-400" />
@@ -8134,7 +8297,7 @@ export default function App() {
 
       {/* Transport Company Modal (Công ty Vận Tải — Thuê / Mua 20x & Quản lý đội xe) */}
       {activeShop === 'transport_company' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-blue-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[440px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-blue-400/40 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Truck className="w-4 h-4 text-blue-400" />
@@ -8481,7 +8644,7 @@ export default function App() {
 
       {/* Truck Cargo Loading Modal (Bảng Xếp Hàng Lên Xe Tải) */}
       {activeShop === 'truck_loading' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[490px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[490px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-amber-400/40 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Package className="w-4 h-4 text-amber-400" />
@@ -8826,7 +8989,7 @@ export default function App() {
 
       {/* Modern Supermarket Modal (Khu Siêu Thị Hiện Đại — Bán Sỉ +30% & Hợp Đồng B2B) */}
       {activeShop === 'supermarket' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[820px] max-w-[95vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/40 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[820px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-emerald-400/40 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Building2 className="w-4 h-4 text-emerald-400" />
@@ -9246,7 +9409,7 @@ export default function App() {
 
       {/* Seafood Processing Plant Modal (Nhà Máy Chế Biến Thủy Sản — B2B Lô Lớn & Thưởng +15%) */}
       {activeShop === 'seafood_plant' && (
-        <div className="pointer-events-auto absolute top-14 left-3 z-40 w-[820px] max-w-[95vw] rounded-xl bg-[#142026]/96 border border-cyan-400/45 shadow-2xl p-4 max-h-[calc(100vh-108px)] overflow-y-auto">
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[820px] max-w-[94vw] rounded-xl bg-[#142026]/96 border border-cyan-400/45 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
           <div className="flex items-center justify-between pb-3 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Fish className="w-4 h-4 text-cyan-400" />
@@ -9691,7 +9854,7 @@ export default function App() {
           }}
           className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
         >
-          <div className="w-[820px] max-w-[96vw] max-h-[86vh] flex flex-col rounded-2xl bg-[#152019]/98 border border-amber-400/45 shadow-2xl overflow-hidden">
+          <div className="game-modal w-[820px] max-w-[94vw] max-h-[86vh] flex flex-col rounded-2xl bg-[#152019]/98 border border-amber-400/45 shadow-2xl overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#101813]">
               <div className="flex items-center gap-2.5">
@@ -10040,7 +10203,7 @@ export default function App() {
       {/* HR Dashboard Modal (Bảng Quản Lý Toàn Bộ Nhân Viên) */}
       {hrOpen && (
         <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-[960px] max-w-[96vw] max-h-[86vh] flex flex-col rounded-xl bg-[#162019]/98 border border-sky-400/40 shadow-2xl overflow-hidden">
+          <div className="game-modal w-[960px] max-w-[94vw] max-h-[86vh] flex flex-col rounded-xl bg-[#162019]/98 border border-sky-400/40 shadow-2xl overflow-y-auto">
             {/* Header */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#121a14]">
               <div className="flex items-center gap-2.5">
@@ -10329,7 +10492,7 @@ export default function App() {
                 const insufficientGold = !blockedByStrike && resources.gold < proratedWage;
 
                 return (
-                  <div className="w-[430px] max-w-[94vw] rounded-xl bg-[#18211b] border border-rose-400/50 shadow-2xl p-4 space-y-3 text-xs">
+                  <div className="game-modal w-[430px] max-w-[94vw] max-h-[86vh] overflow-y-auto rounded-xl bg-[#18211b] border border-rose-400/50 shadow-2xl p-4 space-y-3 text-xs">
                     <div className="flex items-center justify-between pb-2 border-b border-white/10">
                       <div className="flex items-center gap-2">
                         <UserMinus className="w-4 h-4 text-rose-400" />
@@ -10445,7 +10608,7 @@ export default function App() {
             aria-modal="true"
             aria-labelledby="salary-scale-title"
             onClick={(event) => event.stopPropagation()}
-            className="w-[1120px] max-w-[97vw] max-h-[92vh] flex flex-col rounded-xl bg-[#162019]/[.99] border border-sky-400/45 shadow-2xl overflow-hidden"
+            className="game-modal w-[1120px] max-w-[94vw] max-h-[86vh] flex flex-col rounded-xl bg-[#162019]/[.99] border border-sky-400/45 shadow-2xl overflow-y-auto"
           >
             <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/10 bg-[#121a14]">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -10601,7 +10764,7 @@ export default function App() {
                 aria-modal="true"
                 aria-label="Bảng Giá và Chi Phí Đầu Tư"
                 onClick={(event) => event.stopPropagation()}
-                className="w-[1200px] max-w-[98vw] max-h-[92vh] flex flex-col rounded-xl bg-[#18211b] border border-emerald-400/40 shadow-2xl overflow-hidden text-xs"
+                className="game-modal w-[1200px] max-w-[94vw] max-h-[86vh] flex flex-col rounded-xl bg-[#18211b] border border-emerald-400/40 shadow-2xl overflow-y-auto text-xs"
               >
                 <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/10 bg-[#121a14]">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -10746,7 +10909,7 @@ export default function App() {
             return (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-[820px] max-w-[96vw] max-h-[86vh] flex flex-col rounded-xl bg-[#1a1524]/98 border border-purple-400/50 shadow-2xl overflow-hidden text-xs"
+                className="game-modal w-[820px] max-w-[94vw] max-h-[86vh] flex flex-col rounded-xl bg-[#1a1524]/98 border border-purple-400/50 shadow-2xl overflow-y-auto text-xs"
               >
                 {/* Header */}
                 <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#140f1d]">
@@ -10973,16 +11136,55 @@ export default function App() {
         </div>
       )}
 
+      {/* Touch Quick Actions Cluster (Only rendered on touch-capable devices) */}
+      {isTouchDevice && (
+        <div
+          className={`pointer-events-auto fixed right-2 z-30 flex items-center gap-1.5 transition-all duration-200 ${
+            dockCollapsed ? 'bottom-8' : 'bottom-14 max-[899px]:bottom-13'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={handleToggleTouchMarquee}
+            className={`flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl border text-xs font-semibold shadow-xl backdrop-blur-md transition-colors cursor-pointer whitespace-nowrap ${
+              touchMarqueeMode
+                ? 'bg-emerald-600/95 border-emerald-300 text-white'
+                : 'bg-[#121b15]/88 border-white/20 text-slate-100 hover:bg-[#1b2920]'
+            }`}
+            aria-pressed={touchMarqueeMode}
+          >
+            <BoxSelect className="w-4 h-4 shrink-0" />
+            <span>{touchMarqueeMode ? 'Đang quét chọn' : 'Quét chọn nhiều người'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClearAllSelection}
+            disabled={
+              selectionInfo.count === 0 &&
+              !inspector.selectedPlot &&
+              !inspector.selectedPen &&
+              !inspector.selectedFishPond &&
+              !inspector.selectedProcessor
+            }
+            className="flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-[#121b15]/88 hover:bg-[#2a1a1d] disabled:opacity-45 border border-white/20 text-xs font-semibold text-rose-200 shadow-xl backdrop-blur-md transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <X className="w-4 h-4 shrink-0" />
+            <span>Bỏ chọn tất cả</span>
+          </button>
+        </div>
+      )}
+
       {/* Slim & Grouped Bottom Control Dock */}
       <div
-        className={`pointer-events-auto fixed bottom-1.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center transition-transform duration-200 ease-out ${
+        className={`pointer-events-auto fixed bottom-1.5 max-[899px]:bottom-1 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center transition-transform duration-200 ease-out ${
           dockCollapsed ? 'translate-y-[calc(100%-24px)]' : 'translate-y-0'
         }`}
       >
         <button
           type="button"
           onClick={() => setDockCollapsed((v) => !v)}
-          className="flex items-center gap-1 px-2.5 py-0.5 rounded-t-lg bg-[#121b15]/80 backdrop-blur-md border border-b-0 border-white/15 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+          className="flex items-center gap-1 px-2.5 py-0.5 rounded-t-lg bg-[#121b15]/80 backdrop-blur-md border border-b-0 border-white/15 text-[11px] max-[899px]:text-[10px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
         >
           {dockCollapsed ? (
             <>
@@ -10997,7 +11199,7 @@ export default function App() {
           )}
         </button>
 
-        <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#121b15]/80 backdrop-blur-md border border-white/15 shadow-xl max-w-[96vw] overflow-x-auto whitespace-nowrap">
+        <div className="flex items-center gap-1 px-2.5 py-1.5 max-[899px]:px-1.5 max-[899px]:py-1 rounded-xl max-[899px]:rounded-lg bg-[#121b15]/80 backdrop-blur-md border border-white/15 shadow-xl max-w-[96vw] overflow-x-auto no-scrollbar whitespace-nowrap">
           {/* Group 1: Camera Quick Jump */}
           <button
             type="button"

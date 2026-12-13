@@ -371,6 +371,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private isMiddleDragging = false;
   private middleLastScreen = { x: 0, y: 0 };
 
+  // Touch Gesture State (1-finger pan, 2-finger pinch zoom, long-press / toggle marquee, context tap)
+  private activeTouchPoints = new Map<number, { x: number; y: number }>();
+  private touchMarqueeMode = false;
+  private touchGesture: 'none' | 'pending_tap' | 'pan' | 'marquee' | 'pinch' = 'none';
+  private touchStartScreen = { x: 0, y: 0 };
+  private touchLastScreen = { x: 0, y: 0 };
+  private touchLongPressTimer: number | null = null;
+  private touchPinchLastDist = 0;
+
   private hoveredUnit: Unit | null = null;
   private hoveredPlot: FarmPlot | null = null;
   private hoveredLivestockLot: LivestockLot | null = null;
@@ -422,6 +431,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       container.clientWidth || window.innerWidth,
       container.clientHeight || window.innerHeight,
     );
+    this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.style.userSelect = 'none';
 
     container.appendChild(this.renderer.domElement);
 
@@ -13267,7 +13278,39 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.setSelectedPen(null);
     this.setSelectedProcessor(null);
     this.setSelectedFishPond(null);
+    this.selectedFishBoat = false;
+    this.fishBoat.setSelected(false);
     this.setSelection([]);
+  }
+
+  public setTouchMarqueeMode(enabled: boolean): void {
+    this.touchMarqueeMode = enabled;
+    if (!enabled && this.touchGesture === 'marquee') {
+      this.touchGesture = 'none';
+      this.onMarqueeChange({ active: false, x: 0, y: 0, width: 0, height: 0 });
+    }
+  }
+
+  private clearTouchLongPressTimer(): void {
+    if (this.touchLongPressTimer !== null) {
+      window.clearTimeout(this.touchLongPressTimer);
+      this.touchLongPressTimer = null;
+    }
+  }
+
+  private getTouchPinchDistance(): number {
+    const pts = Array.from(this.activeTouchPoints.values());
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+
+  private updateTouchMarqueeBox(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x1 = Math.min(this.touchStartScreen.x, clientX) - rect.left;
+    const y1 = Math.min(this.touchStartScreen.y, clientY) - rect.top;
+    const w = Math.max(8, Math.abs(clientX - this.touchStartScreen.x));
+    const h = Math.max(8, Math.abs(clientY - this.touchStartScreen.y));
+    this.onMarqueeChange({ active: true, x: x1, y: y1, width: w, height: h });
   }
 
   private spawnGroundMarker(point: THREE.Vector3, color: number): void {
@@ -13306,6 +13349,52 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   private onPointerDown = (e: PointerEvent) => {
     const canvas = this.renderer.domElement;
+
+    if (e.pointerType === 'touch') {
+      e.preventDefault();
+      this.activeTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      canvas.setPointerCapture?.(e.pointerId);
+
+      if (this.activeTouchPoints.size === 1) {
+        this.touchStartScreen = { x: e.clientX, y: e.clientY };
+        this.touchLastScreen = { x: e.clientX, y: e.clientY };
+        this.clearTouchLongPressTimer();
+
+        if (this.touchMarqueeMode) {
+          this.touchGesture = 'marquee';
+          this.updateTouchMarqueeBox(e.clientX, e.clientY);
+        } else {
+          this.touchGesture = 'pending_tap';
+          const startX = e.clientX;
+          const startY = e.clientY;
+          this.touchLongPressTimer = window.setTimeout(() => {
+            this.touchLongPressTimer = null;
+            if (
+              this.touchGesture === 'pending_tap' &&
+              this.activeTouchPoints.size === 1
+            ) {
+              this.touchGesture = 'marquee';
+              const rect = canvas.getBoundingClientRect();
+              this.onMarqueeChange({
+                active: true,
+                x: Math.max(0, startX - rect.left - 18),
+                y: Math.max(0, startY - rect.top - 18),
+                width: 36,
+                height: 36,
+              });
+              this.audio.playSelect();
+            }
+          }, 260);
+        }
+      } else if (this.activeTouchPoints.size >= 2) {
+        this.clearTouchLongPressTimer();
+        this.onMarqueeChange({ active: false, x: 0, y: 0, width: 0, height: 0 });
+        this.touchGesture = 'pinch';
+        this.touchPinchLastDist = this.getTouchPinchDistance();
+      }
+      return;
+    }
+
     if (e.button === 0) {
       this.isLeftDragging = true;
       this.leftDownScreen = { x: e.clientX, y: e.clientY };
@@ -13322,6 +13411,56 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      if (!this.activeTouchPoints.has(e.pointerId)) return;
+      e.preventDefault();
+      this.activeTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.touchGesture === 'pinch' && this.activeTouchPoints.size >= 2) {
+        const dist = this.getTouchPinchDistance();
+        if (this.touchPinchLastDist > 0) {
+          const dd = dist - this.touchPinchLastDist;
+          this.camDistDesired = THREE.MathUtils.clamp(
+            this.camDistDesired - dd * 0.085,
+            12,
+            64,
+          );
+        }
+        this.touchPinchLastDist = dist;
+        return;
+      }
+
+      if (this.activeTouchPoints.size === 1) {
+        const dx = e.clientX - this.touchLastScreen.x;
+        const dy = e.clientY - this.touchLastScreen.y;
+        const totalMove = Math.hypot(
+          e.clientX - this.touchStartScreen.x,
+          e.clientY - this.touchStartScreen.y,
+        );
+
+        if (this.touchGesture === 'pending_tap' && totalMove > 8) {
+          this.clearTouchLongPressTimer();
+          this.touchGesture = 'pan';
+        }
+
+        if (this.touchGesture === 'pan') {
+          const panScale = this.camDist * 0.0022;
+          this.camera.getWorldDirection(_camForward);
+          _camForward.y = 0;
+          _camForward.normalize();
+          _camRight.crossVectors(_camForward, THREE.Object3D.DEFAULT_UP).normalize();
+          this.camTargetDesired.addScaledVector(_camRight, -dx * panScale);
+          this.camTargetDesired.addScaledVector(_camForward, dy * panScale);
+          this.clampCameraTarget();
+        } else if (this.touchGesture === 'marquee') {
+          this.updateTouchMarqueeBox(e.clientX, e.clientY);
+        }
+
+        this.touchLastScreen = { x: e.clientX, y: e.clientY };
+      }
+      return;
+    }
+
     if (this.isMiddleDragging) {
       const dx = e.clientX - this.middleLastScreen.x;
       const dy = e.clientY - this.middleLastScreen.y;
@@ -13370,6 +13509,48 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   private onPointerUp = (e: PointerEvent) => {
     const canvas = this.renderer.domElement;
+
+    if (e.pointerType === 'touch') {
+      e.preventDefault();
+      this.clearTouchLongPressTimer();
+      const wasActive = this.activeTouchPoints.delete(e.pointerId);
+      canvas.releasePointerCapture?.(e.pointerId);
+      if (!wasActive) return;
+
+      if (this.activeTouchPoints.size === 0) {
+        this.onMarqueeChange({ active: false, x: 0, y: 0, width: 0, height: 0 });
+        if (e.type !== 'pointercancel') {
+          const dragDist = Math.hypot(
+            e.clientX - this.touchStartScreen.x,
+            e.clientY - this.touchStartScreen.y,
+          );
+          if (this.touchGesture === 'marquee') {
+            if (dragDist > 8) {
+              this.handleMarqueeSelect(
+                this.touchStartScreen.x,
+                this.touchStartScreen.y,
+                e.clientX,
+                e.clientY,
+              );
+            } else {
+              this.handleTouchTap(e.clientX, e.clientY);
+            }
+          } else if (this.touchGesture === 'pending_tap') {
+            this.handleTouchTap(e.clientX, e.clientY);
+          }
+        }
+        this.touchGesture = 'none';
+        this.touchPinchLastDist = 0;
+      } else if (this.activeTouchPoints.size === 1) {
+        const remaining = Array.from(this.activeTouchPoints.values())[0];
+        this.touchLastScreen = { x: remaining.x, y: remaining.y };
+        this.touchStartScreen = { x: remaining.x, y: remaining.y };
+        this.touchGesture = 'pan';
+        this.touchPinchLastDist = 0;
+      }
+      return;
+    }
+
     if (e.button === 1 && this.isMiddleDragging) {
       this.isMiddleDragging = false;
       canvas.releasePointerCapture?.(e.pointerId);
@@ -13726,7 +13907,44 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
   }
 
+  private handleTouchTap(clientX: number, clientY: number): void {
+    if (this.selectedUnits.length > 0) {
+      this.updateNdcFromEvent(clientX, clientY);
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+      // Tapping directly on another Stickman unit switches selection cleanly instead of moving on spot
+      const selectableUnits = this.units.filter((u) => u.role !== 'vet');
+      const unitHits = this.raycaster.intersectObjects(
+        selectableUnits.map((u) => u.hitMesh),
+        false,
+      );
+      if (unitHits.length > 0) {
+        const clickedUnit = unitHits[0].object.userData.entity as Unit;
+        this.setSelectedPlot(null);
+        this.setSelectedPen(null);
+        this.setSelectedProcessor(null);
+        this.setSelectedFishPond(null);
+        this.setSelection([clickedUnit]);
+        if (clickedUnit instanceof Farmer && clickedUnit.profession === 'accountant') {
+          this.callbacks.onOpenHrDashboard?.();
+        }
+        this.audio.playSelect();
+        return;
+      }
+
+      // Context-sensitive tap command on plot, pen, pond, processor, vehicle, building, or ground
+      this.executeUnitCommandAt(clientX, clientY);
+      return;
+    }
+
+    this.handleLeftClick(clientX, clientY, false);
+  }
+
   private handleRightClick(e: PointerEvent): void {
+    this.executeUnitCommandAt(e.clientX, e.clientY);
+  }
+
+  private executeUnitCommandAt(clientX: number, clientY: number): void {
     if (this.selectedUnits.length === 0) return;
 
     const eatingFarmer = this.selectedUnits.find(
@@ -13747,7 +13965,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       return;
     }
 
-    this.updateNdcFromEvent(e.clientX, e.clientY);
+    this.updateNdcFromEvent(clientX, clientY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
     // 1. Vehicles
@@ -14121,6 +14339,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerUp);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     canvas.addEventListener('webglcontextlost', this.onWebGLContextLost);
     canvas.addEventListener('webglcontextrestored', this.onWebGLContextRestored);
@@ -14261,6 +14480,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   public dispose(): void {
     this.disposed = true;
+    this.clearTouchLongPressTimer();
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
 
@@ -14273,6 +14493,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     canvas.removeEventListener('pointerdown', this.onPointerDown);
     canvas.removeEventListener('pointermove', this.onPointerMove);
     canvas.removeEventListener('pointerup', this.onPointerUp);
+    canvas.removeEventListener('pointercancel', this.onPointerUp);
     canvas.removeEventListener('wheel', this.onWheel);
     canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost);
     canvas.removeEventListener('webglcontextrestored', this.onWebGLContextRestored);

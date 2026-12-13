@@ -9,13 +9,56 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
     font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  canvas {
+    display: block;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 }
 
 .font-mono-num {
   font-family: "JetBrains Mono", monospace;
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 899px), (pointer: coarse) {
+  .game-modal {
+    max-width: 94vw !important;
+    max-height: 86vh !important;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .game-modal button,
+  .game-modal input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .game-modal select {
+    min-height: 40px;
+  }
+
+  .game-modal button {
+    min-width: 40px;
+  }
+
+  .game-modal input[type="range"] {
+    min-height: 40px;
+  }
 }
 
 @keyframes floatUpFade {
