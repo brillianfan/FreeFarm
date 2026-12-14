@@ -24,7 +24,7 @@ export class Veterinarian extends Unit {
       name: 'Bác Sĩ Thú Y',
       color: 0xf8fafc,
       position: clinicPoint.clone(),
-      speed: 6.0,
+      speed: 3.0,
       dailyWage: 0,
     });
     this.clinicPoint = clinicPoint.clone();

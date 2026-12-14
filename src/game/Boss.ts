@@ -20,7 +20,7 @@ export class Boss extends Unit {
       name: 'Ông Chủ',
       color: 0x162d59,
       position,
-      speed: 6.2,
+      speed: 2.6,
     });
 
     this.attachCowboyHat();

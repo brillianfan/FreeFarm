@@ -15281,7 +15281,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const tick = () => {
       if (this.disposed) return;
 
-      const rawDelta = Math.min(this.clock.getDelta(), 0.1);
+      const rawDelta = Math.min(this.clock.getDelta(), 0.05);
       const simDelta = rawDelta * this.timeScale;
 
       this.updateCamera(rawDelta);
@@ -15324,8 +15324,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       for (const b of this.buildings) {
         b.update(rawDelta);
       }
-      this.serviceTruck.update(simDelta, this.navGrid, (order) =>
-        this.deliverServiceTruckCargo(order),
+      this.serviceTruck.update(
+        simDelta,
+        this.navGrid,
+        (order) => this.deliverServiceTruckCargo(order),
+        seasonMeta.vehicleSpeedMultiplier,
       );
       if (this.isFishBoatAvailable()) {
         this.fishBoat.update(simDelta, rawDelta, this, seasonMeta.vehicleSpeedMultiplier);

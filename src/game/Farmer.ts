@@ -434,16 +434,16 @@ export class Farmer extends Unit {
     const cfg = PROFESSION_CONFIG[profession];
     const baseSpeed =
       profession === 'driver'
-        ? 7.1
+        ? 2.6
         : profession === 'manager' || profession === 'fish_manager'
-          ? 6.0
-          : profession === 'buyer' || isSalesProfession(profession)
-            ? 5.8
+          ? 3.0
+          : profession === 'buyer' ||
+              profession === 'accountant' ||
+              isSalesProfession(profession)
+            ? 2.6
             : profession === 'porter'
-              ? 5.6
-              : profession === 'accountant'
-                ? 5.2
-                : 5.5;
+              ? 2.9
+              : 2.8;
     super({
       id,
       role: 'farmer',
@@ -5529,20 +5529,37 @@ export class Farmer extends Unit {
       return;
     }
 
+    const isCarryingHeavy =
+      this.carryingCrop !== null ||
+      this.carryingFertilizer ||
+      this.carryingPenFeed ||
+      this.carryingFreshGrass ||
+      this.carryingFishFeed ||
+      this.carryingFishCount > 0 ||
+      this.carryingFryCount > 0 ||
+      this.carryingWaste ||
+      this.carryingEggs > 0 ||
+      this.carryingMilk > 0 ||
+      this.carryingProcInput !== null ||
+      this.carryingProcOutput !== null ||
+      this.carryingTruckLoad !== null ||
+      (this.attachedVehicle !== null && this.attachedVehicle.type !== 'truck');
+
+    const vehicleSeasonMult =
+      this.attachedVehicle !== null ? (world.getVehicleSpeedMultiplier?.() ?? 1) : 1;
+
     const speedMult =
-      this.attachedVehicle?.type === 'truck'
-        ? 1.5
-        : this.attachedVehicle?.type === 'tractor'
-          ? this.profession === 'driver'
-            ? 1.45
-            : 1.25
-          : this.attachedVehicle?.type === 'tiller'
-            ? this.profession === 'driver'
-              ? 1.4
-              : 1.25
-            : this.profession === 'driver'
-              ? 1.3
-              : 1.0;
+      this.profession === 'porter'
+        ? this.carryingTruckLoad !== null ||
+          this.taskState === 'carryingTruckCargo' ||
+          isCarryingHeavy
+          ? 2.2 / 2.9
+          : 1.0
+        : (this.profession === 'farmer' || this.profession === 'worker') && isCarryingHeavy
+          ? (2.1 / 2.8) * vehicleSeasonMult
+          : isCarryingHeavy && this.attachedVehicle !== null && this.attachedVehicle.type !== 'truck'
+            ? 0.85 * vehicleSeasonMult
+            : 1.0;
 
     const workDelta = delta * this.getWorkSpeedMultiplier();
 
@@ -6400,8 +6417,8 @@ export class Farmer extends Unit {
         }
       }
     } else if (this.taskState === 'drivingTruck') {
-      const truckSpeedMult = speedMult * (world.getVehicleSpeedMultiplier?.() ?? 1);
-      const moved = this.updateMovement(delta, truckSpeedMult);
+      const truckSeasonMult = world.getVehicleSpeedMultiplier?.() ?? 1;
+      const moved = this.updateMovement(delta, truckSeasonMult, 5.5, 3.2, 8.5);
       const truck = this.attachedVehicle instanceof Truck ? this.attachedVehicle : null;
       if (truck) {
         if (

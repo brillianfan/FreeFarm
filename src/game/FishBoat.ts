@@ -28,7 +28,7 @@ export class FishBoat {
   public readonly id = 'fish-boat-1';
   public readonly name = 'Tàu Chở Cá Sông Đông';
   public readonly capacity = FISH_BOAT_CAPACITY;
-  public readonly speed = 5.4;
+  public readonly speed = 3.8;
   public readonly group: THREE.Group;
   public readonly hitMesh: THREE.Mesh;
 
@@ -423,27 +423,43 @@ export class FishBoat {
 
   private moveAlongPath(simDelta: number): boolean {
     if (this.pathIndex >= this.path.length) return true;
-    const target = this.path[this.pathIndex];
-    const dx = target.x - this.group.position.x;
-    const dz = target.z - this.group.position.z;
-    const dist = Math.hypot(dx, dz);
+    let remaining = simDelta;
 
-    if (dist <= 0.35) {
-      this.group.position.x = target.x;
-      this.group.position.z = target.z;
-      this.pathIndex++;
-      return this.pathIndex >= this.path.length;
+    while (remaining > 1e-6 && this.pathIndex < this.path.length) {
+      const target = this.path[this.pathIndex];
+      const dx = target.x - this.group.position.x;
+      const dz = target.z - this.group.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= 0.35) {
+        this.group.position.x = target.x;
+        this.group.position.z = target.z;
+        this.pathIndex++;
+        continue;
+      }
+
+      const dt = Math.min(remaining, 0.05);
+      remaining -= dt;
+
+      const targetYaw = Math.atan2(dx, dz);
+      let diff = targetYaw - this.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.group.rotation.y += diff * (1 - Math.exp(-6.5 * dt));
+
+      const isFinalSegment = this.pathIndex === this.path.length - 1;
+      const remainingToStop = Math.max(0, dist - 0.35);
+      const arrivalScale =
+        isFinalSegment && remainingToStop <= 0.5
+          ? THREE.MathUtils.lerp(0.6, 1.0, THREE.MathUtils.clamp(remainingToStop / 0.5, 0, 1))
+          : 1;
+
+      const step = Math.min(dist, this.speed * arrivalScale * dt);
+      this.group.position.x += (dx / dist) * step;
+      this.group.position.z += (dz / dist) * step;
     }
 
-    const step = Math.min(dist, this.speed * simDelta);
-    this.group.position.x += (dx / dist) * step;
-    this.group.position.z += (dz / dist) * step;
-    const targetYaw = Math.atan2(dx, dz);
-    let diff = targetYaw - this.group.rotation.y;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    this.group.rotation.y += diff * Math.min(1, simDelta * 6.5);
-    return false;
+    return this.pathIndex >= this.path.length;
   }
 
   public update(

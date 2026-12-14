@@ -64,7 +64,8 @@ export class ServiceDeliveryTruck {
   private path: THREE.Vector3[] = [];
   private pathIndex = 0;
   private waitTimer = 0;
-  private driveSpeed = 8.4;
+  private driveSpeed = 5.5;
+  private cornerSpeed = 3.2;
   private wheelMeshes: THREE.Object3D[] = [];
   private cargoVisuals: THREE.Group;
 
@@ -449,8 +450,9 @@ export class ServiceDeliveryTruck {
 
   private moveAlongPath(simDelta: number): boolean {
     if (this.pathIndex >= this.path.length) return true;
-    let remaining = this.driveSpeed * simDelta;
-    while (remaining > 0.0001 && this.pathIndex < this.path.length) {
+    let remaining = simDelta;
+
+    while (remaining > 1e-6 && this.pathIndex < this.path.length) {
       const target = this.path[this.pathIndex];
       const dx = target.x - this.group.position.x;
       const dz = target.z - this.group.position.z;
@@ -462,21 +464,48 @@ export class ServiceDeliveryTruck {
         continue;
       }
 
+      const dt = Math.min(remaining, 0.05);
+      remaining -= dt;
+
       const targetRot = Math.atan2(dx, dz);
       let diff = targetRot - this.group.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.group.rotation.y += diff * Math.min(1, simDelta * 12);
+      this.group.rotation.y += diff * (1 - Math.exp(-8.5 * dt));
 
-      const step = Math.min(remaining, dist);
+      const yawTurnFactor = Math.min(1, Math.abs(diff) / 0.55);
+      let upcomingTurnFactor = 0;
+      if (this.pathIndex + 1 < this.path.length && dist <= 2.4) {
+        const nextPt = this.path[this.pathIndex + 1];
+        const ndx = nextPt.x - target.x;
+        const ndz = nextPt.z - target.z;
+        const nextLen = Math.hypot(ndx, ndz);
+        if (nextLen > 0.01) {
+          const dot = THREE.MathUtils.clamp((dx / dist) * (ndx / nextLen) + (dz / dist) * (ndz / nextLen), -1, 1);
+          const cornerAngle = Math.acos(dot);
+          if (cornerAngle > 0.25) {
+            upcomingTurnFactor =
+              (1 - Math.min(1, dist / 2.4)) * Math.min(1, cornerAngle / (Math.PI * 0.5));
+          }
+        }
+      }
+      const cornerBlend = Math.max(yawTurnFactor, upcomingTurnFactor);
+      const speed = THREE.MathUtils.lerp(this.driveSpeed, this.cornerSpeed, cornerBlend);
+
+      const isFinalSegment = this.pathIndex === this.path.length - 1;
+      const remainingToStop = Math.max(0, dist - 0.14);
+      const arrivalScale =
+        isFinalSegment && remainingToStop <= 0.5
+          ? THREE.MathUtils.lerp(0.6, 1.0, THREE.MathUtils.clamp(remainingToStop / 0.5, 0, 1))
+          : 1;
+
+      const step = Math.min(dist, speed * arrivalScale * dt);
       this.group.position.x += (dx / dist) * step;
       this.group.position.z += (dz / dist) * step;
-      remaining -= step;
 
       for (const w of this.wheelMeshes) {
         w.rotation.x += step * 2.2;
       }
-      if (step < remaining) break;
     }
     return this.pathIndex >= this.path.length;
   }
@@ -485,7 +514,9 @@ export class ServiceDeliveryTruck {
     simDelta: number,
     navGrid: NavigationGrid,
     onDeliverToBarn: (order: AgriSupplyOrder) => void,
+    vehicleSpeedMultiplier = 1,
   ): void {
+    const driveDelta = simDelta * Math.max(0.5, vehicleSpeedMultiplier);
     if (this.state === 'parked') {
       if (this.queuedCargo.length > 0) {
         this.activeCargo = this.queuedCargo.shift()!;
@@ -502,7 +533,7 @@ export class ServiceDeliveryTruck {
         this.path = navGrid.findTruckPath(this.group.position, this.barnBayPos);
         this.pathIndex = 0;
       }
-      const arrived = this.moveAlongPath(simDelta);
+      const arrived = this.moveAlongPath(driveDelta);
       if (arrived) {
         this.state = 'unloading_at_barn';
         this.waitTimer = 3.2;
@@ -530,7 +561,7 @@ export class ServiceDeliveryTruck {
         this.path = navGrid.findTruckPath(this.group.position, this.parkPos);
         this.pathIndex = 0;
       }
-      const arrived = this.moveAlongPath(simDelta);
+      const arrived = this.moveAlongPath(driveDelta);
       if (arrived) {
         this.group.position.copy(this.parkPos);
         this.group.rotation.y = this.parkRotationY;

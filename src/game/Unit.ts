@@ -39,6 +39,7 @@ export interface UnitConfig {
 }
 
 const _deltaVec = new THREE.Vector3();
+const _nextSegVec = new THREE.Vector3();
 
 export type OverheadIconKind = 'none' | 'alert' | 'water' | 'shovel' | 'zzz' | 'vip' | 'food';
 export type OverheadLabelTone = 'normal' | 'warn' | 'strike' | 'rest' | 'water';
@@ -344,7 +345,7 @@ export class Unit {
     this.role = config.role;
     this.profession = config.profession ?? null;
     this.name = config.name;
-    this.speed = config.speed ?? 5.4;
+    this.speed = config.speed ?? 2.8;
     this.dailyWage = config.dailyWage ?? 0;
 
     this.group = new THREE.Group();
@@ -890,43 +891,94 @@ export class Unit {
     return out;
   }
 
-  protected updateMovement(delta: number, speedMultiplier = 1): boolean {
+  protected updateMovement(
+    delta: number,
+    speedMultiplier = 1,
+    overrideBaseSpeed?: number,
+    cornerBaseSpeed?: number,
+    turnRate = 10,
+  ): boolean {
     this.lastStepDistance = 0;
-    if (!this.targetPos) return false;
+    if (!this.targetPos || delta <= 0) return false;
 
-    _deltaVec.subVectors(this.targetPos, this.group.position);
-    _deltaVec.y = 0;
-    const dist = _deltaVec.length();
-    const threshold = this.waypoints.length > 0 ? 0.35 : this.stopDistance;
+    const nominalSpeed = overrideBaseSpeed ?? this.speed;
+    let remainingDelta = delta;
 
-    if (dist <= threshold) {
-      if (this.waypoints.length > 0) {
-        this.targetPos = this.waypoints.shift()!;
-        return true;
+    while (remainingDelta > 1e-6 && this.targetPos) {
+      _deltaVec.subVectors(this.targetPos, this.group.position);
+      _deltaVec.y = 0;
+      const dist = _deltaVec.length();
+      const threshold = this.waypoints.length > 0 ? 0.35 : this.stopDistance;
+
+      if (dist <= threshold) {
+        if (this.waypoints.length > 0) {
+          this.targetPos = this.waypoints.shift()!;
+          continue;
+        }
+        this.targetPos = null;
+        const cb = this.onArrival;
+        this.onArrival = null;
+        if (cb) {
+          cb();
+        } else {
+          this.activity = 'idle';
+        }
+        return false;
       }
-      this.targetPos = null;
-      const cb = this.onArrival;
-      this.onArrival = null;
-      if (cb) {
-        cb();
-      } else {
-        this.activity = 'idle';
+
+      const dt = Math.min(remainingDelta, 0.05);
+      remainingDelta -= dt;
+
+      _deltaVec.divideScalar(dist);
+
+      const desiredYaw = Math.atan2(_deltaVec.x, _deltaVec.z);
+      let diff = desiredYaw - this.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+
+      const turnAlpha = 1 - Math.exp(-turnRate * dt);
+      this.group.rotation.y += diff * turnAlpha;
+
+      let currentBaseSpeed = nominalSpeed;
+      if (cornerBaseSpeed !== undefined && cornerBaseSpeed < nominalSpeed) {
+        const yawTurnFactor = Math.min(1, Math.abs(diff) / 0.55);
+        let upcomingTurnFactor = 0;
+        if (this.waypoints.length > 0 && dist <= 2.4) {
+          _nextSegVec.subVectors(this.waypoints[0], this.targetPos);
+          _nextSegVec.y = 0;
+          const nextLen = _nextSegVec.length();
+          if (nextLen > 0.01) {
+            _nextSegVec.divideScalar(nextLen);
+            const dot = THREE.MathUtils.clamp(_deltaVec.dot(_nextSegVec), -1, 1);
+            const cornerAngle = Math.acos(dot);
+            if (cornerAngle > 0.25) {
+              upcomingTurnFactor =
+                (1 - Math.min(1, dist / 2.4)) * Math.min(1, cornerAngle / (Math.PI * 0.5));
+            }
+          }
+        }
+        const cornerBlend = Math.max(yawTurnFactor, upcomingTurnFactor);
+        currentBaseSpeed = THREE.MathUtils.lerp(nominalSpeed, cornerBaseSpeed, cornerBlend);
       }
-      return false;
+
+      let arrivalScale = 1;
+      if (this.waypoints.length === 0) {
+        const remainingToStop = Math.max(0, dist - threshold);
+        if (remainingToStop <= 0.5) {
+          arrivalScale = THREE.MathUtils.lerp(
+            0.6,
+            1.0,
+            THREE.MathUtils.clamp(remainingToStop / 0.5, 0, 1),
+          );
+        }
+      }
+
+      const step = Math.min(dist, currentBaseSpeed * speedMultiplier * arrivalScale * dt);
+      this.lastStepDistance += step;
+      this.group.position.addScaledVector(_deltaVec, step);
     }
 
-    const step = Math.min(dist, this.speed * speedMultiplier * delta);
-    this.lastStepDistance = step;
-    _deltaVec.normalize();
-    this.group.position.addScaledVector(_deltaVec, step);
-
-    const desiredYaw = Math.atan2(_deltaVec.x, _deltaVec.z);
-    let diff = desiredYaw - this.group.rotation.y;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    this.group.rotation.y += diff * Math.min(1, delta * 14);
-
-    return true;
+    return this.targetPos !== null;
   }
 
   protected updateLimbAnimation(
@@ -935,7 +987,8 @@ export class Unit {
     isPushingVehicle = false,
     isDrivingTruck = false,
   ): void {
-    this.animTime += delta;
+    const animDt = Math.min(Math.max(delta, 0), 0.05);
+    this.animTime += animDt;
 
     if (this.selected) {
       const pulse = 1 + Math.sin(this.animTime * 4.5) * 0.05;
@@ -948,111 +1001,161 @@ export class Unit {
 
     if (this.isOnStrike) {
       // Crossed/raised upset idle stance while on strike
-      this.pelvisGroup.position.y = 0.85;
-      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0, 10, delta);
-      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, 0, 10, delta);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0, 10, delta);
-      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.5, 10, delta);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.5, 10, delta);
-      this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.35, 10, delta);
-      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.35, 10, delta);
+      this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.85, 12, animDt);
+      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0, 10, animDt);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, 0, 10, animDt);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0, 10, animDt);
+      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.5, 10, animDt);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.5, 10, animDt);
+      this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.35, 10, animDt);
+      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.35, 10, animDt);
       return;
     }
 
     if (isDrivingTruck) {
-      this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.8, 14, delta);
-      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0.04, 12, delta);
-      this.leftLegPivot.position.y = THREE.MathUtils.damp(this.leftLegPivot.position.y, 0.72, 14, delta);
-      this.rightLegPivot.position.y = THREE.MathUtils.damp(this.rightLegPivot.position.y, 0.72, 14, delta);
-      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -1.25, 14, delta);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, -1.25, 14, delta);
-      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.82, 14, delta);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.82, 14, delta);
-      this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.1, 12, delta);
-      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.1, 12, delta);
+      this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.8, 14, animDt);
+      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0.04, 12, animDt);
+      this.leftLegPivot.position.y = THREE.MathUtils.damp(this.leftLegPivot.position.y, 0.72, 14, animDt);
+      this.rightLegPivot.position.y = THREE.MathUtils.damp(this.rightLegPivot.position.y, 0.72, 14, animDt);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -1.25, 14, animDt);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, -1.25, 14, animDt);
+      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.82, 14, animDt);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.82, 14, animDt);
+      this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.1, 12, animDt);
+      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.1, 12, animDt);
       return;
     }
 
+    const hasMoved = this.lastStepDistance > 0.0001;
     const moving =
-      this.activity === 'moving' ||
-      this.activity === 'carrying' ||
-      (this.activity === 'pushing' && this.targetPos !== null);
+      hasMoved &&
+      (this.activity === 'moving' ||
+        this.activity === 'carrying' ||
+        (this.activity === 'pushing' && this.targetPos !== null));
 
     if (this.activity !== 'resting') {
-      this.leftLegPivot.position.y = THREE.MathUtils.damp(this.leftLegPivot.position.y, 0.85, 14, delta);
-      this.rightLegPivot.position.y = THREE.MathUtils.damp(this.rightLegPivot.position.y, 0.85, 14, delta);
+      this.leftLegPivot.position.y = THREE.MathUtils.damp(this.leftLegPivot.position.y, 0.85, 14, animDt);
+      this.rightLegPivot.position.y = THREE.MathUtils.damp(this.rightLegPivot.position.y, 0.85, 14, animDt);
     }
 
     if (moving) {
-      this.walkPhase += delta * 11.5;
+      // Footstep-to-speed sync: stride phase advances strictly with horizontal distance moved
+      this.walkPhase += this.lastStepDistance * 3.2;
       const swing = Math.sin(this.walkPhase) * 0.72;
-      const bounce = Math.abs(Math.cos(this.walkPhase)) * 0.06;
+      const bounce = Math.abs(Math.cos(this.walkPhase)) * 0.055;
 
-      this.pelvisGroup.position.y = 0.85 + bounce;
+      this.pelvisGroup.position.y = THREE.MathUtils.damp(
+        this.pelvisGroup.position.y,
+        0.85 + bounce,
+        22,
+        animDt,
+      );
       this.pelvisGroup.rotation.x = THREE.MathUtils.damp(
         this.pelvisGroup.rotation.x,
         isPushingVehicle ? 0.18 : 0.08,
         12,
-        delta,
+        animDt,
       );
 
-      this.leftLegPivot.rotation.x = swing;
-      this.rightLegPivot.rotation.x = -swing;
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(
+        this.leftLegPivot.rotation.x,
+        swing,
+        24,
+        animDt,
+      );
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(
+        this.rightLegPivot.rotation.x,
+        -swing,
+        24,
+        animDt,
+      );
 
       if (isPushingVehicle) {
-        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.78, 14, delta);
-        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.78, 14, delta);
-        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.08, 12, delta);
-        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.08, 12, delta);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.78, 14, animDt);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.78, 14, animDt);
+        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.08, 12, animDt);
+        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.08, 12, animDt);
       } else if (isCarrying) {
-        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -1.05, 14, delta);
-        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -1.05, 14, delta);
-        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.25, 12, delta);
-        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.25, 12, delta);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -1.05, 14, animDt);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -1.05, 14, animDt);
+        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.25, 12, animDt);
+        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.25, 12, animDt);
       } else {
-        this.leftArmPivot.rotation.x = -swing * 0.85;
-        this.rightArmPivot.rotation.x = swing * 0.85;
-        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, 0.08, 12, delta);
-        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, -0.08, 12, delta);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(
+          this.leftArmPivot.rotation.x,
+          -swing * 0.85,
+          24,
+          animDt,
+        );
+        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(
+          this.rightArmPivot.rotation.x,
+          swing * 0.85,
+          24,
+          animDt,
+        );
+        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, 0.08, 12, animDt);
+        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, -0.08, 12, animDt);
       }
     } else if (this.activity === 'resting') {
       const relaxBreath = Math.sin(this.animTime * 1.8) * 0.025;
-      this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.48 + relaxBreath * 0.3, 12, delta);
-      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, -0.08, 10, delta);
-      this.leftLegPivot.position.y = THREE.MathUtils.damp(this.leftLegPivot.position.y, 0.48, 12, delta);
-      this.rightLegPivot.position.y = THREE.MathUtils.damp(this.rightLegPivot.position.y, 0.48, 12, delta);
-      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -1.42, 12, delta);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, -1.42, 12, delta);
-      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.42 + relaxBreath, 10, delta);
-      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.42 - relaxBreath, 10, delta);
-      this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, 0.14, 10, delta);
-      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, -0.14, 10, delta);
+      this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.48 + relaxBreath * 0.3, 12, animDt);
+      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, -0.08, 10, animDt);
+      this.leftLegPivot.position.y = THREE.MathUtils.damp(this.leftLegPivot.position.y, 0.48, 12, animDt);
+      this.rightLegPivot.position.y = THREE.MathUtils.damp(this.rightLegPivot.position.y, 0.48, 12, animDt);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -1.42, 12, animDt);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, -1.42, 12, animDt);
+      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.42 + relaxBreath, 10, animDt);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.42 - relaxBreath, 10, animDt);
+      this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, 0.14, 10, animDt);
+      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, -0.14, 10, animDt);
     } else if (this.activity === 'working') {
       const workWave = Math.sin(this.animTime * 14);
-      this.pelvisGroup.position.y = 0.82;
-      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0.58, 14, delta);
-      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -0.18, 12, delta);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0.18, 12, delta);
-      this.leftArmPivot.rotation.x = -0.75 + workWave * 0.45;
-      this.rightArmPivot.rotation.x = -0.75 - workWave * 0.45;
+      this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.82, 14, animDt);
+      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0.58, 14, animDt);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -0.18, 12, animDt);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0.18, 12, animDt);
+      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(
+        this.leftArmPivot.rotation.x,
+        -0.75 + workWave * 0.45,
+        22,
+        animDt,
+      );
+      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(
+        this.rightArmPivot.rotation.x,
+        -0.75 - workWave * 0.45,
+        22,
+        animDt,
+      );
     } else {
       const breath = Math.sin(this.animTime * 2.4) * 0.03;
-      this.pelvisGroup.position.y = 0.85 + breath * 0.4;
-      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0, 10, delta);
-      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, 0, 10, delta);
-      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0, 10, delta);
+      this.pelvisGroup.position.y = THREE.MathUtils.damp(
+        this.pelvisGroup.position.y,
+        0.85 + breath * 0.4,
+        12,
+        animDt,
+      );
+      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0, 12, animDt);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, 0, 12, animDt);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0, 12, animDt);
+
+      if (
+        Math.abs(this.leftLegPivot.rotation.x) < 0.015 &&
+        Math.abs(this.rightLegPivot.rotation.x) < 0.015
+      ) {
+        this.walkPhase = 0;
+      }
 
       if (isPushingVehicle) {
-        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.72, 10, delta);
-        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.72, 10, delta);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.72, 12, animDt);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.72, 12, animDt);
       } else if (isCarrying) {
-        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -1.05, 10, delta);
-        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -1.05, 10, delta);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -1.05, 12, animDt);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -1.05, 12, animDt);
       } else {
-        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, breath, 10, delta);
-        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -breath, 10, delta);
-        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, 0.12, 10, delta);
-        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, -0.12, 10, delta);
+        this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, breath, 12, animDt);
+        this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -breath, 12, animDt);
+        this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, 0.12, 12, animDt);
+        this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, -0.12, 12, animDt);
       }
     }
   }
