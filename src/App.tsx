@@ -57,6 +57,7 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  Utensils,
   Volume2,
   VolumeX,
   Warehouse,
@@ -83,6 +84,9 @@ import {
   BankSummary,
   BUYER_MAX_COUNT,
   BUYER_WHOLESALE_DISCOUNT,
+  CANTEEN_MEAL_COST_ACCOUNTANT,
+  CANTEEN_MEAL_COST_STANDARD,
+  CANTEEN_SERVINGS_PER_FOOD_UNIT,
   COLD_STORAGE_AUTO_SELL_THRESHOLDS,
   COLD_STORAGE_BUY_PRICE,
   COLD_STORAGE_CAPACITY,
@@ -396,7 +400,7 @@ function getPriceCatalogGroups(
           return {
             item: `Lô chăn nuôi #${index + 1}`,
             cells: [
-              `${TOTAL_LIVESTOCK_LOTS} lô · Gà/Bò: ${Object.values(PEN_UPGRADE_CONFIG).map((level) => level.maxAnimals).join('/') } con/chuồng`,
+              `Mở từ Lv.2 (+1 chuồng/Lv, max ${TOTAL_LIVESTOCK_LOTS}) · Gà/Bò: ${Object.values(PEN_UPGRADE_CONFIG).map((level) => level.maxAnimals).join('/') } con`,
               `${formatCatalogPrice(rent)}/lô/ngày`,
               `${formatCatalogPrice(buy)}/lô · xây Chuồng Gà ${formatCatalogPrice(PEN_BUILD_COST.chicken_coop)} · Chuồng Bò ${formatCatalogPrice(PEN_BUILD_COST.cow_barn)}`,
               `×${factor.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} mỗi lô thêm (+${Math.round((LIVESTOCK_LOT_PRICE_GROWTH - 1) * 100)}%)`,
@@ -411,7 +415,7 @@ function getPriceCatalogGroups(
           return {
             item: `Lô ao cá #${index + 1}`,
             cells: [
-              `Mở từ Lv.${FISH_POND_REQUIRED_LEVEL} · ${TOTAL_FISH_POND_LOTS} ao · ${Object.values(FISH_POND_UPGRADE_CONFIG).map((level) => level.maxFish).join('/')} cá/ao`,
+              `Mở từ Lv.${FISH_POND_REQUIRED_LEVEL} (+1 ao/Lv, max ${TOTAL_FISH_POND_LOTS}) · ${Object.values(FISH_POND_UPGRADE_CONFIG).map((level) => level.maxFish).join('/')} cá/ao`,
               `${formatCatalogPrice(rent)}/ao/ngày`,
               `${formatCatalogPrice(buy)}/ao · đào ao ${formatCatalogPrice(FISH_POND_DIG_COST)}`,
               `×${factor.toLocaleString('vi-VN', { maximumFractionDigits: 2 })} mỗi ao thêm (+${Math.round((AQUACULTURE_LOT_PRICE_GROWTH - 1) * 100)}%)`,
@@ -885,7 +889,9 @@ export default function App() {
     unlockedPlotCount: 4,
     maxPlotsForLevel: 4,
     unlockedLivestockLotCount: 0,
+    maxPensForLevel: 0,
     unlockedFishLotCount: 0,
+    maxPondsForLevel: 0,
     wageDebt: 0,
     isOnStrike: false,
     hasAccountant: false,
@@ -937,6 +943,12 @@ export default function App() {
       estimatedBaseValue: 0,
       estimatedDynamicValue: 0,
     },
+    canteenMode: 'CASH',
+    canteenFoodBuffer: 0,
+    unpaidMealCost: 0,
+    totalMealsServed: 0,
+    todayMealsServed: 0,
+    canteenFoodQueue: [],
   });
 
   const [hireCandidates, setHireCandidates] = useState<
@@ -1010,6 +1022,7 @@ export default function App() {
       expense: {
         wages: 0,
         kpi_bonus: 0,
+        canteen_meals: 0,
         vehicle_rent: 0,
         land_rent: 0,
         factory_rent: 0,
@@ -1027,6 +1040,8 @@ export default function App() {
     projectedFactoryRent: 0,
     projectedColdStorageRent: 0,
     wageDebt: 0,
+    totalMealsServed: 0,
+    unpaidMealCost: 0,
     transactions: [],
   });
   const [ledgerDayFilter, setLedgerDayFilter] = useState<number | 'all'>('all');
@@ -3157,11 +3172,16 @@ export default function App() {
                 },
               ];
 
+              const mealsServedCount = activeDayRecord
+                ? (activeDayRecord.mealsServed ?? 0)
+                : finance.totalMealsServed;
+
               const expenseRows: Array<{
                 key: Extract<
                   FinanceCategoryKey,
                   | 'wages'
                   | 'kpi_bonus'
+                  | 'canteen_meals'
                   | 'vehicle_rent'
                   | 'land_rent'
                   | 'factory_rent'
@@ -3185,6 +3205,12 @@ export default function App() {
                   label: 'Thưởng KPI nhân sự',
                   value: viewExpense.kpi_bonus ?? 0,
                   accent: 'text-amber-200',
+                },
+                {
+                  key: 'canteen_meals',
+                  label: `Chi phí tiền ăn nhân viên (${mealsServedCount} suất)`,
+                  value: viewExpense.canteen_meals ?? 0,
+                  accent: 'text-amber-300',
                 },
                 {
                   key: 'vehicle_rent',
@@ -3428,6 +3454,12 @@ export default function App() {
                       <span>Phí thuê xưởng chế biến/ngày:</span>
                       <span className="font-mono-num">{finance.projectedFactoryRent}V/ngày</span>
                     </div>
+                    {finance.unpaidMealCost > 0 && (
+                      <div className="flex justify-between text-amber-300 font-semibold">
+                        <span>Tiền ăn nhân viên chưa thanh toán (tự trừ khi có thu):</span>
+                        <span className="font-mono-num">{finance.unpaidMealCost}V</span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-cyan-200">
                       <span>Phí thuê Kho Lạnh Bảo Quản/ngày:</span>
                       <span className="font-mono-num">{finance.projectedColdStorageRent}V/ngày</span>
@@ -5472,6 +5504,190 @@ export default function App() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Employee Canteen Modal (Nhà Ăn Nhân Viên) */}
+      {activeShop === 'canteen' && (
+        <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[680px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-amber-400/45 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+            <div className="flex items-center gap-2 min-w-0">
+              <Utensils className="w-4 h-4 text-amber-300 shrink-0" />
+              <h2 className="text-sm font-semibold text-white truncate">
+                Nhà Ăn Nhân Viên · Bếp Ăn & Định Mức Suất Ăn
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveShop(null)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="mt-3 space-y-3 text-xs">
+            {/* Key Metrics Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10">
+                <div className="text-[11px] text-slate-400">Đơn giá mỗi suất ăn</div>
+                <div className="font-mono-num text-sm font-bold text-amber-300 mt-0.5">
+                  {resources.hasAccountant
+                    ? CANTEEN_MEAL_COST_ACCOUNTANT
+                    : CANTEEN_MEAL_COST_STANDARD}
+                  V / suất
+                </div>
+                <div className="text-[11px] text-slate-300 mt-0.5">
+                  {resources.hasAccountant
+                    ? 'Đang giảm còn 2V nhờ Kế Toán'
+                    : 'Chuẩn 3V (có Kế Toán còn 2V)'}
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10">
+                <div className="text-[11px] text-slate-400">Số suất ăn đã phục vụ</div>
+                <div className="font-mono-num text-sm font-bold text-emerald-300 mt-0.5">
+                  {resources.todayMealsServed} suất hôm nay
+                </div>
+                <div className="font-mono-num text-[11px] text-slate-300 mt-0.5">
+                  Tổng lũy kế: {resources.totalMealsServed} suất
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-[#202c24] border border-white/10">
+                <div className="text-[11px] text-slate-400">Dự trữ bếp & Công nợ</div>
+                <div className="font-mono-num text-sm font-bold text-sky-300 mt-0.5">
+                  {resources.canteenFoodBuffer} suất sẵn sàng
+                </div>
+                <div
+                  className={`font-mono-num text-[11px] mt-0.5 ${
+                    resources.unpaidMealCost > 0 ? 'text-amber-300 font-semibold' : 'text-slate-300'
+                  }`}
+                >
+                  Tiền ăn ghi nợ: {resources.unpaidMealCost}V
+                </div>
+              </div>
+            </div>
+
+            {resources.unpaidMealCost > 0 && (
+              <div className="p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-100 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="text-[11px] leading-relaxed">
+                  Đang ghi nợ <span className="font-mono-num font-bold">{resources.unpaidMealCost}V</span>{' '}
+                  tiền ăn nhân viên. Bếp ăn vẫn phục vụ bình thường để không gián đoạn sản xuất và sẽ
+                  tự động khấu trừ ngay khi trang trại có doanh thu mới.
+                </div>
+              </div>
+            )}
+
+            {/* Canteen Mode Selector */}
+            <div className="space-y-2">
+              <div className="font-semibold text-slate-200">Chọn chế độ vận hành Nhà Ăn</div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setCanteenMode('CASH')}
+                  className={`text-left p-3 rounded-lg border transition-colors cursor-pointer space-y-1.5 ${
+                    resources.canteenMode === 'CASH'
+                      ? 'bg-amber-950/55 border-amber-400/70 text-white'
+                      : 'bg-[#202c24] border-white/10 text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-amber-200">
+                      Chế độ A · Suất ăn đặt ngoài (Tiền mặt)
+                    </span>
+                    <span className="text-[11px] font-semibold whitespace-nowrap shrink-0 text-amber-300">
+                      {resources.canteenMode === 'CASH' ? 'Đang bật' : 'Chọn'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Mỗi lượt nhân viên ăn xong trừ thẳng{' '}
+                    <span className="font-mono-num font-semibold text-amber-200">
+                      {resources.hasAccountant
+                        ? CANTEEN_MEAL_COST_ACCOUNTANT
+                        : CANTEEN_MEAL_COST_STANDARD}
+                      V/suất
+                    </span>{' '}
+                    vào Sổ Thu - Chi. Khi thiếu vàng sẽ ghi nợ vào công nợ bếp ăn.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setCanteenMode('SELF_SUPPLY')}
+                  className={`text-left p-3 rounded-lg border transition-colors cursor-pointer space-y-1.5 ${
+                    resources.canteenMode === 'SELF_SUPPLY'
+                      ? 'bg-emerald-950/55 border-emerald-400/70 text-white'
+                      : 'bg-[#202c24] border-white/10 text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-emerald-200">
+                      Chế độ B · Bếp ăn tự túc (Dùng kho)
+                    </span>
+                    <span className="text-[11px] font-semibold whitespace-nowrap shrink-0 text-emerald-300">
+                      {resources.canteenMode === 'SELF_SUPPLY' ? 'Đang bật' : 'Chọn'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Tự trích <span className="font-mono-num font-semibold text-emerald-200">1</span>{' '}
+                    nông sản/thực phẩm khả dụng trong Nhà Kho để nấu thành{' '}
+                    <span className="font-mono-num font-semibold text-emerald-200">
+                      {CANTEEN_SERVINGS_PER_FOOD_UNIT} suất ăn
+                    </span>{' '}
+                    (0V). Nếu kho hết hàng dư, tự động chuyển sang trả tiền mặt cho lượt đó.
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            {/* Priority Food Queue Table */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-white/10 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-200">
+                  Thứ tự ưu tiên nguyên liệu Bếp tự túc (Bảo vệ hàng giữ chỗ bán sỉ)
+                </span>
+                <span className="font-mono-num text-[11px] text-slate-400">
+                  1 đơn vị = {CANTEEN_SERVINGS_PER_FOOD_UNIT} suất
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead>
+                    <tr className="text-slate-400 border-b border-white/10">
+                      <th className="py-1.5 font-medium">Ưu tiên</th>
+                      <th className="py-1.5 font-medium">Thực phẩm trong Nhà Kho</th>
+                      <th className="py-1.5 font-medium text-right">Tổng tồn</th>
+                      <th className="py-1.5 font-medium text-right">Giữ đơn sỉ</th>
+                      <th className="py-1.5 font-medium text-right">Khả dụng cho bếp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {resources.canteenFoodQueue.map((item, idx) => (
+                      <tr key={item.key} className="hover:bg-white/[0.03]">
+                        <td className="py-1.5 font-mono-num text-slate-400">#{idx + 1}</td>
+                        <td className="py-1.5 font-medium text-slate-200">{item.label}</td>
+                        <td className="py-1.5 font-mono-num text-right text-slate-300">
+                          {item.totalStock}
+                        </td>
+                        <td className="py-1.5 font-mono-num text-right text-amber-300">
+                          {item.reservedStock}
+                        </td>
+                        <td
+                          className={`py-1.5 font-mono-num text-right font-semibold ${
+                            item.availableStock > 0 ? 'text-emerald-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {item.availableStock}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -7829,7 +8045,7 @@ export default function App() {
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              Chăn nuôi ({resources.unlockedLivestockLotCount}/{livestockLotsList.length})
+              Chăn nuôi ({resources.unlockedLivestockLotCount}/{resources.maxPensForLevel})
             </button>
             <button
               type="button"
@@ -7846,7 +8062,7 @@ export default function App() {
               {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
                 <Lock className="w-3 h-3 text-amber-300 shrink-0" />
               )}
-              <span>Ao Cá ({resources.unlockedFishLotCount}/{fishPondsList.length})</span>
+              <span>Ao Cá ({resources.unlockedFishLotCount}/{resources.maxPondsForLevel})</span>
             </button>
           </div>
 
@@ -7974,14 +8190,37 @@ export default function App() {
               </>
             )}
 
-            {landModalTab === 'livestock' && (
+            {landModalTab === 'livestock' && (() => {
+              const maxPens = resources.maxPensForLevel;
+              const unlockedPens = resources.unlockedLivestockLotCount;
+              const nextPenOrder = Math.max(maxPens, unlockedPens) + 1;
+              const nextPenLevel = Math.min(MAX_FARM_LEVEL, nextPenOrder + 1);
+              const penCapReached = resources.farmLevel < 2 || unlockedPens >= maxPens;
+              const penProgressHint =
+                resources.farmLevel < 2
+                  ? 'Đạt Level 2 để mở chuồng thứ 1'
+                  : nextPenOrder <= TOTAL_LIVESTOCK_LOTS
+                    ? `Đạt Level ${nextPenLevel} để mở chuồng thứ ${nextPenOrder}`
+                    : 'Đã mở tối đa 10/10 chuồng';
+
+              return (
               <>
-                <div className="p-2.5 rounded-lg bg-[#251f15] border border-amber-400/30 text-slate-300 leading-relaxed text-[11px]">
-                  Khu phía Tây có <strong className="text-amber-300">10 Lô Chăn Nuôi</strong>.
-                  Giá gốc lô đầu là thuê {LIVESTOCK_LOT_RENT_DAILY}V/ngày hoặc mua{' '}
-                  {LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V; mỗi lô đã thuê/mua làm giá lô
-                  kế tiếp tăng 15%. Sau đó chọn xây <strong>Chuồng Gà (150V · Lv.2+)</strong> hoặc{' '}
-                  <strong>Chuồng Bò (300V · Lv.3+)</strong> và nâng cấp tối đa Cấp 4 (20 con).
+                <div className="p-2.5 rounded-lg bg-[#251f15] border border-amber-400/30 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-amber-300">
+                      Chuồng nuôi đã mở: <span className="font-mono-num text-white">{unlockedPens} / {maxPens}</span>
+                    </span>
+                    <span className="text-[10px] font-semibold text-amber-200/90 text-right">
+                      {penProgressHint}
+                    </span>
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">
+                    Mở khóa từ <strong>Lv.2 (1 chuồng)</strong>, mỗi <strong>+1 Level</strong> mở thêm{' '}
+                    <strong className="text-amber-300">+1 chuồng</strong> (tối đa 10 chuồng ở Lv.11).
+                    Giá gốc lô đầu: thuê {LIVESTOCK_LOT_RENT_DAILY}V/ngày hoặc mua{' '}
+                    {LIVESTOCK_LOT_BUY_PRICE.toLocaleString('vi-VN')}V (+15% mỗi lô thêm). Chọn xây{' '}
+                    <strong>Chuồng Gà (150V · Lv.2+)</strong> hoặc <strong>Chuồng Bò (300V · Lv.3+)</strong>.
+                  </p>
                 </div>
 
                 <div className="space-y-2 max-h-[54vh] overflow-y-auto pr-1">
@@ -8028,7 +8267,11 @@ export default function App() {
                               ? 'Sở hữu'
                               : lot.status === 'rented'
                                 ? `Thuê ${getLotRentFee(lot.currentRentDaily)}V/ng`
-                                : 'Chưa mở'}
+                                : penCapReached
+                                  ? resources.farmLevel < 2
+                                    ? 'Mở ở Lv.2'
+                                    : `Đạt hạn mức Lv.${resources.farmLevel}`
+                                  : 'Chưa mở'}
                           </span>
                         </div>
 
@@ -8037,18 +8280,22 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => engineRef.current?.rentLivestockLot(lot.id)}
-                              disabled={resources.gold < getLotRentFee(lot.currentRentDaily)}
-                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              disabled={penCapReached || resources.gold < getLotRentFee(lot.currentRentDaily)}
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                             >
-                              Thuê ({getLotRentFee(lot.currentRentDaily)}V/ng)
+                              {penCapReached
+                                ? `Cần Lv.${nextPenLevel}`
+                                : `Thuê (${getLotRentFee(lot.currentRentDaily)}V/ng)`}
                             </button>
                             <button
                               type="button"
                               onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
-                              disabled={resources.gold < lot.currentBuyPrice}
-                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              disabled={penCapReached || resources.gold < lot.currentBuyPrice}
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                             >
-                              Mua ({lot.currentBuyPrice.toLocaleString('vi-VN')}V)
+                              {penCapReached
+                                ? `Cần Lv.${nextPenLevel}`
+                                : `Mua (${lot.currentBuyPrice.toLocaleString('vi-VN')}V)`}
                             </button>
                           </div>
                         )}
@@ -8184,28 +8431,53 @@ export default function App() {
                   })}
                 </div>
               </>
-            )}
+              );
+            })()}
 
-            {landModalTab === 'fish' && (
+            {landModalTab === 'fish' && (() => {
+              const maxPonds = resources.maxPondsForLevel;
+              const unlockedPonds = resources.unlockedFishLotCount;
+              const nextPondOrder = Math.max(maxPonds, unlockedPonds) + 1;
+              const nextPondLevel = Math.min(
+                MAX_FARM_LEVEL,
+                nextPondOrder + FISH_POND_REQUIRED_LEVEL - 1,
+              );
+              const pondCapReached =
+                resources.farmLevel < FISH_POND_REQUIRED_LEVEL || unlockedPonds >= maxPonds;
+              const pondProgressHint =
+                resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                  ? `Đạt Level ${FISH_POND_REQUIRED_LEVEL} để mở ao thứ 1`
+                  : nextPondOrder <= TOTAL_FISH_POND_LOTS
+                    ? `Đạt Level ${nextPondLevel} để mở ao thứ ${nextPondOrder}`
+                    : 'Đã mở tối đa 10/10 ao cá';
+
+              return (
               <>
-                {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
-                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/45 text-amber-200">
-                    <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
-                    <div>
-                      <div className="font-semibold">
-                        10 Lô Đào Ao Nuôi Cá phía Nam mở khóa từ Trang trại Lv.{FISH_POND_REQUIRED_LEVEL}
-                      </div>
-                      <div className="text-[11px] text-amber-100/80 mt-0.5">
-                        Hiện tại: Lv.{resources.farmLevel}. Nuôi Cá Tra & Cá Chép cho ăn bằng Cám,
-                        nâng cấp ao tới Lv.5 (30 con) và xuất theo đường thủy bằng Tàu Chở Cá (+12 EXP/con)!
-                      </div>
-                    </div>
+                <div className="p-2.5 rounded-lg bg-[#142329] border border-cyan-400/35 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-cyan-300 flex items-center gap-1.5">
+                      {resources.farmLevel < FISH_POND_REQUIRED_LEVEL && (
+                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      )}
+                      <span>
+                        Ao cá đã mở: <span className="font-mono-num text-white">{unlockedPonds} / {maxPonds}</span>
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-semibold text-cyan-200/90 text-right">
+                      {pondProgressHint}
+                    </span>
                   </div>
-                )}
+                  <p className="text-slate-300 leading-relaxed">
+                    Mở khóa từ <strong>Lv.{FISH_POND_REQUIRED_LEVEL} (1 ao)</strong>, mỗi{' '}
+                    <strong>+1 Level</strong> mở thêm <strong className="text-cyan-300">+1 ao cá</strong>{' '}
+                    (tối đa 10 ao ở Lv.15). Nâng cấp ao tối đa Lv.5 (30 con) và xuất đường thủy bằng Tàu Chở Cá!
+                  </p>
+                </div>
 
                 <div className="space-y-2.5 max-h-[54vh] overflow-y-auto pr-1">
                   {fishPondsList.map((pond) => {
                     const isFocused = pond.id === focusedFishPondId;
+                    const lotLockedByCap = pond.progressionLocked || pondCapReached;
                     return (
                       <div
                         key={pond.id}
@@ -8236,7 +8508,11 @@ export default function App() {
                               ? 'Sở hữu'
                               : pond.status === 'rented'
                                 ? `Thuê ${getLotRentFee(pond.currentRentDaily)}V/ng`
-                                : 'Chưa mở'}
+                                : lotLockedByCap
+                                  ? resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                                    ? `Mở ở Lv.${FISH_POND_REQUIRED_LEVEL}`
+                                    : `Đạt hạn mức Lv.${resources.farmLevel}`
+                                  : 'Chưa mở'}
                           </span>
                         </div>
 
@@ -8246,22 +8522,24 @@ export default function App() {
                               type="button"
                               onClick={() => engineRef.current?.rentFishPondLot(pond.id)}
                               disabled={
-                                pond.progressionLocked ||
+                                lotLockedByCap ||
                                 resources.gold < getLotRentFee(pond.currentRentDaily)
                               }
-                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                             >
-                              Thuê ({getLotRentFee(pond.currentRentDaily)}V/ng)
+                              {lotLockedByCap
+                                ? `Cần Lv.${nextPondLevel}`
+                                : `Thuê (${getLotRentFee(pond.currentRentDaily)}V/ng)`}
                             </button>
                             <button
                               type="button"
                               onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
-                              disabled={
-                                pond.progressionLocked || resources.gold < pond.currentBuyPrice
-                              }
-                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                              disabled={lotLockedByCap || resources.gold < pond.currentBuyPrice}
+                              className="px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                             >
-                              Mua ({pond.currentBuyPrice.toLocaleString('vi-VN')}V)
+                              {lotLockedByCap
+                                ? `Cần Lv.${nextPondLevel}`
+                                : `Mua (${pond.currentBuyPrice.toLocaleString('vi-VN')}V)`}
                             </button>
                           </div>
                         )}
@@ -8316,7 +8594,8 @@ export default function App() {
                   })}
                 </div>
               </>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}
@@ -8347,9 +8626,27 @@ export default function App() {
             const builtPen = lot.penId
               ? inspector.pens.find((p) => p.id === lot.penId) ?? null
               : null;
+            const maxPens = resources.maxPensForLevel;
+            const unlockedPens = resources.unlockedLivestockLotCount;
+            const nextPenOrder = Math.max(maxPens, unlockedPens) + 1;
+            const nextPenLevel = Math.min(MAX_FARM_LEVEL, nextPenOrder + 1);
+            const penCapReached = resources.farmLevel < 2 || unlockedPens >= maxPens;
 
             return (
               <div className="mt-3 space-y-3 text-xs">
+                <div className="px-2.5 py-1.5 rounded-lg bg-[#251f15] border border-amber-400/30 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-amber-300">
+                    Chuồng nuôi đã mở: <span className="font-mono-num text-white">{unlockedPens} / {maxPens}</span>
+                  </span>
+                  <span className="text-[10px] text-amber-200/90">
+                    {resources.farmLevel < 2
+                      ? 'Đạt Level 2 để mở chuồng thứ 1'
+                      : nextPenOrder <= TOTAL_LIVESTOCK_LOTS
+                        ? `Đạt Level ${nextPenLevel} mở chuồng #${nextPenOrder}`
+                        : 'Đã tối đa 10/10 chuồng'}
+                  </span>
+                </div>
+
                 <div className="flex flex-wrap gap-1">
                   {livestockLotsList.map((item, idx) => (
                     <button
@@ -8375,7 +8672,9 @@ export default function App() {
                         ? 'Sở hữu vĩnh viễn'
                         : lot.status === 'rented'
                           ? `Đang thuê (${getLotRentFee(lot.currentRentDaily)}V/ng)`
-                          : 'Chưa mở khóa'}
+                          : penCapReached
+                            ? `Cần Level ${nextPenLevel}`
+                            : 'Chưa mở khóa'}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-300">
@@ -8390,18 +8689,22 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => engineRef.current?.rentLivestockLot(lot.id)}
-                      disabled={resources.gold < getLotRentFee(lot.currentRentDaily)}
-                      className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      disabled={penCapReached || resources.gold < getLotRentFee(lot.currentRentDaily)}
+                      className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                     >
-                      Thuê lô ({getLotRentFee(lot.currentRentDaily)}V/ngày)
+                      {penCapReached
+                        ? `🔒 Cần Level ${nextPenLevel}`
+                        : `Thuê lô (${getLotRentFee(lot.currentRentDaily)}V/ngày)`}
                     </button>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.buyLivestockLot(lot.id)}
-                      disabled={resources.gold < lot.currentBuyPrice}
-                      className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      disabled={penCapReached || resources.gold < lot.currentBuyPrice}
+                      className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                     >
-                      Mua đứt ({lot.currentBuyPrice.toLocaleString('vi-VN')}V)
+                      {penCapReached
+                        ? `🔒 Cần Level ${nextPenLevel}`
+                        : `Mua đứt (${lot.currentBuyPrice.toLocaleString('vi-VN')}V)`}
                     </button>
                   </div>
                 )}
@@ -8572,9 +8875,33 @@ export default function App() {
             const pond =
               fishPondsList.find((p) => p.id === focusedFishPondId) ?? fishPondsList[0] ?? null;
             if (!pond) return null;
+            const maxPonds = resources.maxPondsForLevel;
+            const unlockedPonds = resources.unlockedFishLotCount;
+            const nextPondOrder = Math.max(maxPonds, unlockedPonds) + 1;
+            const nextPondLevel = Math.min(
+              MAX_FARM_LEVEL,
+              nextPondOrder + FISH_POND_REQUIRED_LEVEL - 1,
+            );
+            const pondCapReached =
+              pond.progressionLocked ||
+              resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
+              unlockedPonds >= maxPonds;
 
             return (
               <div className="mt-3 space-y-3 text-xs">
+                <div className="px-2.5 py-1.5 rounded-lg bg-[#142329] border border-cyan-400/30 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-cyan-300">
+                    Ao cá đã mở: <span className="font-mono-num text-white">{unlockedPonds} / {maxPonds}</span>
+                  </span>
+                  <span className="text-[10px] text-cyan-200/90">
+                    {resources.farmLevel < FISH_POND_REQUIRED_LEVEL
+                      ? `Đạt Level ${FISH_POND_REQUIRED_LEVEL} mở ao thứ 1`
+                      : nextPondOrder <= TOTAL_FISH_POND_LOTS
+                        ? `Đạt Level ${nextPondLevel} mở ao thứ ${nextPondOrder}`
+                        : 'Đã tối đa 10/10 ao cá'}
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-5 gap-1.5">
                   {fishPondsList.map((item, idx) => (
                     <button
@@ -8824,22 +9151,24 @@ export default function App() {
                       type="button"
                       onClick={() => engineRef.current?.rentFishPondLot(pond.id)}
                       disabled={
-                        pond.progressionLocked ||
+                        pondCapReached ||
                         resources.gold < getLotRentFee(pond.currentRentDaily)
                       }
-                      className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                     >
-                      Thuê lô ({getLotRentFee(pond.currentRentDaily)}V/ngày)
+                      {pondCapReached
+                        ? `🔒 Cần Level ${nextPondLevel}`
+                        : `Thuê lô (${getLotRentFee(pond.currentRentDaily)}V/ngày)`}
                     </button>
                     <button
                       type="button"
                       onClick={() => engineRef.current?.buyFishPondLot(pond.id)}
-                      disabled={
-                        pond.progressionLocked || resources.gold < pond.currentBuyPrice
-                      }
-                      className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                      disabled={pondCapReached || resources.gold < pond.currentBuyPrice}
+                      className="px-3 py-2 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer disabled:cursor-not-allowed"
                     >
-                      Mua đứt ({pond.currentBuyPrice.toLocaleString('vi-VN')}V)
+                      {pondCapReached
+                        ? `🔒 Cần Level ${nextPondLevel}`
+                        : `Mua đứt (${pond.currentBuyPrice.toLocaleString('vi-VN')}V)`}
                     </button>
                   </div>
                 )}
@@ -12096,6 +12425,31 @@ export default function App() {
                 ({resources.coldStorage.used})
               </span>
             ) : null}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeShop === 'canteen') {
+                setActiveShop(null);
+              } else {
+                openShopModal('canteen');
+                engineRef.current?.focusCanteen();
+              }
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              resources.unpaidMealCost > 0
+                ? 'bg-amber-900/75 hover:bg-amber-800/80 text-amber-100 border-amber-400/50'
+                : activeShop === 'canteen'
+                  ? 'bg-amber-700/80 border-amber-400/60 text-white'
+                  : 'bg-white/5 hover:bg-white/15 text-slate-100 border-white/10'
+            }`}
+            title="Mở Nhà Ăn Nhân Viên (Quản lý suất ăn & Bếp ăn tự túc)"
+          >
+            <Utensils className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>
+              Nhà Ăn{resources.unpaidMealCost > 0 ? ` (${resources.unpaidMealCost}V nợ)` : ''}
+            </span>
           </button>
 
           <button

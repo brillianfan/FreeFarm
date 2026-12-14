@@ -83,6 +83,7 @@ export class Boss extends Unit {
     const targetLabels: Record<string, string> = {
       market: 'Đang đi ra Khu Chợ Quê',
       barn: 'Đang đi tới Nhà Kho Đỏ',
+      canteen: 'Đang đi tới Nhà Ăn Nhân Viên',
       office: 'Đang đi tới Văn Phòng Điều Hành',
       labor_center: 'Đang đi tới Trung tâm Cung ứng Lao động',
       agri_center: 'Đang đi tới Trung tâm Dịch vụ Nông nghiệp',
@@ -105,6 +106,7 @@ export class Boss extends Unit {
       if (
         building.type === 'market' ||
         building.type === 'barn' ||
+        building.type === 'canteen' ||
         building.type === 'office' ||
         building.type === 'labor_center' ||
         building.type === 'agri_center' ||

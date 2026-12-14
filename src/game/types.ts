@@ -868,6 +868,16 @@ export function getMaxFarmPlotsForLevel(level: number): number {
   return MAX_PLOTS_EXTENSION_BONUS[lv] ?? TOTAL_PLOT_SLOTS;
 }
 
+export function getMaxUnlockedPensForLevel(level: number): number {
+  const lv = Math.max(1, Math.min(MAX_FARM_LEVEL, Math.floor(level)));
+  return Math.min(TOTAL_LIVESTOCK_LOTS, Math.max(0, lv - 1));
+}
+
+export function getMaxUnlockedPondsForLevel(level: number): number {
+  const lv = Math.max(1, Math.min(MAX_FARM_LEVEL, Math.floor(level)));
+  return Math.min(TOTAL_FISH_POND_LOTS, Math.max(0, lv - (FISH_POND_REQUIRED_LEVEL - 1)));
+}
+
 export function getVipLevelBonusRate(level: number): number {
   const lv = Math.max(1, Math.min(MAX_FARM_LEVEL, Math.floor(level)));
   return lv > 17 ? Number(((lv - 17) * 0.02).toFixed(2)) : 0;
@@ -903,22 +913,22 @@ export const FARM_LEVEL_TITLES: Record<number, string> = {
 
 export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   1: 'Tối đa 4 ô đất trồng, Chợ Quê, Nhà Kho, Nông dân, Kế toán, Ngân Hàng & Chi Cục Thuế',
-  2: 'Tối đa 5 ô đất (+1 ô), mở khóa Cà rốt, Chuồng Gà & Quản lý trang trại',
-  3: 'Tối đa 6 ô đất (+1 ô), mở khóa Cà chua, Chuồng Bò, Thú y & Nhân viên bán lẻ',
-  4: 'Tối đa 7 ô đất (+1 ô), mở khóa Khu Chế Biến, Công nhân xưởng, Khuân vác, Tài xế, Vận tải, Nhân viên bán sỉ, Thu mua & Siêu Thị',
-  5: 'Tối đa 8 ô đất (+1 ô), mở khóa Khoai tây',
-  6: 'Tối đa 9 ô đất (+1 ô), mở khóa 10 Lô Ao Cá, Tàu Chở Cá, Nhà Máy Thủy Sản & Quản Lý Vùng Nuôi Cá',
-  7: 'Tối đa 10 ô đất (+1 ô), nâng quy mô cánh đồng nông sản',
-  8: 'Tối đa 11 ô đất (+1 ô), mở khóa Kho Lạnh Bảo Quản (200 sức chứa)',
-  9: 'Tối đa 12 ô đất (+1 ô), tiệm cận quy hoạch trang trại tối đa',
-  10: 'Tối đa 13 ô đất (+1 ô), mở rộng quy hoạch nông trại',
-  11: 'Tối đa 14 ô đất (+1 ô), mở rộng quy hoạch nông trại',
-  12: 'Tối đa 15 ô đất (+1 ô), mở rộng quy hoạch nông trại',
-  13: 'Tối đa 16 ô đất (+1 ô), mở rộng quy hoạch nông trại',
-  14: 'Tối đa 17 ô đất (+1 ô), mở rộng quy hoạch nông trại',
-  15: 'Tối đa 18 ô đất (+1 ô), mở rộng quy hoạch nông trại',
+  2: 'Tối đa 5 ô đất (+1 ô), mở khóa Cà rốt, 1 Chuồng Nuôi (Chuồng Gà) & Quản lý trang trại',
+  3: 'Tối đa 6 ô đất (+1 ô), tối đa 2 Chuồng Nuôi (+1 chuồng), mở khóa Cà chua, Chuồng Bò, Thú y & Bán lẻ',
+  4: 'Tối đa 7 ô đất (+1 ô), tối đa 3 Chuồng Nuôi (+1 chuồng), Khu Chế Biến, Thu mua, Vận tải & Siêu Thị',
+  5: 'Tối đa 8 ô đất (+1 ô), tối đa 4 Chuồng Nuôi (+1 chuồng) & mở khóa Khoai tây',
+  6: 'Tối đa 9 ô đất (+1 ô), tối đa 5 Chuồng Nuôi (+1 chuồng), mở khóa Ao Cá đầu tiên (1 ao), Tàu Chở Cá, Nhà Máy & Quản Lý Ao',
+  7: 'Tối đa 10 ô đất (+1 ô), tối đa 6 Chuồng Nuôi (+1 chuồng) & tối đa 2 Ao Cá (+1 ao)',
+  8: 'Tối đa 11 ô đất (+1 ô), tối đa 7 Chuồng Nuôi (+1 chuồng), tối đa 3 Ao Cá (+1 ao) & Kho Lạnh (200)',
+  9: 'Tối đa 12 ô đất (+1 ô), tối đa 8 Chuồng Nuôi (+1 chuồng) & tối đa 4 Ao Cá (+1 ao)',
+  10: 'Tối đa 13 ô đất (+1 ô), tối đa 9 Chuồng Nuôi (+1 chuồng) & tối đa 5 Ao Cá (+1 ao)',
+  11: 'Tối đa 14 ô đất (+1 ô), đạt tối đa 10/10 Chuồng Nuôi (+1 chuồng) & tối đa 6 Ao Cá (+1 ao)',
+  12: 'Tối đa 15 ô đất (+1 ô) & tối đa 7 Ao Cá (+1 ao)',
+  13: 'Tối đa 16 ô đất (+1 ô) & tối đa 8 Ao Cá (+1 ao)',
+  14: 'Tối đa 17 ô đất (+1 ô) & tối đa 9 Ao Cá (+1 ao)',
+  15: 'Tối đa 18 ô đất (+1 ô) & đạt tối đa 10/10 Ao Cá (+1 ao)',
   16: 'Tối đa 19 ô đất (+1 ô), mở rộng quy hoạch nông trại',
-  17: 'Tối đa 20 ô đất, 10 lô chăn nuôi và 10 ao cá',
+  17: 'Tối đa 20 ô đất (+1 ô), hoàn thiện vùng sản xuất chính',
   18: 'Tối đa 21 ô đất (+1 ô) · +2% thưởng hợp đồng VIP',
   19: 'Tối đa 22 ô đất (+1 ô) · +4% thưởng hợp đồng VIP',
   20: 'Tối đa 24 ô đất (+2 ô) · +6% thưởng hợp đồng VIP',
@@ -926,7 +936,7 @@ export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   22: 'Tối đa 26 ô đất (+1 ô) · +10% thưởng hợp đồng VIP',
   23: 'Tối đa 27 ô đất (+1 ô) · +12% thưởng hợp đồng VIP',
   24: 'Tối đa 28 ô đất (+1 ô) · +14% thưởng hợp đồng VIP',
-  25: 'Cấp tối đa: 30 ô đất trồng (+2 ô), 10 ao cá Lv.5 & +16% thưởng hợp đồng VIP!',
+  25: 'Cấp tối đa: 30 ô đất trồng (+2 ô), 10 chuồng nuôi, 10 ao cá & +16% thưởng hợp đồng VIP!',
 };
 
 export const BARN_EXP_VALUES = {
@@ -983,6 +993,7 @@ export type FinanceIncomeCategory = 'market_retail' | 'supermarket_wholesale' | 
 export type FinanceExpenseCategory =
   | 'wages'
   | 'kpi_bonus'
+  | 'canteen_meals'
   | 'vehicle_rent'
   | 'land_rent'
   | 'factory_rent'
@@ -1002,6 +1013,7 @@ export interface DailyLedgerRecord {
   totalRevenue: number;
   totalExpenses: number;
   netProfit: number;
+  mealsServed?: number;
   income: Record<FinanceIncomeCategory, number>;
   expense: Record<FinanceExpenseCategory, number>;
 }
@@ -1054,7 +1066,22 @@ export interface FinanceSummary {
   projectedFactoryRent: number;
   projectedColdStorageRent: number;
   wageDebt: number;
+  totalMealsServed: number;
+  unpaidMealCost: number;
   transactions: FinanceEntry[];
+}
+
+export type CanteenSupplyMode = 'CASH' | 'SELF_SUPPLY';
+export const CANTEEN_MEAL_COST_STANDARD = 3;
+export const CANTEEN_MEAL_COST_ACCOUNTANT = 2;
+export const CANTEEN_SERVINGS_PER_FOOD_UNIT = 2;
+
+export interface CanteenFoodQueueItem {
+  key: MarketSellItemKey;
+  label: string;
+  totalStock: number;
+  reservedStock: number;
+  availableStock: number;
 }
 
 export const COLD_STORAGE_REQUIRED_LEVEL = 8;
@@ -1327,7 +1354,9 @@ export interface GameResources {
   unlockedPlotCount: number;
   maxPlotsForLevel: number;
   unlockedLivestockLotCount: number;
+  maxPensForLevel: number;
   unlockedFishLotCount: number;
+  maxPondsForLevel: number;
   wageDebt: number;
   isOnStrike: boolean;
   hasAccountant: boolean;
@@ -1364,6 +1393,12 @@ export interface GameResources {
   marketMultipliers: Partial<Record<MarketSellItemKey, number>>;
   marketPrices: MarketPriceSnapshotItem[];
   coldStorage: ColdStorageSummary;
+  canteenMode: CanteenSupplyMode;
+  canteenFoodBuffer: number;
+  unpaidMealCost: number;
+  totalMealsServed: number;
+  todayMealsServed: number;
+  canteenFoodQueue: CanteenFoodQueueItem[];
 }
 
 export type FloatingTextTone = 'gold' | 'seed' | 'rice' | 'corn' | 'farmer' | 'water' | 'warn';
@@ -1834,6 +1869,10 @@ export interface SavedGameState {
   reserveLimits?: Partial<ReserveLimits>;
   allocationConfig?: Partial<InventoryAllocationConfig>;
   autoCloseB2BContracts?: boolean;
+  canteenMode?: CanteenSupplyMode;
+  canteenFoodBuffer?: number;
+  unpaidMealCost?: number;
+  totalMealsServed?: number;
   hireCandidates?: Partial<Record<'farmer' | 'worker', UnitCandidateOffer>>;
   gold: number;
   wheatSeeds: number;
@@ -1911,6 +1950,7 @@ export interface SavedGameState {
 export type ServiceModalType =
   | 'barn'
   | 'cold_storage'
+  | 'canteen'
   | 'market'
   | 'labor_center'
   | 'agri_center'

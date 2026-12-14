@@ -3570,6 +3570,7 @@ export class Farmer extends Unit {
   private finishCanteenMeal(world: WorldBridge): void {
     this.canteenTimer = 0;
     this.canteenElapsedTimer = 0;
+    world.completeCanteenMeal(this);
     world.getCanteen().releaseCanteenSeat(this.id);
 
     const walkablePoint = this.navGrid?.getNearestWalkablePoint(this.group.position);
@@ -6048,7 +6049,14 @@ export class Farmer extends Unit {
         const pts = world.getFishManagerPatrolPoints();
         const diseasedPond = Array.from({ length: TOTAL_FISH_POND_LOTS }, (_, index) =>
           world.findFishPondById(`fish-lot-${index + 1}`),
-        ).find((pond) => pond?.hasDisease);
+        ).find(
+          (pond) =>
+            pond &&
+            pond.status !== 'locked' &&
+            pond.isDug &&
+            !pond.progressionLocked &&
+            pond.hasDisease,
+        );
         if (diseasedPond) {
           this.commandFishManagerTreatPond(diseasedPond, world);
           return;
@@ -6056,7 +6064,14 @@ export class Farmer extends Unit {
         // Check all dug ponds that are clean and ready to stock
         for (let i = 1; i <= TOTAL_FISH_POND_LOTS; i++) {
           const pond = world.findFishPondById(`fish-lot-${i}`);
-          if (!pond || pond.pondStage !== 'ready_to_stock' || this.hasFishManagerTaskForPond(pond.id)) {
+          if (
+            !pond ||
+            pond.status === 'locked' ||
+            !pond.isDug ||
+            pond.progressionLocked ||
+            pond.pondStage !== 'ready_to_stock' ||
+            this.hasFishManagerTaskForPond(pond.id)
+          ) {
             continue;
           }
           const evalRes = world.evaluateFishPondForManager(pond, this);

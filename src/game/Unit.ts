@@ -1234,6 +1234,7 @@ export interface WorldBridge {
   getBarn(): Building;
   getOffice(): Building;
   getCanteen(): Building;
+  completeCanteenMeal(farmer: import('./Farmer').Farmer): void;
   getFishWarehouse(): Building;
   getMarket(): Building;
   getLaborCenter(): Building;
