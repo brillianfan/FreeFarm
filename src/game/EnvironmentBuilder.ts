@@ -135,13 +135,15 @@ export class EnvironmentBuilder {
     // Aquaculture Warehouse & Fish Rest Area south walkways
     addRoadStrip(8.4, 34.6, 2.2, 15.8, 0.026);
     addRoadStrip(6.4, FARM_ZONE_BUILDINGS.fishRestArea.z + 2.6, 4.8, 2.2, 0.026);
-    // Walkways connecting Office & Canteen to main dirt roads
+    // Walkways connecting Office, Research Lab & Canteen to main dirt roads
     addRoadStrip(FARM_ZONE_BUILDINGS.office.x, 7.6, 3.0, 2.8, 0.025);
+    addRoadStrip(FARM_ZONE_BUILDINGS.researchLab.x, 9.4, 3.0, 6.2, 0.025);
     addRoadStrip(31.6, 10.6, 9.6, 2.4, 0.025);
     navGrid?.markWalkableRect(37.0, 26.8, 70.0, 3.2);
     navGrid?.markWalkableRect(8.4, 34.6, 2.4, 16.0);
     navGrid?.markWalkableRect(6.4, FARM_ZONE_BUILDINGS.fishRestArea.z + 2.6, 5.2, 2.4);
     navGrid?.markWalkableRect(FARM_ZONE_BUILDINGS.office.x, 7.6, 3.2, 3.2);
+    navGrid?.markWalkableRect(FARM_ZONE_BUILDINGS.researchLab.x, 9.4, 3.4, 6.8);
     navGrid?.markWalkableRect(31.6, 10.6, 9.8, 2.6);
     // Paved dirt walkway connecting Canteen (x=35.2, z=15.2) directly East to Truck Parking Lot (x=55, z=15.2)
     addRoadStrip(46.0, 15.1, 18.4, 2.2, 0.025);
@@ -1502,5 +1504,68 @@ export class EnvironmentBuilder {
       const dz = Math.max(0, Math.abs(plotZ - z) - depth / 2);
       return dx * dx + dz * dz < keepOutRadius * keepOutRadius;
     });
+  }
+
+  public static buildFarmSprinklers(scene: THREE.Scene): {
+    group: THREE.Group;
+    heads: THREE.Group[];
+  } {
+    const group = new THREE.Group();
+    group.visible = false;
+    const heads: THREE.Group[] = [];
+
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.65 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.75 });
+    const waterMistMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+
+    const aisleXs = [-13.6, -6.25, 1.15, 4.85];
+    const aisleZs = [5.05, 12.45, 19.85];
+
+    aisleXs.forEach((sx, xi) => {
+      aisleZs.forEach((sz, zi) => {
+        const unit = new THREE.Group();
+        unit.position.set(sx, 0, sz);
+
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.08, 8), steelMat);
+        base.position.y = 0.04;
+        base.castShadow = true;
+
+        const riser = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.52, 8), steelMat);
+        riser.position.y = 0.3;
+        riser.castShadow = true;
+
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 8), brassMat);
+        collar.position.y = 0.54;
+
+        const head = new THREE.Group();
+        head.position.y = 0.6;
+        head.rotation.y = (xi * 0.7 + zi * 1.1) % (Math.PI * 2);
+
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.035, 0.035), brassMat);
+        head.add(arm);
+
+        [-0.19, 0.19].forEach((endX) => {
+          const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.05, 6), brassMat);
+          nozzle.position.set(endX, 0.02, 0);
+          head.add(nozzle);
+
+          const sprayTip = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 5), waterMistMat);
+          sprayTip.position.set(endX * 1.35, 0.07, 0);
+          head.add(sprayTip);
+        });
+
+        unit.add(base, riser, collar, head);
+        group.add(unit);
+        heads.push(head);
+      });
+    });
+
+    scene.add(group);
+    return { group, heads };
   }
 }

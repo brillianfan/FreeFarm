@@ -97,7 +97,8 @@ export type BuildingType =
   | 'residential_area'
   | 'fine_dining'
   | 'grand_hotel'
-  | 'seafood_plant';
+  | 'seafood_plant'
+  | 'research_lab';
 export type PlotState = 'UNPLOWED' | 'PLOWED' | 'growing' | 'ripe';
 export type VehicleType = 'wheelbarrow' | 'tiller' | 'tractor' | 'motorbike' | 'truck';
 export const MAX_MOTORBIKES = 6;
@@ -929,7 +930,7 @@ export const FARM_LEVEL_UNLOCKS: Record<number, string> = {
   2: 'Tối đa 5 ô đất (+1 ô), mở khóa Cà rốt, 1 Chuồng Nuôi (Chuồng Gà) & Quản lý trang trại',
   3: 'Tối đa 6 ô đất (+1 ô), tối đa 2 Chuồng Nuôi (+1 chuồng), mở khóa Cà chua, Chuồng Bò, Thú y & Bán lẻ',
   4: 'Tối đa 7 ô đất (+1 ô), tối đa 3 Chuồng Nuôi (+1 chuồng), Khu Chế Biến, Thu mua, Vận tải & Siêu Thị',
-  5: 'Tối đa 8 ô đất (+1 ô), tối đa 4 Chuồng Nuôi (+1 chuồng) & mở khóa Khoai tây',
+  5: 'Tối đa 8 ô đất (+1 ô), tối đa 4 Chuồng Nuôi (+1 chuồng), mở khóa Khoai tây & Trung Tâm Nghiên Cứu Nông Nghiệp (500V)',
   6: 'Tối đa 9 ô đất (+1 ô), tối đa 5 Chuồng Nuôi (+1 chuồng), mở khóa Ao Cá đầu tiên (1 ao), Tàu Chở Cá, Nhà Máy & Quản Lý Ao',
   7: 'Tối đa 10 ô đất (+1 ô), tối đa 6 Chuồng Nuôi (+1 chuồng) & tối đa 2 Ao Cá (+1 ao)',
   8: 'Tối đa 11 ô đất (+1 ô), tối đa 7 Chuồng Nuôi (+1 chuồng), tối đa 3 Ao Cá (+1 ao) & Kho Lạnh (200)',
@@ -1013,6 +1014,7 @@ export type FinanceExpenseCategory =
   | 'cold_storage_rent'
   | 'tax'
   | 'supplies_livestock'
+  | 'research'
   | 'bank_repay';
 export type FinanceCategoryKey = FinanceIncomeCategory | FinanceExpenseCategory;
 
@@ -1118,6 +1120,129 @@ export interface ColdStorageSummary {
   estimatedBaseValue: number;
   estimatedDynamicValue: number;
 }
+
+export const RESEARCH_LAB_REQUIRED_LEVEL = 5;
+export const RESEARCH_LAB_BUILD_COST = 500;
+
+export type TechBranchId = 'bio' | 'mech';
+export type TechId =
+  | 'bio_immunity'
+  | 'bio_frost_resistant'
+  | 'bio_super_yield'
+  | 'mech_eco_engine'
+  | 'mech_sprinkler'
+  | 'mech_exec_training';
+
+export interface TechDefinition {
+  id: TechId;
+  branch: TechBranchId;
+  tier: 1 | 2 | 3;
+  name: string;
+  shortLabel: string;
+  description: string;
+  effectSummary: string;
+  cost: number;
+  durationSec: number;
+  requiredLevel: number;
+  prerequisite: TechId | null;
+}
+
+export const TECH_BRANCH_META: Record<TechBranchId, { label: string; subtitle: string }> = {
+  bio: {
+    label: 'Nhánh 1: Giống Cây & Vật Nuôi',
+    subtitle: 'Sinh học nông nghiệp — Kháng bệnh, chịu lạnh & tăng sản lượng',
+  },
+  mech: {
+    label: 'Nhánh 2: Cơ Giới Hóa & Quản Lý',
+    subtitle: 'Kỹ thuật & Điều hành — Tiết kiệm nhiên liệu, tưới tự động & Sales',
+  },
+};
+
+export const TECH_TREE_CONFIG: Record<TechId, TechDefinition> = {
+  bio_immunity: {
+    id: 'bio_immunity',
+    branch: 'bio',
+    tier: 1,
+    name: 'Kháng Bệnh Tự Nhiên',
+    shortLabel: 'Kháng Bệnh',
+    description: 'Tăng cường miễn dịch tự nhiên cho đàn Gà, Bò và Cá ao nuôi.',
+    effectSummary: '-50% tỷ lệ dịch bệnh · Giảm 50% phí Thú y & Thuốc trị bệnh cá',
+    cost: 400,
+    durationSec: 60,
+    requiredLevel: 5,
+    prerequisite: null,
+  },
+  bio_frost_resistant: {
+    id: 'bio_frost_resistant',
+    branch: 'bio',
+    tier: 2,
+    name: 'Cây Trồng Chịu Lạnh',
+    shortLabel: 'Chịu Lạnh',
+    description: 'Lai tạo bộ rễ kháng băng giúp cây trồng phát triển ổn định giữa Mùa Đông.',
+    effectSummary: 'Loại bỏ hoàn toàn mức giảm -15% tốc độ sinh trưởng vào Mùa Đông',
+    cost: 800,
+    durationSec: 90,
+    requiredLevel: 8,
+    prerequisite: 'bio_immunity',
+  },
+  bio_super_yield: {
+    id: 'bio_super_yield',
+    branch: 'bio',
+    tier: 3,
+    name: 'Giống Siêu Năng Suất',
+    shortLabel: 'Siêu Năng Suất',
+    description: 'Chọn lọc dòng giống F1 mật độ cao cho toàn bộ đồng ruộng, chuồng trại & ao cá.',
+    effectSummary: '+20% sản lượng thu hoạch Nông sản, Trứng/Sữa và Cá ao',
+    cost: 1500,
+    durationSec: 120,
+    requiredLevel: 12,
+    prerequisite: 'bio_frost_resistant',
+  },
+  mech_eco_engine: {
+    id: 'mech_eco_engine',
+    branch: 'mech',
+    tier: 1,
+    name: 'Động Cơ Tiết Kiệm Nhiên Liệu',
+    shortLabel: 'Eco Động Cơ',
+    description: 'Tối ưu kim phun và bảo dưỡng định kỳ cho toàn bộ đội xe cơ giới.',
+    effectSummary: '-20% tiền thuê ngày của Xe tải, Tàu cá, Xe máy, Máy cày & Máy xới',
+    cost: 450,
+    durationSec: 60,
+    requiredLevel: 6,
+    prerequisite: null,
+  },
+  mech_sprinkler: {
+    id: 'mech_sprinkler',
+    branch: 'mech',
+    tier: 2,
+    name: 'Hệ Thống Tưới Tiêu Tự Động',
+    shortLabel: 'Tưới Tự Động',
+    description: 'Lắp đặt béc phun xoay tại các cụm ruộng giúp duy trì độ ẩm tức thì.',
+    effectSummary: 'Tự động tưới ngay khi gieo & mỗi chu kỳ — Nông dân không cần bình tưới',
+    cost: 1000,
+    durationSec: 90,
+    requiredLevel: 9,
+    prerequisite: 'mech_eco_engine',
+  },
+  mech_exec_training: {
+    id: 'mech_exec_training',
+    branch: 'mech',
+    tier: 3,
+    name: 'Đào Tạo Quản Lý & Sales Cấp Cao',
+    shortLabel: 'Đào Tạo Cấp Cao',
+    description: 'Chuẩn hóa quy trình đàm phán B2B và bồi dưỡng chuyên môn toàn trang trại.',
+    effectSummary: '2x tốc độ quét hợp đồng Bán sỉ · +5% giá trị B2B/VIP · +15% tốc độ EXP nhân sự',
+    cost: 1800,
+    durationSec: 120,
+    requiredLevel: 13,
+    prerequisite: 'mech_sprinkler',
+  },
+};
+
+export const TECH_ORDER_BY_BRANCH: Record<TechBranchId, TechId[]> = {
+  bio: ['bio_immunity', 'bio_frost_resistant', 'bio_super_yield'],
+  mech: ['mech_eco_engine', 'mech_sprinkler', 'mech_exec_training'],
+};
 
 export type TruckLogisticsState =
   | 'IDLE'
@@ -1419,6 +1544,21 @@ export interface GameResources {
   todayMealsServed: number;
   canteenFoodQueue: CanteenFoodQueueItem[];
   candidateRefreshCountToday: number;
+  hasResearchLab: boolean;
+  researchLabUnlocked: boolean;
+  unlockedTechs: TechId[];
+  activeResearchId: TechId | null;
+  researchTimer: number;
+  researchDuration: number;
+  vetFee: number;
+  fishMedicinePrice: number;
+  fishMedicineWholesalePrice: number;
+  bioImmunityActive: boolean;
+  frostResistantActive: boolean;
+  superYieldActive: boolean;
+  ecoEngineDiscountActive: boolean;
+  autoSprinklerActive: boolean;
+  execTrainingActive: boolean;
 }
 
 export type FloatingTextTone = 'gold' | 'seed' | 'rice' | 'corn' | 'farmer' | 'water' | 'warn';
@@ -1643,6 +1783,7 @@ export interface SavedFarmerData {
   name?: string;
   level?: number;
   unitXp?: number;
+  unitXpFraction?: number;
   dailyWage?: number;
   x: number;
   z: number;
@@ -1870,8 +2011,13 @@ export interface SavedGameState {
     | 25
     | 26
     | 27
-    | 28;
+    | 28
+    | 29;
   savedAt: number;
+  hasResearchLab?: boolean;
+  unlockedTechs?: TechId[];
+  activeResearchId?: TechId | null;
+  researchTimer?: number;
   currentSeason?: SeasonType;
   seasonDay?: number;
   seasonYear?: number;
@@ -1986,7 +2132,8 @@ export type ServiceModalType =
   | 'supermarket'
   | 'seafood_plant'
   | 'truck_loading'
-  | 'office';
+  | 'office'
+  | 'research_lab';
 
 export interface GameCallbacks {
   onStateChange: (resources: GameResources) => void;

@@ -680,7 +680,10 @@ export class FishPond {
     this.syncVisuals();
   }
 
-  public harvestFish(harvestYieldMultiplier = 1): {
+  public harvestFish(
+    harvestYieldMultiplier = 1,
+    superYieldUnlocked = false,
+  ): {
     species: FishSpecies;
     count: number;
     stockedCount: number;
@@ -699,7 +702,10 @@ export class FishPond {
         Math.round(this.fishCount * (this.diseaseHarvestPenalty ? 0.5 : survivalRate)),
       ),
     );
-    const count = Math.max(1, Math.floor(baseCount * Math.max(1, harvestYieldMultiplier)));
+    const seasonedCount = Math.max(1, Math.floor(baseCount * Math.max(1, harvestYieldMultiplier)));
+    const count = superYieldUnlocked
+      ? seasonedCount + Math.max(1, Math.floor(seasonedCount * 0.2))
+      : seasonedCount;
     const survivalPct = Math.round((count / stockedCount) * 100);
     const species = this.species;
     this.fishCount = 0;

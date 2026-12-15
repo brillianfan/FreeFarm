@@ -147,6 +147,8 @@ import {
   ProcessorSummary,
   PROFESSION_CONFIG,
   ProfessionType,
+  RESEARCH_LAB_BUILD_COST,
+  RESEARCH_LAB_REQUIRED_LEVEL,
   RESERVE_LIMIT_ITEMS,
   ReserveLimits,
   RETAIL_SALES_MAX_COUNT,
@@ -166,6 +168,8 @@ import {
   TAX_LATE_PENALTY_DAILY,
   TAX_RATE,
   TaxSummary,
+  TECH_TREE_CONFIG,
+  TechId,
   TRUCK_CARGO_ITEMS,
   TRUCK_TIER_CONFIG,
   TRUCK_TIER_ORDER,
@@ -252,7 +256,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private barn!: Building;
   private coldStorage!: Building;
   private office!: Building;
+  private researchLab!: Building;
   private canteen!: Building;
+  private sprinklerGroup!: THREE.Group;
+  private sprinklerHeads: THREE.Group[] = [];
   private fishWarehouse!: Building;
   private market!: Building;
   private laborCenter!: Building;
@@ -411,12 +418,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private canteenMealToastAt = -Infinity;
   private isSettlingUnpaidMeals = false;
 
-  // Farm Level & Unit Candidate Offers
+  // Farm Level, Research Lab & Unit Candidate Offers
   private farmXp = 0;
   private lastFarmLevel = 1;
   private farmExpKpiMilestone = 0;
   private hireCandidates!: Record<'farmer' | 'worker', UnitCandidateOffer>;
   private candidateRefreshCountToday = 0;
+  private hasResearchLab = false;
+  private unlockedTechs = new Set<TechId>();
+  private activeResearchId: TechId | null = null;
+  private researchTimer = 0;
 
   // Camera Orbit/Pan State (Isometric feel)
   private camTarget = new THREE.Vector3(2.0, 0, -0.5);
@@ -866,6 +877,33 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.navGrid.markRectObstacle(FARM_ZONE_BUILDINGS.office.x, FARM_ZONE_BUILDINGS.office.z + 0.35, 6.2, 4.0);
     this.navGrid.markWalkableRect(this.office.interactPoint.x, this.office.interactPoint.z, 2.8, 2.4);
 
+    this.researchLab = new Building({
+      id: 'research-lab',
+      type: 'research_lab',
+      name: 'Trung Tâm Nghiên Cứu Nông Nghiệp',
+      position: new THREE.Vector3(
+        FARM_ZONE_BUILDINGS.researchLab.x,
+        0,
+        FARM_ZONE_BUILDINGS.researchLab.z,
+      ),
+      rotationY: FARM_ZONE_BUILDINGS.researchLab.rotationY,
+      interactRadius: 4.3,
+    });
+    this.buildings.push(this.researchLab);
+    this.scene.add(this.researchLab.group);
+    this.navGrid.markRectObstacle(
+      FARM_ZONE_BUILDINGS.researchLab.x,
+      FARM_ZONE_BUILDINGS.researchLab.z + 0.15,
+      5.4,
+      4.4,
+    );
+    this.navGrid.markWalkableRect(
+      this.researchLab.interactPoint.x,
+      this.researchLab.interactPoint.z,
+      3.0,
+      2.6,
+    );
+
     this.canteen = new Building({
       id: 'canteen-main',
       type: 'canteen',
@@ -1314,6 +1352,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       [25.2, -17.0, 8.6, 8.6],
       [FARM_ZONE_BUILDINGS.coldStorage.x, FARM_ZONE_BUILDINGS.coldStorage.z, 8.6, 8.2],
       [FARM_ZONE_BUILDINGS.office.x, FARM_ZONE_BUILDINGS.office.z, 8.6, 7.2],
+      [FARM_ZONE_BUILDINGS.researchLab.x, FARM_ZONE_BUILDINGS.researchLab.z, 7.6, 7.2],
       [FARM_ZONE_BUILDINGS.canteen.x, FARM_ZONE_BUILDINGS.canteen.z - 0.4, 9.0, 8.2],
       [FARM_ZONE_BUILDINGS.fishWarehouse.x, FARM_ZONE_BUILDINGS.fishWarehouse.z, 7.6, 7.6],
       [FARM_ZONE_BUILDINGS.fishRestArea.x, FARM_ZONE_BUILDINGS.fishRestArea.z, 7.6, 7.6],
@@ -1378,6 +1417,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     ];
     EnvironmentBuilder.buildPerimeterTreesAndRocks(this.scene, this.navGrid, protectedAreas);
     EnvironmentBuilder.registerTruckRoads(this.navGrid);
+    const sprinklers = EnvironmentBuilder.buildFarmSprinklers(this.scene);
+    this.sprinklerGroup = sprinklers.group;
+    this.sprinklerHeads = sprinklers.heads;
 
     // 12. Initial Supermarket B2B Supply Contracts
     this.initDayOneContracts();
@@ -1456,6 +1498,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         cold_storage_rent: 0,
         tax: 0,
         supplies_livestock: 0,
+        research: 0,
         bank_repay: 0,
       },
     };
@@ -1485,6 +1528,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         return 'supermarket_wholesale';
       }
       return 'market_retail';
+    }
+    if (
+      category.includes('Nghiên cứu') ||
+      category.includes('Nghiên Cứu') ||
+      category.includes('Công nghệ')
+    ) {
+      return 'research';
     }
     if (category.includes('KPI') || category.includes('Thưởng')) return 'kpi_bonus';
     if (category.includes('tiền ăn') || category.includes('Nhà Ăn')) return 'canteen_meals';
@@ -1576,12 +1626,17 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     salesCommission: number;
   } {
     const rawWages = this.farmers.reduce((sum, f) => sum + f.dailyWage, 0);
-    const vehicleRent = this.vehicles.reduce(
-      (sum, v) => sum + (v.isRented ? v.dailyRent : 0),
-      0,
-    ) +
+    const vehicleRent =
+      this.vehicles.reduce(
+        (sum, v) =>
+          sum +
+          (v.isRented
+            ? Math.round(v.dailyRent * this.getMotorVehicleRentMultiplier(v.type))
+            : 0),
+        0,
+      ) +
       (this.fishBoatRented && this.gameDay > this.fishBoatFreeRentalThroughDay
-        ? FISH_BOAT_RENT_DAILY
+        ? Math.round(FISH_BOAT_RENT_DAILY * this.getMotorVehicleRentMultiplier('fish_boat'))
         : 0);
     const plotRent = this.plots.reduce(
       (sum, p) => sum + (!p.isStarter && p.ownershipStatus === 'rented' ? this.getPlotRentPrice() : 0),
@@ -2801,6 +2856,191 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return SEASON_META[this.currentSeason].vehicleSpeedMultiplier;
   }
 
+  public hasTech(id: TechId): boolean {
+    return this.unlockedTechs.has(id);
+  }
+
+  public isAutoSprinklerUnlocked(): boolean {
+    return this.unlockedTechs.has('mech_sprinkler');
+  }
+
+  public applySuperYieldBonus(qty: number): number {
+    if (qty <= 0) return 0;
+    if (!this.unlockedTechs.has('bio_super_yield')) return qty;
+    return qty + Math.max(1, Math.floor(qty * 0.2));
+  }
+
+  public getMotorVehicleRentMultiplier(type: VehicleType | 'fish_boat'): number {
+    if (type === 'wheelbarrow') return 1;
+    return this.unlockedTechs.has('mech_eco_engine') ? 0.8 : 1;
+  }
+
+  public getEffectiveCropGrowthMultiplier(): number {
+    if (this.currentSeason === 'winter' && this.unlockedTechs.has('bio_frost_resistant')) {
+      return 1.0;
+    }
+    return SEASON_META[this.currentSeason].cropGrowthMultiplier;
+  }
+
+  public getEffectiveDiseaseRateMultiplier(): number {
+    const base = SEASON_META[this.currentSeason].diseaseRateMultiplier;
+    return this.unlockedTechs.has('bio_immunity') ? base * 0.5 : base;
+  }
+
+  public getFishMedicineUnitCost(wholesale = false): number {
+    const base = wholesale
+      ? getWholesalePrice(SUPPLY_PRICES.fishMedicine)
+      : SUPPLY_PRICES.fishMedicine;
+    return this.unlockedTechs.has('bio_immunity') ? Math.round(base * 0.5) : base;
+  }
+
+  private syncResearchLabVisuals(): void {
+    if (this.sprinklerGroup) {
+      this.sprinklerGroup.visible = this.unlockedTechs.has('mech_sprinkler');
+    }
+    if (this.researchLab) {
+      if (this.activeResearchId) {
+        const cfg = TECH_TREE_CONFIG[this.activeResearchId];
+        const pct = Math.max(
+          0,
+          Math.min(100, Math.round(((cfg.durationSec - this.researchTimer) / cfg.durationSec) * 100)),
+        );
+        this.researchLab.setResearchLabState(this.hasResearchLab, cfg.shortLabel, pct);
+      } else {
+        this.researchLab.setResearchLabState(this.hasResearchLab, null, 0);
+      }
+    }
+  }
+
+  public focusResearchLab(): void {
+    this.camTargetDesired.set(
+      FARM_ZONE_BUILDINGS.researchLab.x,
+      0,
+      FARM_ZONE_BUILDINGS.researchLab.z - 1.0,
+    );
+    this.clampCameraTarget();
+    this.researchLab?.triggerPulse();
+    this.audio.playSelect();
+  }
+
+  public buildResearchLab(): boolean {
+    const lv = this.getFarmLevel();
+    if (lv < RESEARCH_LAB_REQUIRED_LEVEL) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Trung Tâm Nghiên Cứu mở khóa ở Farm Lv.${RESEARCH_LAB_REQUIRED_LEVEL}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (this.hasResearchLab) return false;
+    if (this.gold < RESEARCH_LAB_BUILD_COST) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${RESEARCH_LAB_BUILD_COST} Vàng để xây Trung Tâm Nghiên Cứu!`,
+        'warn',
+      );
+      return false;
+    }
+    this.gold -= RESEARCH_LAB_BUILD_COST;
+    this.hasResearchLab = true;
+    this.recordFinance(
+      'expense',
+      'research',
+      'Xây dựng Trung Tâm Nghiên Cứu',
+      RESEARCH_LAB_BUILD_COST,
+      'Khởi tạo Phòng Nghiên Cứu & Cây Công Nghệ Nông Nghiệp',
+    );
+    this.syncResearchLabVisuals();
+    this.researchLab.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+      '🔬 Khánh thành Trung Tâm Nghiên Cứu Nông Nghiệp!',
+      'seed',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    return true;
+  }
+
+  public startResearch(techId: TechId): boolean {
+    const cfg = TECH_TREE_CONFIG[techId];
+    if (!cfg) return false;
+    if (!this.hasResearchLab) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        'Hãy xây Trung Tâm Nghiên Cứu (500V) trước!',
+        'warn',
+      );
+      return false;
+    }
+    if (this.unlockedTechs.has(techId)) return false;
+    if (this.activeResearchId !== null) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Đang nghiên cứu ${TECH_TREE_CONFIG[this.activeResearchId].name}!`,
+        'warn',
+      );
+      return false;
+    }
+    if (this.getFarmLevel() < cfg.requiredLevel) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần Farm Lv.${cfg.requiredLevel} để nghiên cứu công nghệ này!`,
+        'warn',
+      );
+      return false;
+    }
+    if (cfg.prerequisite && !this.unlockedTechs.has(cfg.prerequisite)) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần hoàn thành "${TECH_TREE_CONFIG[cfg.prerequisite].name}" trước!`,
+        'warn',
+      );
+      return false;
+    }
+    if (this.gold < cfg.cost) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+        `Cần ${cfg.cost.toLocaleString()} Vàng để nghiên cứu!`,
+        'warn',
+      );
+      return false;
+    }
+
+    this.gold -= cfg.cost;
+    this.activeResearchId = techId;
+    this.researchTimer = cfg.durationSec;
+    this.recordFinance(
+      'expense',
+      'research',
+      `Nghiên cứu: ${cfg.name}`,
+      cfg.cost,
+      `Cấp ${cfg.tier} · Thời gian ${cfg.durationSec}s · ${cfg.effectSummary}`,
+    );
+    this.syncResearchLabVisuals();
+    this.researchLab.triggerPulse();
+    this.audio.playCoin();
+    this.spawnFloatingText(
+      this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.6, 0)),
+      `🔬 Bắt đầu nghiên cứu ${cfg.name} (${cfg.durationSec}s)`,
+      'water',
+    );
+    this.skipSaveOnUnload = false;
+    this.emitResources();
+    this.emitFinance();
+    return true;
+  }
+
   private applyFarmProgressionLocks(): void {
     const lv = this.getFarmLevel();
     if (lv >= FISH_POND_REQUIRED_LEVEL && !this.fishBoatFreeRentalGiftGranted) {
@@ -2831,12 +3071,16 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.vetCenter?.setLockedRequiredLevel(lv < 3 ? 3 : null);
     this.transportCompany?.setLockedRequiredLevel(lv < 4 ? 4 : null);
     this.supermarket?.setLockedRequiredLevel(lv < 4 ? 4 : null);
+    this.researchLab?.setLockedRequiredLevel(
+      lv < RESEARCH_LAB_REQUIRED_LEVEL ? RESEARCH_LAB_REQUIRED_LEVEL : null,
+    );
     this.seafoodPlant?.setLockedRequiredLevel(
       lv < FISH_POND_REQUIRED_LEVEL ? FISH_POND_REQUIRED_LEVEL : null,
     );
     this.coldStorage?.setLockedRequiredLevel(
       lv < COLD_STORAGE_REQUIRED_LEVEL ? COLD_STORAGE_REQUIRED_LEVEL : null,
     );
+    this.syncResearchLabVisuals();
   }
 
   private grantFarmXp(amount: number, worldPos?: THREE.Vector3): void {
@@ -3718,7 +3962,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         (f) => f.profession === 'buyer' && !f.isOnStrike && !f.isDismissing(),
       );
       if (!buyer) return false;
-      const unitCost = getBuyerProcurementPrice(SUPPLY_PRICES.fishMedicine, buyer.level);
+      const baseBuyerCost = getBuyerProcurementPrice(SUPPLY_PRICES.fishMedicine, buyer.level);
+      const unitCost = this.unlockedTechs.has('bio_immunity')
+        ? Math.round(baseBuyerCost * 0.5)
+        : baseBuyerCost;
       if (this.gold < unitCost) return false;
       this.gold -= unitCost;
       this.fishMedicineBottles += 1;
@@ -3875,7 +4122,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         const species = req.item as FishSpecies;
         this.marketEconomy.recordSale(species, take);
         const unitPrice = this.getSeafoodWholesalePrice(species);
-        const itemGold = Math.round(take * unitPrice * saleMultiplier);
+        const techContractMult = this.unlockedTechs.has('mech_exec_training') ? 1.05 : 1;
+        const itemGold = Math.round(take * unitPrice * saleMultiplier * techContractMult);
         totalGold += itemGold;
         contract.deliveredValueGold = (contract.deliveredValueGold ?? 0) + itemGold;
       }
@@ -3888,13 +4136,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         }
         const salesVipFactor = salesUnit?.salesLevel === 5 ? 1.1 : 1;
         const farmVipFactor = contract.isVip ? 1 + getVipLevelBonusRate(this.getFarmLevel()) : 1;
+        const techContractMult = this.unlockedTechs.has('mech_exec_training') ? 1.05 : 1;
         const largeLotBonus =
           contract.largeLotBonusRate
             ? Math.round((contract.deliveredValueGold ?? 0) * contract.largeLotBonusRate)
             : 0;
         const contractBonus =
-          Math.round(contract.bonusGold * salesVipFactor * farmVipFactor * levelBonus) +
-          Math.round(largeLotBonus * levelBonus);
+          Math.round(
+            contract.bonusGold * salesVipFactor * farmVipFactor * levelBonus * techContractMult,
+          ) + Math.round(largeLotBonus * levelBonus * techContractMult);
         totalBonusGold += contractBonus;
         this.recordFinance(
           'income',
@@ -4068,7 +4318,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   public acquireFishBoat(mode: 'rent' | 'buy'): boolean {
     if (this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL || this.isFishBoatAvailable()) return false;
-    const rawCost = mode === 'rent' ? FISH_BOAT_RENT_DAILY : FISH_BOAT_BUY_PRICE;
+    const rawCost =
+      mode === 'rent'
+        ? Math.round(FISH_BOAT_RENT_DAILY * this.getMotorVehicleRentMultiplier('fish_boat'))
+        : FISH_BOAT_BUY_PRICE;
     const cost = Math.round(rawCost * (mode === 'rent' ? 1 - this.getActiveAccountantDiscount() : 1));
     if (this.gold < cost) {
       this.audio.playWarn();
@@ -4669,7 +4922,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         1,
         this.fishMedicineBottles,
         pending.fishMedicineBottles,
-        SUPPLY_PRICES.fishMedicine,
+        this.getFishMedicineUnitCost(false),
         'Dự phòng tối thiểu 1 lọ trong Nhà Kho Thủy Sản',
       );
     }
@@ -7185,7 +7438,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
     if (activeTrucks.length === 0) {
       const minRentCost = Math.round(
-        TRUCK_TIER_CONFIG.light.rentDaily * (1 - this.getActiveAccountantDiscount()),
+        TRUCK_TIER_CONFIG.light.rentDaily *
+          this.getMotorVehicleRentMultiplier('truck') *
+          (1 - this.getActiveAccountantDiscount()),
       );
       if (activeDrivers.length > 0 && this.gold >= minRentCost) {
         return null;
@@ -7607,7 +7862,11 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         const fitTier: TruckTier =
           TRUCK_TIER_ORDER.find((tier) => TRUCK_TIER_CONFIG[tier].capacity >= needQty) ?? 'mega';
         const discount = 1 - this.getActiveAccountantDiscount();
-        const rentCost = Math.round(TRUCK_TIER_CONFIG[fitTier].rentDaily * discount);
+        const rentCost = Math.round(
+          TRUCK_TIER_CONFIG[fitTier].rentDaily *
+            this.getMotorVehicleRentMultiplier('truck') *
+            discount,
+        );
         // Auto-rent whenever estimated contract value > daily rent and farm has gold for rent
         if (this.gold < rentCost || estUncoveredValue <= rentCost) return null;
 
@@ -8817,7 +9076,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           v.getTotalCargo() === 0 &&
           !v.hasPendingLoadOrder(),
       );
-      if (this.wholesaleScanTimer >= 10 || (hasIdleParkedTruck && this.wholesaleScanTimer >= 2.5)) {
+      const scanInterval = this.unlockedTechs.has('mech_exec_training') ? 5 : 10;
+      const idleScanInterval = this.unlockedTechs.has('mech_exec_training') ? 1.25 : 2.5;
+      if (
+        this.wholesaleScanTimer >= scanInterval ||
+        (hasIdleParkedTruck && this.wholesaleScanTimer >= idleScanInterval)
+      ) {
         this.wholesaleScanTimer = 0;
         const ws = this.findActiveSalesUnit('wholesale_sales');
         if (ws && !ws.isBusyEating) {
@@ -8982,7 +9246,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
               : (def?.supermarketPrice ?? 20);
           const unitPrice = this.marketEconomy.getDynamicPrice(baseUnitPrice, req.item);
           this.marketEconomy.recordSale(req.item, take);
-          const itemGold = Math.round(take * unitPrice * (1 + negotiationBonus) * levelBonus);
+          const techContractMult =
+            contract.targetArea !== 'residential_area' && this.unlockedTechs.has('mech_exec_training')
+              ? 1.05
+              : 1;
+          const itemGold = Math.round(
+            take * unitPrice * (1 + negotiationBonus) * levelBonus * techContractMult,
+          );
           totalDeliveredGold += itemGold;
           if (isSeafood) {
             contract.deliveredValueGold = (contract.deliveredValueGold ?? 0) + itemGold;
@@ -9009,11 +9279,17 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         const salesVipFactor = salesUnit?.salesLevel === 5 ? 1.1 : 1;
         const farmVipFactor = contract.isVip ? 1 + getVipLevelBonusRate(this.getFarmLevel()) : 1;
         const vipBonusMultiplier = salesVipFactor * farmVipFactor;
+        const techContractMult =
+          contract.targetArea !== 'residential_area' && this.unlockedTechs.has('mech_exec_training')
+            ? 1.05
+            : 1;
         const largeLotBonus =
           isSeafood && contract.largeLotBonusRate
             ? Math.round((contract.deliveredValueGold ?? 0) * contract.largeLotBonusRate)
             : 0;
-        const contractBonus = Math.round(contract.bonusGold * vipBonusMultiplier) + largeLotBonus;
+        const contractBonus =
+          Math.round(contract.bonusGold * vipBonusMultiplier * techContractMult) +
+          Math.round(largeLotBonus * techContractMult);
         totalBonusGold += contractBonus;
         this.recordFinance(
           'income',
@@ -10115,7 +10391,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
                 : SUPPLY_PRICES.wheelbarrowRentDaily;
     const discount =
       mode === 'rent' ? 1 - this.getActiveAccountantDiscount() : 1;
-    const upfrontCost = Math.round(rawCost * discount);
+    const ecoRentMult = mode === 'rent' ? this.getMotorVehicleRentMultiplier(type) : 1;
+    const upfrontCost = Math.round(rawCost * ecoRentMult * discount);
     const dailyRent =
       mode === 'rent'
         ? type === 'truck'
@@ -10279,7 +10556,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     if (vehicle.rentedAtDay < this.gameDay && vehicle.dailyRent > 0) {
       const ratio = THREE.MathUtils.clamp(this.dayElapsed / DAY_DURATION, 0.1, 1);
       const discount = 1 - this.getActiveAccountantDiscount();
-      proratedFee = Math.min(this.gold, Math.round(vehicle.dailyRent * discount * ratio));
+      const ecoMult = this.getMotorVehicleRentMultiplier(vehicle.type);
+      proratedFee = Math.min(this.gold, Math.round(vehicle.dailyRent * ecoMult * discount * ratio));
       if (proratedFee > 0) {
         this.gold -= proratedFee;
         this.recordFinance(
@@ -10440,7 +10718,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         name: v.name,
         capacity: v.capacity,
         isRented: v.isRented,
-        dailyRent: v.dailyRent,
+        dailyRent: v.isRented
+          ? Math.round(v.dailyRent * this.getMotorVehicleRentMultiplier(v.type))
+          : 0,
         impounded: v.impounded,
         driverId: v.driverId,
         driverName: driver?.name ?? null,
@@ -11488,9 +11768,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     if (requestedQty <= 0 || this.getFarmLevel() < FISH_POND_REQUIRED_LEVEL) return false;
     const qty = Math.min(requestedQty, 50 - this.fishMedicineBottles);
     if (qty <= 0) return false;
-    const unitCost = wholesale
-      ? getWholesalePrice(SUPPLY_PRICES.fishMedicine)
-      : SUPPLY_PRICES.fishMedicine;
+    const unitCost = this.getFishMedicineUnitCost(wholesale);
     const totalCost = unitCost * qty;
     if (this.gold < totalCost) {
       this.audio.playWarn();
@@ -12212,9 +12490,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
 
   // --- Veterinary Center Action ---
   public getVetFee(): number {
-    return this.hasActiveAccountant()
-      ? Math.round(VET_BASE_FEE * (1 - this.getActiveAccountantDiscount()))
+    const base = this.unlockedTechs.has('bio_immunity')
+      ? Math.round(VET_BASE_FEE * 0.5)
       : VET_BASE_FEE;
+    return this.hasActiveAccountant()
+      ? Math.round(base * (1 - this.getActiveAccountantDiscount()))
+      : base;
   }
 
   public callVeterinarian(penId: string): boolean {
@@ -13078,11 +13359,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return this.fishBoatOwned || this.fishBoatRented;
   }
 
-  // --- SaveManager v28 Integration ---
+  // --- SaveManager v29 Integration ---
   public saveGame(): void {
     const payload: SavedGameState = {
-      version: 28,
+      version: 29,
       savedAt: Date.now(),
+      hasResearchLab: this.hasResearchLab,
+      unlockedTechs: Array.from(this.unlockedTechs),
+      activeResearchId: this.activeResearchId,
+      researchTimer: Number(this.researchTimer.toFixed(2)),
       farmXp: this.farmXp,
       farmExpKpiMilestone: this.farmExpKpiMilestone,
       reserveLimits: { ...this.reserveLimits },
@@ -13183,6 +13468,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         name: f.name,
         level: f.level,
         unitXp: f.unitXp,
+        unitXpFraction: Number(f.unitXpFraction.toFixed(3)),
         dailyWage: f.dailyWage,
         x: Number(f.group.position.x.toFixed(3)),
         z: Number(f.group.position.z.toFixed(3)),
@@ -13387,6 +13673,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         rec.expense.cold_storage_rent = Math.max(0, Math.floor(d.expense?.cold_storage_rent ?? 0));
         rec.expense.tax = Math.max(0, Math.floor(d.expense?.tax ?? 0));
         rec.expense.supplies_livestock = Math.max(0, Math.floor(d.expense?.supplies_livestock ?? 0));
+        rec.expense.research = Math.max(0, Math.floor(d.expense?.research ?? 0));
         rec.expense.bank_repay = Math.max(0, Math.floor(d.expense?.bank_repay ?? 0));
         rec.totalRevenue =
           rec.income.market_retail + rec.income.supermarket_wholesale + rec.income.bank_loan;
@@ -13400,6 +13687,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           rec.expense.cold_storage_rent +
           rec.expense.tax +
           rec.expense.supplies_livestock +
+          rec.expense.research +
           rec.expense.bank_repay;
         rec.netProfit = rec.totalRevenue - rec.totalExpenses;
         this.dailyLedgers.set(rec.day, rec);
@@ -13883,6 +14171,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         fData.driverTaskPhase ?? 'none',
         fData.canteenTimer ?? 0,
         fData.canteenElapsedTimer,
+        fData.unitXpFraction ?? 0,
       );
       if (fData.carryingCrop && fData.carryingCrop in CROP_CONFIG) {
         farmer.carryingCrop = fData.carryingCrop;
@@ -14011,6 +14300,28 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       )
         ? data.coldStorageAutoSellThreshold
         : 0;
+
+    this.hasResearchLab = Boolean(data.hasResearchLab);
+    this.unlockedTechs = new Set<TechId>(
+      Array.isArray(data.unlockedTechs)
+        ? data.unlockedTechs.filter((id): id is TechId => id in TECH_TREE_CONFIG)
+        : [],
+    );
+    this.activeResearchId =
+      data.activeResearchId &&
+      data.activeResearchId in TECH_TREE_CONFIG &&
+      !this.unlockedTechs.has(data.activeResearchId)
+        ? data.activeResearchId
+        : null;
+    this.researchTimer = this.activeResearchId
+      ? Math.max(
+          0.1,
+          Math.min(
+            TECH_TREE_CONFIG[this.activeResearchId].durationSec,
+            Number(data.researchTimer ?? TECH_TREE_CONFIG[this.activeResearchId].durationSec),
+          ),
+        )
+      : 0;
 
     this.applyFarmProgressionLocks();
     if (this.getFarmLevel() >= FISH_POND_REQUIRED_LEVEL) {
@@ -14202,6 +14513,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       worker: this.rollCandidate('worker'),
     };
     this.candidateRefreshCountToday = 0;
+    this.hasResearchLab = false;
+    this.unlockedTechs.clear();
+    this.activeResearchId = null;
+    this.researchTimer = 0;
     this.applyFarmProgressionLocks();
 
     this.focusFarm();
@@ -14449,7 +14764,10 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       seasonLabel: seasonMeta.label,
       weatherLabel: WEATHER_META[this.weatherType].label,
       tomorrowWeatherLabel: WEATHER_META[this.tomorrowWeatherType].label,
-      seasonEffectSummary: seasonMeta.effectSummary,
+      seasonEffectSummary:
+        this.currentSeason === 'winter' && this.unlockedTechs.has('bio_frost_resistant')
+          ? 'Chịu Lạnh: Cây mọc bình thường 100% mùa đông · Sâu bệnh x0.85'
+          : seasonMeta.effectSummary,
       marketMultipliers,
       marketPrices: this.marketEconomy.getSnapshots(this.currentSeason),
       coldStorage: this.getColdStorageSummary(),
@@ -14460,6 +14778,23 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       todayMealsServed: this.dailyLedgers.get(this.gameDay)?.mealsServed ?? 0,
       canteenFoodQueue: this.getCanteenFoodQueue(),
       candidateRefreshCountToday: this.candidateRefreshCountToday,
+      hasResearchLab: this.hasResearchLab,
+      researchLabUnlocked: farmLvInfo.level >= RESEARCH_LAB_REQUIRED_LEVEL,
+      unlockedTechs: Array.from(this.unlockedTechs),
+      activeResearchId: this.activeResearchId,
+      researchTimer: this.researchTimer,
+      researchDuration: this.activeResearchId
+        ? TECH_TREE_CONFIG[this.activeResearchId].durationSec
+        : 0,
+      vetFee: this.getVetFee(),
+      fishMedicinePrice: this.getFishMedicineUnitCost(false),
+      fishMedicineWholesalePrice: this.getFishMedicineUnitCost(true),
+      bioImmunityActive: this.unlockedTechs.has('bio_immunity'),
+      frostResistantActive: this.unlockedTechs.has('bio_frost_resistant'),
+      superYieldActive: this.unlockedTechs.has('bio_super_yield'),
+      ecoEngineDiscountActive: this.unlockedTechs.has('mech_eco_engine'),
+      autoSprinklerActive: this.unlockedTechs.has('mech_sprinkler'),
+      execTrainingActive: this.unlockedTechs.has('mech_exec_training'),
     });
   }
 
@@ -14482,6 +14817,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         cold_storage_rent: 0,
         tax: 0,
         supplies_livestock: 0,
+        research: 0,
         bank_repay: 0,
       },
     };
@@ -14499,6 +14835,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         categoryBreakdown.expense.cold_storage_rent += d.expense.cold_storage_rent ?? 0;
         categoryBreakdown.expense.tax += d.expense.tax;
         categoryBreakdown.expense.supplies_livestock += d.expense.supplies_livestock;
+        categoryBreakdown.expense.research += d.expense.research ?? 0;
         categoryBreakdown.expense.bank_repay += d.expense.bank_repay;
         return {
           ...d,
@@ -15476,7 +15813,8 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         clickedBuilding.type === 'transport_company' ||
         clickedBuilding.type === 'supermarket' ||
         clickedBuilding.type === 'seafood_plant' ||
-        clickedBuilding.type === 'cold_storage'
+        clickedBuilding.type === 'cold_storage' ||
+        clickedBuilding.type === 'research_lab'
       ) {
         this.openShop(clickedBuilding.type);
       }
@@ -16015,16 +16353,58 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         this.processEndOfDayPayroll();
       }
 
+      // Active Research Lab Timer
+      if (this.hasResearchLab && this.activeResearchId) {
+        this.researchTimer -= simDelta;
+        if (this.researchTimer <= 0) {
+          const completedId = this.activeResearchId;
+          const cfg = TECH_TREE_CONFIG[completedId];
+          this.unlockedTechs.add(completedId);
+          this.activeResearchId = null;
+          this.researchTimer = 0;
+          if (completedId === 'mech_sprinkler') {
+            for (const plot of this.plots) {
+              if (plot.state === 'growing' && plot.needsWater) {
+                plot.waterCrop();
+              }
+            }
+          }
+          this.syncResearchLabVisuals();
+          this.researchLab.triggerPulse();
+          this.audio.playCoin();
+          this.spawnFloatingText(
+            this.researchLab.group.position.clone().add(new THREE.Vector3(0, 4.8, 0)),
+            `🎓 Hoàn thành công nghệ: ${cfg.name}!`,
+            'gold',
+          );
+          this.skipSaveOnUnload = false;
+          this.emitResources();
+          this.emitExpansion();
+          this.emitFinance();
+        } else {
+          this.syncResearchLabVisuals();
+        }
+      }
+
+      if (this.sprinklerGroup?.visible) {
+        for (let i = 0; i < this.sprinklerHeads.length; i++) {
+          this.sprinklerHeads[i].rotation.y += simDelta * (i % 2 === 0 ? 4.2 : -4.2);
+        }
+      }
+
       const seasonMeta = SEASON_META[this.currentSeason];
+      const cropGrowthMult = this.getEffectiveCropGrowthMultiplier();
+      const autoSprinkler = this.isAutoSprinklerUnlocked();
+      const diseaseMult = this.getEffectiveDiseaseRateMultiplier();
       for (const plot of this.plots) {
-        plot.update(simDelta, seasonMeta.cropGrowthMultiplier, seasonMeta.waterDemandMultiplier);
+        plot.update(simDelta, cropGrowthMult, seasonMeta.waterDemandMultiplier, autoSprinkler);
       }
       for (const pond of this.fishPonds) {
-        pond.update(simDelta, seasonMeta.diseaseRateMultiplier);
+        pond.update(simDelta, diseaseMult);
       }
       const vetUnlocked = this.getFarmLevel() >= 3;
       for (const pen of this.pens) {
-        pen.update(simDelta, vetUnlocked, seasonMeta.diseaseRateMultiplier);
+        pen.update(simDelta, vetUnlocked, diseaseMult);
       }
       for (const proc of this.processors) {
         const activeCount =

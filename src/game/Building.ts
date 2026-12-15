@@ -39,6 +39,13 @@ export class Building {
   private bankCoinGroup: THREE.Group | null = null;
   private taxScaleGroup: THREE.Group | null = null;
   private coldFanGroups: THREE.Group[] = [];
+  private researchLabBlueprintGroup: THREE.Group | null = null;
+  private researchLabBuiltGroup: THREE.Group | null = null;
+  private researchTelescopeGroup: THREE.Group | null = null;
+  private researchProgressGroup: THREE.Group | null = null;
+  private researchProgressBarFill: THREE.Mesh | null = null;
+  private researchStatusSprite: THREE.Sprite | null = null;
+  private lastResearchSpriteKey = '';
   private lockBadgeSprite: THREE.Sprite | null = null;
   private lockedRequiredLevel: number | null = null;
   private bouncePhase = 0;
@@ -98,6 +105,8 @@ export class Building {
       this.buildGrandHotel();
     } else if (this.type === 'seafood_plant') {
       this.buildSeafoodPlant();
+    } else if (this.type === 'research_lab') {
+      this.buildResearchLab();
     }
 
     const ringInner =
@@ -114,6 +123,7 @@ export class Building {
               this.type === 'bank' ||
               this.type === 'tax_office' ||
               this.type === 'office' ||
+              this.type === 'research_lab' ||
               this.type === 'canteen'
             ? 4.1
             : 3.1;
@@ -134,10 +144,12 @@ export class Building {
         ? new THREE.BoxGeometry(6.8, 5.4, 6.4)
         : this.type === 'fish_warehouse'
           ? new THREE.BoxGeometry(6.2, 4.4, 5.6)
-          : this.type === 'office'
-            ? new THREE.BoxGeometry(7.0, 4.6, 5.2)
-            : this.type === 'canteen'
-              ? new THREE.BoxGeometry(7.2, 4.2, 6.2)
+            : this.type === 'office'
+              ? new THREE.BoxGeometry(7.0, 4.6, 5.2)
+              : this.type === 'research_lab'
+                ? new THREE.BoxGeometry(6.4, 5.2, 5.4)
+                : this.type === 'canteen'
+                  ? new THREE.BoxGeometry(7.2, 4.2, 6.2)
         : this.type === 'supermarket'
           ? new THREE.BoxGeometry(13.2, 6.6, 8.8)
           : this.type === 'seafood_plant'
@@ -172,7 +184,7 @@ export class Building {
             ? 2.9
             : this.type === 'residential_area'
               ? 2.4
-        : this.type === 'barn' || this.type === 'bank' || this.type === 'tax_office'
+        : this.type === 'barn' || this.type === 'bank' || this.type === 'tax_office' || this.type === 'research_lab'
           ? 2.6
           : 2.2;
     this.hitMesh.userData = { entityType: 'building', entity: this };
@@ -190,8 +202,10 @@ export class Building {
           ? 3.8
           : this.type === 'office'
             ? 4.0
-            : this.type === 'canteen'
-              ? 4.2
+            : this.type === 'research_lab'
+              ? 4.1
+              : this.type === 'canteen'
+                ? 4.2
           : this.type === 'market' || this.type === 'agri_center' || this.type === 'transport_company'
             ? 5.0
             : 4.5;
@@ -2013,6 +2027,278 @@ export class Building {
     this.group.add(sign);
   }
 
+  /**
+   * Trung Tâm Nghiên Cứu Nông Nghiệp (Research Lab with scientific blue glass dome, botanical planter & rotating radar/telescope)
+   */
+  private buildResearchLab(): void {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 });
+    const slateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.62, metalness: 0.25 });
+    const labWallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
+    const cyanTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x06b6d4,
+      emissive: 0x0891b2,
+      emissiveIntensity: 0.25,
+      roughness: 0.35,
+    });
+    const domeGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.18,
+      roughness: 0.16,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+    });
+    const domeRibMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.48,
+    });
+    const soilMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.92 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.72 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.78 });
+
+    // --- State A: Unbuilt Blueprint Foundation ---
+    const blueprint = new THREE.Group();
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.14, 4.6), concreteMat);
+    pad.position.set(0, 0.07, 0);
+    pad.receiveShadow = true;
+    blueprint.add(pad);
+
+    const gridLineMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 });
+    [
+      [5.2, 0.03, 0.08, 0, -2.0],
+      [5.2, 0.03, 0.08, 0, 2.0],
+      [0.08, 0.03, 4.0, -2.56, 0],
+      [0.08, 0.03, 4.0, 2.56, 0],
+    ].forEach(([w, h, d, lx, lz]) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), gridLineMat);
+      strip.position.set(lx, 0.15, lz);
+      blueprint.add(strip);
+    });
+
+    const stakeMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.65 });
+    [
+      [-2.55, -2.0],
+      [2.55, -2.0],
+      [-2.55, 2.0],
+      [2.55, 2.0],
+    ].forEach(([sx, sz]) => {
+      const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.72, 6), stakeMat);
+      stake.position.set(sx, 0.42, sz);
+      stake.castShadow = true;
+      blueprint.add(stake);
+    });
+
+    const bpPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.85, 8), slateMat);
+    bpPost.position.set(0, 0.96, 1.35);
+    const bpBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 0.76, 0.14),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#0f172a', '#38bdf8', 'ĐẤT NGHIÊN CỨU · 500V', '#e0f2fe'),
+        roughness: 0.45,
+      }),
+    );
+    bpBoard.position.set(0, 1.98, 1.35);
+    blueprint.add(bpPost, bpBoard);
+
+    this.researchLabBlueprintGroup = blueprint;
+    this.group.add(blueprint);
+
+    // --- State B: Built Scientific Research Center ---
+    const built = new THREE.Group();
+    built.visible = false;
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.34, 4.6), concreteMat);
+    plinth.position.set(0, 0.17, 0);
+    plinth.receiveShadow = true;
+    plinth.castShadow = true;
+    built.add(plinth);
+
+    const mainWing = new THREE.Mesh(new THREE.BoxGeometry(5.0, 2.05, 3.6), labWallMat);
+    mainWing.position.set(0, 1.36, -0.3);
+    mainWing.castShadow = true;
+    mainWing.receiveShadow = true;
+    built.add(mainWing);
+
+    const plinthRing = new THREE.Mesh(new THREE.BoxGeometry(5.12, 0.24, 3.72), slateMat);
+    plinthRing.position.set(0, 0.44, -0.3);
+    built.add(plinthRing);
+
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(5.26, 0.22, 3.88), slateMat);
+    roofDeck.position.set(0, 2.48, -0.3);
+    roofDeck.castShadow = true;
+    built.add(roofDeck);
+
+    const cyanBand = new THREE.Mesh(new THREE.BoxGeometry(5.08, 0.14, 3.68), cyanTrimMat);
+    cyanBand.position.set(0, 2.26, -0.3);
+    built.add(cyanBand);
+
+    // Geodesic blue scientific glass dome on roof
+    const domeBase = new THREE.Mesh(new THREE.CylinderGeometry(1.78, 1.88, 0.22, 16), slateMat);
+    domeBase.position.set(0, 2.68, -0.32);
+    built.add(domeBase);
+
+    const domeSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(1.66, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      domeGlassMat,
+    );
+    domeSphere.position.set(0, 2.74, -0.32);
+    const domeWire = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1.68, 1),
+      domeRibMat,
+    );
+    domeWire.position.set(0, 2.74, -0.32);
+    domeWire.scale.set(1, 0.85, 1);
+    built.add(domeSphere, domeWire);
+
+    // Rooftop Rotating Telescope & Sensor Dish (side wing roof)
+    const telescopeGroup = new THREE.Group();
+    telescopeGroup.position.set(1.9, 2.75, -0.45);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.72, 8), steelMat);
+    mast.position.y = 0.28;
+    const scopeTube = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.86, 10), steelMat);
+    scopeTube.position.set(0, 0.68, 0.08);
+    scopeTube.rotation.x = -0.58;
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 10), cyanTrimMat);
+    lens.position.set(0, 0.9, 0.42);
+    lens.rotation.x = Math.PI / 2 - 0.58;
+    const dish = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.06, 0.16, 10),
+      steelMat,
+    );
+    dish.position.set(-0.34, 0.64, -0.05);
+    dish.rotation.z = 0.55;
+    telescopeGroup.add(mast, scopeTube, lens, dish);
+    this.researchTelescopeGroup = telescopeGroup;
+    built.add(telescopeGroup);
+
+    // Front Glass Lobby + Botanical Sample Planter Beds
+    const portal = new THREE.Mesh(new THREE.BoxGeometry(1.42, 1.75, 0.16), domeGlassMat);
+    portal.position.set(0, 1.22, 1.54);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.85), slateMat);
+    awning.position.set(0, 2.15, 1.82);
+    awning.rotation.x = 0.1;
+    built.add(portal, awning);
+
+    [-1.68, 1.68].forEach((px) => {
+      const planterBox = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.42, 0.72), slateMat);
+      planterBox.position.set(px, 0.52, 1.88);
+      planterBox.castShadow = true;
+      const soil = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.12, 0.58), soilMat);
+      soil.position.set(px, 0.72, 1.88);
+      built.add(planterBox, soil);
+
+      for (let b = -1; b <= 1; b++) {
+        const plantDome = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.42, 6), leafMat);
+        plantDome.position.set(px + b * 0.36, 0.94, 1.88);
+        plantDome.castShadow = true;
+        built.add(plantDome);
+      }
+
+      const labWin = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.92, 0.16), domeGlassMat);
+      labWin.position.set(px, 1.52, 1.54);
+      built.add(labWin);
+    });
+
+    // Illuminated Signboard
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(4.5, 0.68, 0.16),
+      new THREE.MeshStandardMaterial({
+        map: this.createSignCanvasTexture('#0f172a', '#22d3ee', 'TRUNG TÂM NGHIÊN CỨU', '#f8fafc'),
+        roughness: 0.38,
+      }),
+    );
+    sign.position.set(0, 2.95, 1.66);
+    sign.castShadow = true;
+    built.add(sign);
+
+    // 3D Floating Progress Bar + Status Sprite when active research is running
+    const progGroup = new THREE.Group();
+    progGroup.position.set(0, 4.7, 0);
+    progGroup.visible = false;
+    const barBg = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 0.22, 0.08),
+      new THREE.MeshBasicMaterial({ color: 0x0f172a }),
+    );
+    const barFill = new THREE.Mesh(
+      new THREE.BoxGeometry(2.44, 0.14, 0.1),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
+    );
+    barFill.position.set(0, 0, 0.01);
+    progGroup.add(barBg, barFill);
+    this.researchProgressBarFill = barFill;
+    this.researchProgressGroup = progGroup;
+    built.add(progGroup);
+
+    const statusMat = new THREE.SpriteMaterial({ transparent: true, depthWrite: false });
+    const statusSprite = new THREE.Sprite(statusMat);
+    statusSprite.position.set(0, 5.25, 0);
+    statusSprite.scale.set(3.8, 0.85, 1);
+    statusSprite.visible = false;
+    this.researchStatusSprite = statusSprite;
+    built.add(statusSprite);
+
+    this.researchLabBuiltGroup = built;
+    this.group.add(built);
+  }
+
+  public setResearchLabState(
+    built: boolean,
+    activeTechLabel: string | null,
+    progressPct: number,
+  ): void {
+    if (this.researchLabBlueprintGroup) {
+      this.researchLabBlueprintGroup.visible = !built;
+    }
+    if (this.researchLabBuiltGroup) {
+      this.researchLabBuiltGroup.visible = built;
+    }
+    const clampedPct = Math.max(0, Math.min(100, Math.round(progressPct)));
+    const active = built && Boolean(activeTechLabel);
+    if (this.researchProgressGroup && this.researchProgressBarFill) {
+      this.researchProgressGroup.visible = active;
+      if (active) {
+        const ratio = Math.max(0.04, clampedPct / 100);
+        this.researchProgressBarFill.scale.x = ratio;
+        this.researchProgressBarFill.position.x = -1.22 * (1 - ratio);
+      }
+    }
+    if (this.researchStatusSprite) {
+      this.researchStatusSprite.visible = active;
+      if (active && activeTechLabel) {
+        const key = `${activeTechLabel}:${clampedPct}`;
+        if (key !== this.lastResearchSpriteKey) {
+          this.lastResearchSpriteKey = key;
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 72;
+          const ctx = canvas.getContext('2d')!;
+          ctx.fillStyle = 'rgba(13, 21, 28, 0.92)';
+          ctx.beginPath();
+          ctx.roundRect(4, 4, 312, 64, 10);
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#22d3ee';
+          ctx.stroke();
+          ctx.fillStyle = '#e0f2fe';
+          ctx.font = 'bold 21px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`🔬 ${activeTechLabel} · ${clampedPct}%`, 160, 36);
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          const mat = this.researchStatusSprite.material as THREE.SpriteMaterial;
+          mat.map?.dispose();
+          mat.map = tex;
+          mat.needsUpdate = true;
+        }
+      }
+    }
+  }
+
   public setLockedRequiredLevel(level: number | null): void {
     if (this.lockedRequiredLevel === level) return;
     this.lockedRequiredLevel = level;
@@ -2084,6 +2370,9 @@ export class Building {
       for (let i = 0; i < this.coldFanGroups.length; i++) {
         this.coldFanGroups[i].rotation.y += delta * (i % 2 === 0 ? 5.2 : -5.2);
       }
+    }
+    if (this.researchTelescopeGroup && this.researchLabBuiltGroup?.visible) {
+      this.researchTelescopeGroup.rotation.y += delta * 0.55;
     }
 
     if (this.pulseAmount > 0) {

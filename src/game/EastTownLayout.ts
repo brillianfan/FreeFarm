@@ -55,6 +55,7 @@ export function getTruckParkingSlotRotationY(): number {
 
 export const FARM_ZONE_BUILDINGS = {
   office: { x: 21.2, z: 12.2, rotationY: Math.PI },
+  researchLab: { x: 14.5, z: 15.6, rotationY: Math.PI },
   canteen: { x: 35.2, z: 15.2, rotationY: Math.PI },
   fishWarehouse: { x: 4.5, z: 32.0, rotationY: Math.PI },
   fishRestArea: { x: 4.5, z: 39.8 },

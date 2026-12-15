@@ -20,6 +20,7 @@ import {
   ProfessionType,
   ReserveLimits,
   ServiceModalType,
+  TechId,
   TruckCargoKey,
 } from './types';
 import { WaterPond } from './WaterPond';
@@ -1455,6 +1456,9 @@ export interface WorldBridge {
   hasActiveAccountant(): boolean;
   getSeasonHarvestYieldMultiplier?(): number;
   getVehicleSpeedMultiplier?(): number;
+  hasTech?(techId: TechId): boolean;
+  isAutoSprinklerUnlocked?(): boolean;
+  applySuperYieldBonus?(qty: number): number;
   openShop(shop: ServiceModalType): void;
   openPlannedPlotModal(plotId: string): void;
   openLivestockLotModal(lotId: string): void;

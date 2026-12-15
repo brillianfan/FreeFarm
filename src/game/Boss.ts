@@ -191,6 +191,8 @@ export class Boss extends Unit {
       transport_company: 'Đang đi tới Công ty Vận Tải',
       supermarket: 'Đang đi tới Siêu Thị Hiện Đại',
       seafood_plant: 'Đang đi tới Nhà Máy Chế Biến Thủy Sản',
+      cold_storage: 'Đang đi tới Kho Lạnh Bảo Quản',
+      research_lab: 'Đang đi tới Trung Tâm Nghiên Cứu Nông Nghiệp',
     };
     this.statusText = targetLabels[building.type] ?? `Đang đi tới ${building.name}`;
 
@@ -206,8 +208,10 @@ export class Boss extends Unit {
       if (
         building.type === 'market' ||
         building.type === 'barn' ||
+        building.type === 'cold_storage' ||
         building.type === 'canteen' ||
         building.type === 'office' ||
+        building.type === 'research_lab' ||
         building.type === 'labor_center' ||
         building.type === 'agri_center' ||
         building.type === 'vet_center' ||

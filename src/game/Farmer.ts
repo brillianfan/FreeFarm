@@ -300,6 +300,7 @@ export class Farmer extends Unit {
   public assignedCropType: CropType = 'wheat';
 
   public carryingCrop: CropType | null = null;
+  public carryingCropAmount = 0;
   public attachedVehicle: Vehicle | null = null;
   public reservedMotorbike: Motorbike | null = null;
 
@@ -377,6 +378,7 @@ export class Farmer extends Unit {
 
   public level = 1;
   public unitXp = 0;
+  public unitXpFraction = 0;
   public kpiExpProgress = 0;
   public driverDeliveredTrips = 0;
   public consecutiveTrips = 0;
@@ -618,7 +620,13 @@ export class Farmer extends Unit {
     if (!this.profession || amount <= 0) return false;
     if (this.level >= MAX_UNIT_LEVEL) return false;
 
-    this.unitXp += amount;
+    const expMult = world?.hasTech?.('mech_exec_training') ? 1.15 : 1;
+    this.unitXpFraction += amount * expMult;
+    const wholeXp = Math.floor(this.unitXpFraction);
+    if (wholeXp <= 0) return false;
+    this.unitXpFraction -= wholeXp;
+
+    this.unitXp += wholeXp;
     let leveledUp = false;
     while (this.level < MAX_UNIT_LEVEL) {
       const nextReq = getUnitNextLevelXp(this.level);
@@ -2433,6 +2441,9 @@ export class Farmer extends Unit {
     } else if (plot.state === 'PLOWED') {
       this.startPlantingStep(plot, world);
     } else if (plot.state === 'growing') {
+      if (plot.needsWater && world.isAutoSprinklerUnlocked?.()) {
+        plot.waterCrop();
+      }
       if (plot.needsWater) {
         this.startWateringStep(plot, world);
       } else if (plot.needsFertilizer) {
@@ -3184,8 +3195,9 @@ export class Farmer extends Unit {
         const unloaded = this.attachedVehicle.unloadAll();
         Object.assign(cropCargo, unloaded);
       } else if (this.carryingCrop) {
-        cropCargo[this.carryingCrop] = 1;
+        cropCargo[this.carryingCrop] = this.carryingCropAmount > 0 ? this.carryingCropAmount : 1;
         this.carryingCrop = null;
+        this.carryingCropAmount = 0;
       }
       this.syncPropsVisibility();
 
@@ -5356,6 +5368,7 @@ export class Farmer extends Unit {
     savedDriverTaskPhase = 'none',
     savedCanteenTimer = 0,
     savedCanteenElapsedTimer?: number,
+    savedUnitXpFraction = 0,
   ): void {
     if (isLeveledProfession(this.profession)) {
       if (typeof savedLevel === 'number') {
@@ -5364,6 +5377,7 @@ export class Farmer extends Unit {
       if (typeof savedUnitXp === 'number') {
         this.unitXp = Math.max(getUnitXpForLevel(this.level), Math.floor(savedUnitXp));
       }
+      this.unitXpFraction = Math.max(0, Math.min(0.999, savedUnitXpFraction));
       if (typeof savedDailyWage === 'number' && savedDailyWage > 0) {
         this.dailyWage = Math.round(savedDailyWage);
       }
@@ -5840,11 +5854,16 @@ export class Farmer extends Unit {
         const plot = world.findPlotById(this.assignedPlotId);
         if (plot && plot.state === 'PLOWED') {
           plot.plant(this.assignedCropType);
+          if (world.isAutoSprinklerUnlocked?.()) {
+            plot.waterCrop();
+          }
           this.grantWorkKpiExp(2, world);
           world.playSound('plant');
           world.spawnFloatingText(
             this.getHeadWorldPosition(),
-            `Gieo ${CROP_CONFIG[this.assignedCropType].label}`,
+            world.isAutoSprinklerUnlocked?.()
+              ? `Gieo ${CROP_CONFIG[this.assignedCropType].label} (Tưới tự động)`
+              : `Gieo ${CROP_CONFIG[this.assignedCropType].label}`,
             'seed',
           );
           this.advanceAssignedPipeline(plot, world);
@@ -5910,7 +5929,10 @@ export class Farmer extends Unit {
         if (harvested) {
           const baseYield = CROP_CONFIG[harvested].harvestYield;
           const yieldMult = world.getSeasonHarvestYieldMultiplier?.() ?? 1;
-          const yieldAmount = Math.max(1, Math.floor(baseYield * yieldMult));
+          const baseSeasonYield = Math.max(1, Math.floor(baseYield * yieldMult));
+          const yieldAmount = world.applySuperYieldBonus
+            ? world.applySuperYieldBonus(baseSeasonYield)
+            : baseSeasonYield;
           world.grantCropHarvestExperience(
             harvested,
             plot?.position.clone().add(new THREE.Vector3(0, 1.4, 0)) ?? this.getHeadWorldPosition(),
@@ -5925,7 +5947,13 @@ export class Farmer extends Unit {
             );
           } else {
             this.carryingCrop = harvested;
+            this.carryingCropAmount = yieldAmount;
             this.syncPropsVisibility();
+            world.spawnFloatingText(
+              this.getHeadWorldPosition(),
+              `Thu hoạch +${yieldAmount} ${CROP_CONFIG[harvested].label}`,
+              harvested === 'corn' ? 'corn' : 'rice',
+            );
           }
           this.gainWorkXp(1, world);
           this.grantWorkKpiExp(yieldAmount * CROP_CONFIG[harvested].harvestExp + 5, world);
@@ -6110,7 +6138,11 @@ export class Farmer extends Unit {
       if (this.workTimer <= 0) {
         const pen = world.findPenById(this.assignedPenId);
         if (pen && pen.readyToCollect) {
-          const amt = pen.collectProduct();
+          const rawAmt = pen.collectProduct();
+          const amt =
+            rawAmt > 0 && world.applySuperYieldBonus
+              ? world.applySuperYieldBonus(rawAmt)
+              : rawAmt;
           if (amt > 0) {
             if (pen.type === 'chicken_coop') this.carryingEggs = amt;
             else this.carryingMilk = amt;
@@ -6159,6 +6191,9 @@ export class Farmer extends Unit {
           }
           if (p.state === 'PLOWED' && world.consumeSeed(this.assignedCropType)) {
             p.plant(this.assignedCropType);
+            if (world.isAutoSprinklerUnlocked?.()) {
+              p.waterCrop();
+            }
             plantedCount += 1;
           }
         }
@@ -6301,7 +6336,11 @@ export class Farmer extends Unit {
         this.activity = 'idle';
         this.salesScanTimer -= delta;
         if (this.salesScanTimer <= 0) {
-          this.salesScanTimer = 2.4;
+          const execSpeedFactor =
+            this.profession === 'wholesale_sales' && world.hasTech?.('mech_exec_training')
+              ? 0.5
+              : 1;
+          this.salesScanTimer = 2.4 * execSpeedFactor;
           this.runSalesMonitoringTick(world);
         }
       }
@@ -6314,13 +6353,19 @@ export class Farmer extends Unit {
           this.commandSalesStartWork(world);
         } else {
           const prospectingMultiplier = this.salesLevel >= 4 ? 0.8 : 1;
+          const execSpeedFactor =
+            this.profession === 'wholesale_sales' && world.hasTech?.('mech_exec_training')
+              ? 0.5
+              : 1;
           const priorityVip = world.isVipContractPrioritized(this.salesActiveContractId);
           this.salesWaitTimer =
             (res.status === 'dispatched'
               ? 3.5
               : priorityVip
                 ? 0.75
-                : 2.2) * prospectingMultiplier;
+                : 2.2) *
+            prospectingMultiplier *
+            execSpeedFactor;
         }
       }
     } else if (this.taskState === 'salesVipMarketing') {
@@ -6556,7 +6601,10 @@ export class Farmer extends Unit {
       if (this.workTimer <= 0) {
         const pond = world.findFishPondById(this.assignedFishPondId);
         if (pond && pond.readyToHarvest) {
-          const res = pond.harvestFish(world.getSeasonHarvestYieldMultiplier?.() ?? 1);
+          const res = pond.harvestFish(
+            world.getSeasonHarvestYieldMultiplier?.() ?? 1,
+            world.hasTech?.('bio_super_yield') ?? false,
+          );
           if (res.count > 0) {
             this.carryingFishSpecies = res.species;
             this.carryingFishCount = res.count;

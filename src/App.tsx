@@ -28,6 +28,7 @@ import {
   Map as MapIcon,
   MapPin,
   Maximize2,
+  Microscope,
   Minimize2,
   Minus,
   Package,
@@ -164,6 +165,8 @@ import {
   ProcessorSummary,
   PROFESSION_CONFIG,
   ProfessionType,
+  RESEARCH_LAB_BUILD_COST,
+  RESEARCH_LAB_REQUIRED_LEVEL,
   RESERVE_LIMIT_ITEMS,
   RETAIL_SALES_MAX_COUNT,
   SALES_COMMISSION_RATE,
@@ -172,6 +175,11 @@ import {
   ServiceModalType,
   SupermarketContract,
   SUPPLY_PRICES,
+  TECH_BRANCH_META,
+  TECH_ORDER_BY_BRANCH,
+  TECH_TREE_CONFIG,
+  TechBranchId,
+  TechId,
   TOTAL_FISH_POND_LOTS,
   TOTAL_LIVESTOCK_LOTS,
   TOTAL_PLOT_SLOTS,
@@ -324,8 +332,12 @@ function formatCatalogDuration(seconds: number): string {
 function getPriceCatalogGroups(
   farmLevel: number,
   accountantDiscountRate = ACCOUNTANT_DISCOUNT_RATE,
+  ecoEngineActive = false,
+  bioImmunityActive = false,
 ): PriceCatalogGroup[] {
   const currentFarmLevel = Math.max(1, farmLevel);
+  const ecoFactor = ecoEngineActive ? 0.8 : 1;
+  const bioMedFactor = bioImmunityActive ? 0.5 : 1;
   const plotRent = Math.round(
     PLOT_RENT_DAILY * (1 + PLOT_RENT_GROWTH_PER_LEVEL * (currentFarmLevel - 1)),
   );
@@ -350,13 +362,15 @@ function getPriceCatalogGroups(
       rows: [
         ...(['wheelbarrow', 'tiller', 'tractor', 'motorbike'] as const).map((type) => {
           const vehicle = VEHICLE_CONFIG[type];
+          const effectiveRent =
+            type === 'wheelbarrow' ? vehicle.rentDaily : Math.round(vehicle.rentDaily * ecoFactor);
           return {
             item: vehicle.label,
             cells: [
               type === 'motorbike'
                 ? `Di chuyển nhanh (${MOTORBIKE_SPEED} ô/s) · Quản lý, Thu mua & Sales > ${MOTORBIKE_AUTO_DISTANCE_THRESHOLD} ô · Tối đa ${MAX_MOTORBIKES}`
                 : `${vehicle.capacity} kiện · ${type === 'wheelbarrow' ? 'vận chuyển thủ công' : type === 'tiller' ? 'xới đất' : 'cày ruộng đa năng'}`,
-              `${formatCatalogPrice(vehicle.rentDaily)}/ngày`,
+              `${formatCatalogPrice(effectiveRent)}/ngày${type !== 'wheelbarrow' && ecoEngineActive ? ' (Eco -20%)' : ''}`,
               formatCatalogPrice(vehicle.buyPrice),
               type === 'motorbike'
                 ? 'Trung tâm Dịch vụ Nông nghiệp / Văn phòng Điều hành'
@@ -366,11 +380,12 @@ function getPriceCatalogGroups(
         }),
         ...TRUCK_TIER_ORDER.map((tier, index) => {
           const truck = TRUCK_TIER_CONFIG[tier];
+          const effectiveRent = Math.round(truck.rentDaily * ecoFactor);
           return {
             item: `${truck.label} (Hạng ${index + 1})`,
             cells: [
               `${truck.capacity} kiện hàng`,
-              `${formatCatalogPrice(truck.rentDaily)}/ngày`,
+              `${formatCatalogPrice(effectiveRent)}/ngày${ecoEngineActive ? ' (Eco -20%)' : ''}`,
               formatCatalogPrice(truck.buyPrice),
               'Công ty Vận tải',
             ],
@@ -380,7 +395,7 @@ function getPriceCatalogGroups(
           item: 'Tàu / Ghe chở cá đường thủy',
           cells: [
             `${FISH_BOAT_CAPACITY} cá`,
-            `${formatCatalogPrice(FISH_BOAT_RENT_DAILY)}/ngày`,
+            `${formatCatalogPrice(Math.round(FISH_BOAT_RENT_DAILY * ecoFactor))}/ngày${ecoEngineActive ? ' (Eco -20%)' : ''}`,
             formatCatalogPrice(FISH_BOAT_BUY_PRICE),
             'Bến Cảng Thủy Sản / Công Ty Vận Tải · tặng ngày thuê đầu ở Lv.6',
           ],
@@ -582,21 +597,23 @@ function getPriceCatalogGroups(
         {
           item: 'Thuốc chữa bệnh cá',
           cells: [
-            `${formatCatalogPrice(SUPPLY_PRICES.fishMedicine)}/lọ`,
-            `${formatCatalogPrice(getWholesalePrice(SUPPLY_PRICES.fishMedicine))}/lọ`,
+            `${formatCatalogPrice(Math.round(SUPPLY_PRICES.fishMedicine * bioMedFactor))}/lọ`,
+            `${formatCatalogPrice(Math.round(getWholesalePrice(SUPPLY_PRICES.fishMedicine) * bioMedFactor))}/lọ`,
             'Chữa bệnh cho cá tại ao',
             'Trung tâm Dịch vụ Nông nghiệp',
-            'Lưu tại Nhà Kho Thủy Sản; cần Quản lý Vùng nuôi cá',
+            bioImmunityActive
+              ? 'Đã giảm 50% nhờ Kháng Bệnh Tự Nhiên; lưu tại Nhà Kho Thủy Sản'
+              : 'Lưu tại Nhà Kho Thủy Sản; cần Quản lý Vùng nuôi cá',
           ],
         },
         {
           item: 'Phí gọi Bác sĩ Thú y',
           cells: [
-            `${formatCatalogPrice(VET_BASE_FEE)}/lần`,
+            `${formatCatalogPrice(Math.round(VET_BASE_FEE * bioMedFactor))}/lần`,
             'Không áp dụng',
             'Khám và chăm sóc vật nuôi',
             'Trung tâm Thú y',
-            `Kế toán: ${formatCatalogPrice(Math.round(VET_BASE_FEE * (1 - accountantDiscountRate)))}/lần`,
+            `Kế toán: ${formatCatalogPrice(Math.round(Math.round(VET_BASE_FEE * bioMedFactor) * (1 - accountantDiscountRate)))}/lần${bioImmunityActive ? ' (đã giảm 50% Kháng Bệnh)' : ''}`,
           ],
         },
       ],
@@ -965,6 +982,21 @@ export default function App() {
     todayMealsServed: 0,
     canteenFoodQueue: [],
     candidateRefreshCountToday: 0,
+    hasResearchLab: false,
+    researchLabUnlocked: false,
+    unlockedTechs: [],
+    activeResearchId: null,
+    researchTimer: 0,
+    researchDuration: 0,
+    vetFee: VET_BASE_FEE,
+    fishMedicinePrice: SUPPLY_PRICES.fishMedicine,
+    fishMedicineWholesalePrice: getWholesalePrice(SUPPLY_PRICES.fishMedicine),
+    bioImmunityActive: false,
+    frostResistantActive: false,
+    superYieldActive: false,
+    ecoEngineDiscountActive: false,
+    autoSprinklerActive: false,
+    execTrainingActive: false,
   });
 
   const [hireCandidates, setHireCandidates] = useState<
@@ -1045,6 +1077,7 @@ export default function App() {
         cold_storage_rent: 0,
         tax: 0,
         supplies_livestock: 0,
+        research: 0,
         bank_repay: 0,
       },
     },
@@ -1771,11 +1804,13 @@ export default function App() {
   const afterAccountantDiscount = (price: number) =>
     Math.round(price * (1 - accountantOperatingDiscount));
 
-  const vetFee = afterAccountantDiscount(VET_BASE_FEE);
+  const vetFee = resources.vetFee;
+  const ecoRentMult = resources.ecoEngineDiscountActive ? 0.8 : 1;
   const wheelbarrowRentFee = afterAccountantDiscount(SUPPLY_PRICES.wheelbarrowRentDaily);
-  const tillerRentFee = afterAccountantDiscount(SUPPLY_PRICES.tillerRentDaily);
-  const tractorRentFee = afterAccountantDiscount(SUPPLY_PRICES.tractorRentDaily);
-  const motorbikeRentFee = afterAccountantDiscount(SUPPLY_PRICES.motorbikeRentDaily);
+  const tillerRentFee = afterAccountantDiscount(Math.round(SUPPLY_PRICES.tillerRentDaily * ecoRentMult));
+  const tractorRentFee = afterAccountantDiscount(Math.round(SUPPLY_PRICES.tractorRentDaily * ecoRentMult));
+  const motorbikeRentFee = afterAccountantDiscount(Math.round(SUPPLY_PRICES.motorbikeRentDaily * ecoRentMult));
+  const fishBoatRentFee = afterAccountantDiscount(Math.round(FISH_BOAT_RENT_DAILY * ecoRentMult));
   const plotRentPrice = Math.round(
     PLOT_RENT_DAILY * (1 + PLOT_RENT_GROWTH_PER_LEVEL * (resources.farmLevel - 1)),
   );
@@ -3211,6 +3246,7 @@ export default function App() {
                   | 'cold_storage_rent'
                   | 'tax'
                   | 'supplies_livestock'
+                  | 'research'
                   | 'bank_repay'
                 >;
                 label: string;
@@ -3270,6 +3306,12 @@ export default function App() {
                   label: 'Mua vật tư/con giống',
                   value: viewExpense.supplies_livestock,
                   accent: 'text-rose-200',
+                },
+                {
+                  key: 'research',
+                  label: 'Chi phí Nghiên Cứu & Nâng Cấp',
+                  value: viewExpense.research ?? 0,
+                  accent: 'text-cyan-300',
                 },
                 {
                   key: 'bank_repay',
@@ -5590,6 +5632,329 @@ export default function App() {
         </div>
       )}
 
+      {/* Research Lab & Tech Tree Modal (Trung Tâm Nghiên Cứu Nông Nghiệp — Lv.5) */}
+      {activeShop === 'research_lab' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Trung Tâm Nghiên Cứu Nông Nghiệp"
+          className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[920px] max-w-[95vw] rounded-xl bg-[#0d151c] border border-cyan-500/40 shadow-2xl p-4 max-h-[86vh] overflow-y-auto"
+        >
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-cyan-500/20">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-cyan-950 border border-cyan-400/40 flex items-center justify-center shrink-0">
+                <Microscope className="w-4 h-4 text-cyan-300" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-white truncate">
+                  Trung Tâm Nghiên Cứu & Cây Công Nghệ Nông Nghiệp
+                </h2>
+                <p className="text-[11px] text-slate-400 truncate">
+                  Mỗi thời điểm chỉ nghiên cứu 1 công nghệ · Cộng hưởng vĩnh viễn toàn trang trại
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.focusResearchLab()}
+                className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#14222d] hover:bg-[#1a2e3d] border border-cyan-500/30 text-[11px] font-semibold text-cyan-200 cursor-pointer flex items-center gap-1"
+                title="Đưa camera tới Trung Tâm Nghiên Cứu"
+              >
+                <MapPin className="w-3.5 h-3.5 text-cyan-300" />
+                <span className="hidden sm:inline">Định vị</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveShop(null)}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Đóng Trung Tâm Nghiên Cứu"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 space-y-3 text-xs">
+            {!resources.researchLabUnlocked ? (
+              <div className="p-3.5 rounded-lg bg-[#1c1610] border border-amber-500/40 text-amber-100 flex items-start gap-2.5">
+                <Lock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold">
+                    Trung Tâm Nghiên Cứu mở khóa từ Trang trại Lv.{RESEARCH_LAB_REQUIRED_LEVEL}
+                  </div>
+                  <p className="text-[11px] text-amber-200/85 tabular-nums">
+                    Cấp hiện tại: Lv.{resources.farmLevel}/{RESEARCH_LAB_REQUIRED_LEVEL}. Đạt Lv.
+                    {RESEARCH_LAB_REQUIRED_LEVEL} để khởi công mái vòm khoa học ({RESEARCH_LAB_BUILD_COST}{' '}
+                    Vàng) và mở khóa 2 nhánh Công nghệ Giống & Cơ Giới Hóa.
+                  </p>
+                </div>
+              </div>
+            ) : !resources.hasResearchLab ? (
+              <div className="p-4 rounded-lg bg-[#111e28] border border-cyan-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="font-bold text-cyan-200">
+                    Khu đất Mái Vòm Khoa Học đã sẵn sàng khởi công
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    Xây dựng Trung Tâm Nghiên Cứu Nông Nghiệp gần Văn Phòng Điều Hành để mở khóa
+                    Cây Công Nghệ 6 cấp (Kháng bệnh, Chịu lạnh, Siêu năng suất, Eco động cơ, Tưới tự
+                    động & Đào tạo cấp cao).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={resources.gold < RESEARCH_LAB_BUILD_COST}
+                  onClick={() => engineRef.current?.buildResearchLab()}
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white font-bold font-mono-num shrink-0 cursor-pointer"
+                >
+                  Xây Trung Tâm ({RESEARCH_LAB_BUILD_COST.toLocaleString('vi-VN')} Vàng)
+                </button>
+              </div>
+            ) : (
+              <div className="p-3 rounded-lg bg-[#111e28] border border-cyan-500/30 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-cyan-200">
+                    Tiến độ Cây Công Nghệ:{' '}
+                    <span className="font-mono-num text-white">
+                      {resources.unlockedTechs.length}/6 công nghệ hoàn thành
+                    </span>
+                  </div>
+                  <div className="font-mono-num text-[11px] text-slate-300">
+                    Farm Lv.{resources.farmLevel} · Ngân quỹ:{' '}
+                    <span className="text-amber-300 font-semibold">
+                      {resources.gold.toLocaleString('vi-VN')}V
+                    </span>
+                  </div>
+                </div>
+
+                {resources.activeResearchId ? (
+                  (() => {
+                    const activeCfg = TECH_TREE_CONFIG[resources.activeResearchId];
+                    const duration = Math.max(1, resources.researchDuration || activeCfg.durationSec);
+                    const pct = Math.max(
+                      0,
+                      Math.min(100, Math.round(((duration - resources.researchTimer) / duration) * 100)),
+                    );
+                    const remainSec = Math.max(0, Math.ceil(resources.researchTimer));
+                    return (
+                      <div className="p-2.5 rounded-lg bg-[#0b141b] border border-cyan-400/45 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-cyan-200">
+                            Đang nghiên cứu: <strong className="text-white">{activeCfg.name}</strong>
+                          </span>
+                          <span className="font-mono-num text-cyan-300 font-semibold">
+                            Còn {remainSec}s / {duration}s ({pct}%)
+                          </span>
+                        </div>
+                        <div className="w-full h-2 rounded bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-cyan-400 transition-[width] duration-200"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <div className="text-[11px] text-slate-300">
+                    Phòng thí nghiệm đang rảnh — Chọn một công nghệ khả dụng bên dưới để bắt đầu nghiên cứu.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 2-Branch Sequential Tech Tree */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(['bio', 'mech'] as TechBranchId[]).map((branchId) => {
+                const branchMeta = TECH_BRANCH_META[branchId];
+                const techIds = TECH_ORDER_BY_BRANCH[branchId];
+                const isBio = branchId === 'bio';
+
+                return (
+                  <div
+                    key={branchId}
+                    className={`p-3 rounded-lg bg-[#101921] border ${
+                      isBio ? 'border-emerald-500/30' : 'border-sky-500/30'
+                    } space-y-2`}
+                  >
+                    <div className="pb-2 border-b border-white/10">
+                      <div
+                        className={`font-bold text-xs ${
+                          isBio ? 'text-emerald-300' : 'text-sky-300'
+                        }`}
+                      >
+                        {branchMeta.label}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">{branchMeta.subtitle}</div>
+                    </div>
+
+                    <div className="space-y-0">
+                      {techIds.map((techId, idx) => {
+                        const tech = TECH_TREE_CONFIG[techId];
+                        const isUnlocked = resources.unlockedTechs.includes(techId);
+                        const isResearchingThis = resources.activeResearchId === techId;
+                        const prereqUnlocked =
+                          tech.prerequisite === null ||
+                          resources.unlockedTechs.includes(tech.prerequisite);
+                        const levelMet = resources.farmLevel >= tech.requiredLevel;
+                        const hasGold = resources.gold >= tech.cost;
+                        const busyOther =
+                          resources.activeResearchId !== null &&
+                          resources.activeResearchId !== techId;
+                        const canStart =
+                          resources.hasResearchLab &&
+                          !isUnlocked &&
+                          !isResearchingThis &&
+                          !busyOther &&
+                          prereqUnlocked &&
+                          levelMet &&
+                          hasGold;
+
+                        let statusText = 'Sẵn sàng';
+                        let statusClass =
+                          'bg-cyan-950 border-cyan-500/40 text-cyan-200';
+                        if (isUnlocked) {
+                          statusText = 'Đã hoàn thành';
+                          statusClass =
+                            'bg-emerald-950 border-emerald-500/45 text-emerald-300';
+                        } else if (isResearchingThis) {
+                          statusText = 'Đang nghiên cứu';
+                          statusClass =
+                            'bg-amber-950 border-amber-400/50 text-amber-200';
+                        } else if (!resources.hasResearchLab) {
+                          statusText = resources.researchLabUnlocked
+                            ? 'Chưa xây Lab'
+                            : `Mở ở Lv.${RESEARCH_LAB_REQUIRED_LEVEL}`;
+                          statusClass =
+                            'bg-slate-900 border-white/10 text-slate-400';
+                        } else if (!levelMet) {
+                          statusText = `Cần Farm Lv.${tech.requiredLevel}`;
+                          statusClass =
+                            'bg-slate-900 border-amber-500/30 text-amber-300';
+                        } else if (!prereqUnlocked && tech.prerequisite) {
+                          statusText = `Cần ${TECH_TREE_CONFIG[tech.prerequisite].shortLabel}`;
+                          statusClass =
+                            'bg-slate-900 border-white/10 text-slate-400';
+                        }
+
+                        return (
+                          <div key={techId}>
+                            {idx > 0 && (
+                              <div className="flex items-center pl-5 py-0.5" aria-hidden="true">
+                                <div
+                                  className={`w-0.5 h-3 ${
+                                    isUnlocked || prereqUnlocked
+                                      ? isBio
+                                        ? 'bg-emerald-500/60'
+                                        : 'bg-sky-500/60'
+                                      : 'bg-slate-700'
+                                  }`}
+                                />
+                              </div>
+                            )}
+
+                            <div
+                              className={`p-3 rounded-lg border space-y-2 ${
+                                isUnlocked
+                                  ? 'bg-[#10221c] border-emerald-500/45'
+                                  : isResearchingThis
+                                    ? 'bg-[#132331] border-cyan-400/65'
+                                    : 'bg-[#15202a] border-white/10'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] font-mono-num uppercase tracking-wide text-slate-400">
+                                    Bậc {tech.tier} · Yêu cầu Farm Lv.{tech.requiredLevel}
+                                  </div>
+                                  <div className="font-bold text-white text-xs mt-0.5">
+                                    {tech.name}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold shrink-0 ${statusClass}`}
+                                >
+                                  {statusText}
+                                </span>
+                              </div>
+
+                              <div
+                                className={`text-[11px] font-medium ${
+                                  isBio ? 'text-emerald-200' : 'text-sky-200'
+                                }`}
+                              >
+                                {tech.effectSummary}
+                              </div>
+                              <p className="text-[11px] text-slate-400 leading-snug">
+                                {tech.description}
+                              </p>
+
+                              {isResearchingThis ? (
+                                (() => {
+                                  const dur = Math.max(1, resources.researchDuration || tech.durationSec);
+                                  const pct = Math.max(
+                                    0,
+                                    Math.min(100, Math.round(((dur - resources.researchTimer) / dur) * 100)),
+                                  );
+                                  return (
+                                    <div className="space-y-1 pt-1">
+                                      <div className="flex justify-between text-[11px] font-mono-num text-cyan-200">
+                                        <span>Tiến trình</span>
+                                        <span>
+                                          {Math.max(0, Math.ceil(resources.researchTimer))}s / {dur}s ({pct}%)
+                                        </span>
+                                      </div>
+                                      <div className="w-full h-1.5 rounded bg-slate-800 overflow-hidden">
+                                        <div
+                                          className="h-full bg-cyan-400 transition-[width] duration-200"
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                      </div>
+                                    </div>
+                                  );
+                                })()
+                              ) : isUnlocked ? (
+                                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300 pt-0.5">
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Đang kích hoạt hiệu ứng trên toàn trang trại</span>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                  <span className="text-[11px] font-mono-num text-slate-300">
+                                    Thời gian: <strong className="text-white">{tech.durationSec}s</strong>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={!canStart}
+                                    onClick={() => engineRef.current?.startResearch(techId)}
+                                    className="min-h-[44px] px-3 py-2 rounded-lg font-semibold font-mono-num bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-800 disabled:text-slate-500 text-white cursor-pointer disabled:cursor-not-allowed"
+                                  >
+                                    {busyOther
+                                      ? 'Phòng Lab đang bận'
+                                      : !resources.hasResearchLab
+                                        ? 'Cần xây Lab trước'
+                                        : !levelMet
+                                          ? `Khóa Lv.${tech.requiredLevel}`
+                                          : !prereqUnlocked
+                                            ? 'Chưa mở Bậc trước'
+                                            : `Nghiên cứu · ${tech.cost.toLocaleString('vi-VN')}V`}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Employee Canteen Modal (Nhà Ăn Nhân Viên) */}
       {activeShop === 'canteen' && (
         <div className="game-modal pointer-events-auto absolute top-14 left-3 max-[899px]:top-12 max-[899px]:left-1/2 max-[899px]:-translate-x-1/2 z-40 w-[680px] max-w-[94vw] rounded-xl bg-[#18211b]/96 border border-amber-400/45 shadow-2xl p-4 max-h-[86vh] overflow-y-auto">
@@ -7771,7 +8136,10 @@ export default function App() {
               })()}
               <div className="pt-2 border-t border-rose-400/20 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-semibold text-rose-200">Thuốc chữa bệnh cá · 30V lẻ / 24V sỉ</span>
+                  <span className="font-semibold text-rose-200">
+                    Thuốc chữa bệnh cá · {resources.fishMedicinePrice}V lẻ / {resources.fishMedicineWholesalePrice}V sỉ
+                    {resources.bioImmunityActive ? ' (Kháng Bệnh -50%)' : ''}
+                  </span>
                   <span className="text-rose-300">Nhà Kho: {resources.fishMedicineBottles} lọ</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -7780,22 +8148,22 @@ export default function App() {
                     onClick={() => engineRef.current?.buyFishMedicine(1)}
                     disabled={
                       resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
-                      resources.gold < SUPPLY_PRICES.fishMedicine
+                      resources.gold < resources.fishMedicinePrice
                     }
                     className="px-3 py-2 rounded-lg font-semibold bg-rose-800 hover:bg-rose-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                   >
-                    +1 lọ lẻ ({SUPPLY_PRICES.fishMedicine}V)
+                    +1 lọ lẻ ({resources.fishMedicinePrice}V)
                   </button>
                   <button
                     type="button"
                     onClick={() => engineRef.current?.buyFishMedicine(5, true)}
                     disabled={
                       resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
-                      resources.gold < getWholesalePrice(SUPPLY_PRICES.fishMedicine) * 5
+                      resources.gold < resources.fishMedicineWholesalePrice * 5
                     }
                     className="px-3 py-2 rounded-lg font-semibold bg-pink-800 hover:bg-pink-700 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
                   >
-                    +5 lọ sỉ ({getWholesalePrice(SUPPLY_PRICES.fishMedicine) * 5}V)
+                    +5 lọ sỉ ({resources.fishMedicineWholesalePrice * 5}V)
                   </button>
                 </div>
               </div>
@@ -7843,6 +8211,11 @@ export default function App() {
               {resources.hasAccountant && (
                 <span className="block text-emerald-300 mt-1">
                   Đang áp dụng giảm 15% phí dịch vụ nhờ Kế toán ({vetFee}V/lần).
+                </span>
+              )}
+              {resources.bioImmunityActive && (
+                <span className="block text-cyan-300 mt-1">
+                  Công nghệ Kháng Bệnh Tự Nhiên đang giảm 50% tỷ lệ dịch bệnh & phí Thú y ({vetFee}V/lần).
                 </span>
               )}
             </div>
@@ -9233,11 +9606,11 @@ export default function App() {
                             onClick={() => engineRef.current?.acquireFishBoat('rent')}
                             disabled={
                               resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
-                              resources.gold < getLotRentFee(FISH_BOAT_RENT_DAILY)
+                              resources.gold < fishBoatRentFee
                             }
                             className="px-2 py-1 rounded bg-cyan-800 hover:bg-cyan-700 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
                           >
-                            Thuê ({FISH_BOAT_RENT_DAILY}V/ngày)
+                            Thuê ({fishBoatRentFee}V/ngày)
                           </button>
                           <button
                             type="button"
@@ -9616,7 +9989,7 @@ export default function App() {
               <div className="space-y-2">
                 {TRUCK_TIER_ORDER.map((tier: TruckTier) => {
                   const cfg = TRUCK_TIER_CONFIG[tier];
-                  const tierRent = getLotRentFee(cfg.rentDaily);
+                  const tierRent = afterAccountantDiscount(Math.round(cfg.rentDaily * ecoRentMult));
                   const tierBuy = cfg.buyPrice;
                   const ownedCount =
                     tier === 'light'
@@ -9714,11 +10087,11 @@ export default function App() {
                         onClick={() => engineRef.current?.acquireFishBoat('rent')}
                         disabled={
                           resources.farmLevel < FISH_POND_REQUIRED_LEVEL ||
-                          resources.gold < getLotRentFee(FISH_BOAT_RENT_DAILY)
+                          resources.gold < fishBoatRentFee
                         }
                         className="px-2 py-1 rounded bg-cyan-800 hover:bg-cyan-700 disabled:bg-slate-700 disabled:text-slate-400 text-[10px] font-semibold text-white cursor-pointer"
                       >
-                        Thuê 100V/ngày
+                        Thuê {fishBoatRentFee}V/ngày
                       </button>
                       <button
                         type="button"
@@ -12008,7 +12381,12 @@ export default function App() {
 
       {priceCatalogOpen &&
         (() => {
-          const groups = getPriceCatalogGroups(resources.farmLevel, accountantOperatingDiscount);
+          const groups = getPriceCatalogGroups(
+            resources.farmLevel,
+            accountantOperatingDiscount,
+            resources.ecoEngineDiscountActive,
+            resources.bioImmunityActive,
+          );
           const activeGroup = groups.find((group) => group.id === priceCatalogTab) ?? groups[0];
           const tabLabels: Array<{ id: PriceCatalogTab; label: string }> = [
             { id: 'vehicles', label: 'Phương tiện & Máy móc' },
@@ -12732,6 +13110,67 @@ export default function App() {
           >
             <Briefcase className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>Điều Hành</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeShop === 'research_lab') {
+                setActiveShop(null);
+              } else {
+                openShopModal('research_lab');
+                engineRef.current?.focusResearchLab();
+              }
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+              !resources.researchLabUnlocked
+                ? 'bg-white/[0.02] hover:bg-white/10 text-slate-400 border-white/10'
+                : activeShop === 'research_lab'
+                  ? 'bg-cyan-700/85 border-cyan-400/60 text-white'
+                  : 'bg-white/5 hover:bg-white/15 text-cyan-100 border-cyan-400/30'
+            }`}
+            title={
+              !resources.researchLabUnlocked
+                ? `Mở khóa Trung Tâm Nghiên Cứu ở Trang trại Lv.${RESEARCH_LAB_REQUIRED_LEVEL}`
+                : !resources.hasResearchLab
+                  ? `Xây Trung Tâm Nghiên Cứu (${RESEARCH_LAB_BUILD_COST}V)`
+                  : 'Mở Trung Tâm Nghiên Cứu & Cây Công Nghệ'
+            }
+          >
+            {!resources.researchLabUnlocked ? (
+              <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Microscope className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            )}
+            <span>Nghiên Cứu</span>
+            {!resources.researchLabUnlocked ? (
+              <span className="text-[10px] font-mono-num text-amber-300">
+                Lv.{RESEARCH_LAB_REQUIRED_LEVEL}
+              </span>
+            ) : !resources.hasResearchLab ? (
+              <span className="text-[10px] font-mono-num text-amber-300">
+                {RESEARCH_LAB_BUILD_COST}V
+              </span>
+            ) : resources.activeResearchId ? (
+              <span className="text-[10px] font-mono-num text-cyan-200">
+                {Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    Math.round(
+                      ((Math.max(1, resources.researchDuration) - resources.researchTimer) /
+                        Math.max(1, resources.researchDuration)) *
+                        100,
+                    ),
+                  ),
+                )}
+                %
+              </span>
+            ) : (
+              <span className="text-[10px] font-mono-num text-emerald-300">
+                {resources.unlockedTechs.length}/6
+              </span>
+            )}
           </button>
 
           <button

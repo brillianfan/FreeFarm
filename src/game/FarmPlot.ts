@@ -767,7 +767,12 @@ export class FarmPlot {
     mat.opacity = 0.75;
   }
 
-  public update(delta: number, growthMult = 1, waterDemandMult = 1): void {
+  public update(
+    delta: number,
+    growthMult = 1,
+    waterDemandMult = 1,
+    autoSprinklerUnlocked = false,
+  ): void {
     this.swayTime += delta * 2.2;
 
     if (this.careSprite.visible) {
@@ -805,8 +810,14 @@ export class FarmPlot {
       if (!waitingOnCare && this.growthTimer >= cycleCap - 0.01) {
         if (this.careCycle < cfg.careCycles) {
           this.careCycle += 1;
-          this.needsWater = true;
-          this.needsFertilizer = false;
+          if (autoSprinklerUnlocked) {
+            this.needsWater = false;
+            this.needsFertilizer = true;
+            this.syncSoilVisuals(true);
+          } else {
+            this.needsWater = true;
+            this.needsFertilizer = false;
+          }
           if (this.careCycle >= 2 && this.currentStage < 2) {
             this.currentStage = 2;
             this.syncStageMeshes();
