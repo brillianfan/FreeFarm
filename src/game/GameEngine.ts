@@ -41,6 +41,8 @@ import {
   BankSummary,
   BARN_EXP_VALUES,
   BUYER_MAX_COUNT,
+  CANDIDATE_FREE_REFRESHES_PER_DAY,
+  CANDIDATE_REFRESH_FEE,
   CANTEEN_MEAL_COST_ACCOUNTANT,
   CANTEEN_MEAL_COST_STANDARD,
   CANTEEN_SERVINGS_PER_FOOD_UNIT,
@@ -410,6 +412,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private lastFarmLevel = 1;
   private farmExpKpiMilestone = 0;
   private hireCandidates!: Record<'farmer' | 'worker', UnitCandidateOffer>;
+  private candidateRefreshCountToday = 0;
 
   // Camera Orbit/Pan State (Isometric feel)
   private camTarget = new THREE.Vector3(2.0, 0, -0.5);
@@ -1860,6 +1863,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     this.processEndOfDayTaxes();
 
     this.gameDay += 1;
+    this.candidateRefreshCountToday = 0;
 
     // 1. Advance 4-Season Cycle (3 days/season) & Tomorrow Weather Forecast
     const prevSeason = this.currentSeason;
@@ -2724,14 +2728,43 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return this.buildCandidateOffer(profession, chosen);
   }
 
-  public rerollHireCandidates(): void {
+  public rerollHireCandidates(): boolean {
+    const needsFee = this.candidateRefreshCountToday >= CANDIDATE_FREE_REFRESHES_PER_DAY;
+    if (needsFee) {
+      if (this.gold < CANDIDATE_REFRESH_FEE) {
+        this.audio.playWarn();
+        this.spawnFloatingText(
+          this.laborCenter.group.position.clone().add(new THREE.Vector3(0, 4.2, 0)),
+          `Không đủ ${CANDIDATE_REFRESH_FEE}V để tìm ứng viên mới!`,
+          'warn',
+        );
+        return false;
+      }
+      this.gold -= CANDIDATE_REFRESH_FEE;
+      this.recordFinance(
+        'expense',
+        'wages',
+        'Phí tìm ứng viên mới',
+        CANDIDATE_REFRESH_FEE,
+        `Làm mới danh sách ứng viên (Lượt ${this.candidateRefreshCountToday + 1} · Ngày ${this.gameDay})`,
+      );
+      this.audio.playCoin();
+    } else {
+      this.audio.playSelect();
+    }
+
+    this.candidateRefreshCountToday += 1;
     this.hireCandidates = {
       farmer: this.rollCandidate('farmer', this.hireCandidates?.farmer?.level),
       worker: this.rollCandidate('worker', this.hireCandidates?.worker?.level),
     };
-    this.audio.playSelect();
     this.skipSaveOnUnload = false;
     this.emitCandidates();
+    this.emitResources();
+    if (needsFee) {
+      this.emitFinance();
+    }
+    return true;
   }
 
   private emitCandidates(): void {
@@ -12897,6 +12930,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         farmer: { ...this.hireCandidates.farmer },
         worker: { ...this.hireCandidates.worker },
       },
+      candidateRefreshCountToday: this.candidateRefreshCountToday,
       gold: this.gold,
       wheatSeeds: this.wheatSeeds,
       cornSeeds: this.cornSeeds,
@@ -13716,6 +13750,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
           ? this.buildCandidateOffer('worker', savedWorkerOffer.level)
           : this.rollCandidate('worker'),
     };
+    this.candidateRefreshCountToday = Math.max(0, Math.floor(data.candidateRefreshCountToday ?? 0));
     const derivedSeason = getSeasonForDay(this.gameDay);
     this.currentSeason =
       data.currentSeason && data.currentSeason in SEASON_META
@@ -13948,6 +13983,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       farmer: this.rollCandidate('farmer'),
       worker: this.rollCandidate('worker'),
     };
+    this.candidateRefreshCountToday = 0;
     this.applyFarmProgressionLocks();
 
     this.focusFarm();
@@ -14192,6 +14228,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       totalMealsServed: this.totalMealsServed,
       todayMealsServed: this.dailyLedgers.get(this.gameDay)?.mealsServed ?? 0,
       canteenFoodQueue: this.getCanteenFoodQueue(),
+      candidateRefreshCountToday: this.candidateRefreshCountToday,
     });
   }
 

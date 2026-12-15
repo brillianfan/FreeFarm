@@ -795,6 +795,8 @@ export const UNIT_SPEED_BONUS_PER_LEVEL = 0.15;
 export const UNIT_HIRE_BROKERAGE_STEP = 0.25;
 export const UNIT_HIRE_WAGE_STEP = 0.2;
 export const UNIT_LEVELUP_WAGE_STEP = 0.15;
+export const CANDIDATE_FREE_REFRESHES_PER_DAY = 1;
+export const CANDIDATE_REFRESH_FEE = 15;
 
 export interface UnitCandidateOffer {
   profession: 'farmer' | 'worker';
@@ -1399,6 +1401,7 @@ export interface GameResources {
   totalMealsServed: number;
   todayMealsServed: number;
   canteenFoodQueue: CanteenFoodQueueItem[];
+  candidateRefreshCountToday: number;
 }
 
 export type FloatingTextTone = 'gold' | 'seed' | 'rice' | 'corn' | 'farmer' | 'water' | 'warn';
@@ -1874,6 +1877,7 @@ export interface SavedGameState {
   unpaidMealCost?: number;
   totalMealsServed?: number;
   hireCandidates?: Partial<Record<'farmer' | 'worker', UnitCandidateOffer>>;
+  candidateRefreshCountToday?: number;
   gold: number;
   wheatSeeds: number;
   cornSeeds: number;

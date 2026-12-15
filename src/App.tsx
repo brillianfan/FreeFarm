@@ -84,6 +84,8 @@ import {
   BankSummary,
   BUYER_MAX_COUNT,
   BUYER_WHOLESALE_DISCOUNT,
+  CANDIDATE_FREE_REFRESHES_PER_DAY,
+  CANDIDATE_REFRESH_FEE,
   CANTEEN_MEAL_COST_ACCOUNTANT,
   CANTEEN_MEAL_COST_STANDARD,
   CANTEEN_SERVINGS_PER_FOOD_UNIT,
@@ -949,6 +951,7 @@ export default function App() {
     totalMealsServed: 0,
     todayMealsServed: 0,
     canteenFoodQueue: [],
+    candidateRefreshCountToday: 0,
   });
 
   const [hireCandidates, setHireCandidates] = useState<
@@ -6698,19 +6701,58 @@ export default function App() {
                 Nhân sự trả lương định kỳ cuối mỗi ngày (7 phút/ngày). Nông dân & Công nhân xưởng
                 có <strong>Cấp độ nghề Lv.1–Lv.5</strong> (+15% tốc độ/cấp).
               </div>
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-                <span className="text-[11px] text-amber-200">
-                  Ứng viên Nông dân & Công nhân ngẫu nhiên Lv.1–Lv.3
-                </span>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.rerollHireCandidates()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer shrink-0"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Tìm ứng viên mới</span>
-                </button>
-              </div>
+              {(() => {
+                const hasFreeCandidateRefresh =
+                  resources.candidateRefreshCountToday < CANDIDATE_FREE_REFRESHES_PER_DAY;
+                const missingRefreshGold =
+                  !hasFreeCandidateRefresh && resources.gold < CANDIDATE_REFRESH_FEE;
+                return (
+                  <div className="pt-1 border-t border-white/10 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-amber-200">
+                          Ứng viên Nông dân & Công nhân ngẫu nhiên Lv.1–Lv.3
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          Miễn phí {CANDIDATE_FREE_REFRESHES_PER_DAY} lần/ngày • Các lượt sau:{' '}
+                          <span className="font-mono-num text-amber-200/90">
+                            {CANDIDATE_REFRESH_FEE}V/lần
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={missingRefreshGold}
+                        onClick={() => engineRef.current?.rerollHireCandidates()}
+                        title={
+                          missingRefreshGold
+                            ? `Không đủ ${CANDIDATE_REFRESH_FEE}V để tìm ứng viên mới`
+                            : undefined
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-semibold shrink-0 whitespace-nowrap transition-colors ${
+                          missingRefreshGold
+                            ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
+                            : hasFreeCandidateRefresh
+                              ? 'bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer'
+                              : 'bg-sky-700 hover:bg-sky-600 text-white cursor-pointer'
+                        }`}
+                      >
+                        <RefreshCw className="w-3 h-3 shrink-0" />
+                        <span className="font-mono-num">
+                          {hasFreeCandidateRefresh
+                            ? `Tìm ứng viên mới (Miễn phí 1/${CANDIDATE_FREE_REFRESHES_PER_DAY})`
+                            : `Tìm ứng viên mới (Phí ${CANDIDATE_REFRESH_FEE}V)`}
+                        </span>
+                      </button>
+                    </div>
+                    {missingRefreshGold && (
+                      <div className="text-[10px] font-medium text-rose-300 text-right">
+                        Không đủ {CANDIDATE_REFRESH_FEE}V để tìm ứng viên mới
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
