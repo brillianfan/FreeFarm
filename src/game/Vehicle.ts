@@ -379,7 +379,7 @@ export class Vehicle {
       type: this.type,
       isRented: this.isRented,
       dailyRent: this.dailyRent,
-      paintColor: this.type === 'truck' ? this.paintColor : undefined,
+      paintColor: this.type === 'truck' || this.type === 'motorbike' ? this.paintColor : undefined,
       x: Number(this.group.position.x.toFixed(3)),
       z: Number(this.group.position.z.toFixed(3)),
       rotationY: Number(this.group.rotation.y.toFixed(3)),
@@ -394,7 +394,8 @@ export class Vehicle {
       rentedAtDay: this.isRented ? this.rentedAtDay : undefined,
       impounded: this.impounded,
       assignedDriverId: this.type === 'truck' ? this.assignedDriverId : undefined,
-      parkSlotIndex: this.type === 'truck' ? this.parkSlotIndex : undefined,
+      parkSlotIndex:
+        this.type === 'truck' || this.type === 'motorbike' ? this.parkSlotIndex : undefined,
     };
   }
 
@@ -701,6 +702,206 @@ export class HandTiller extends Vehicle {
     cargoRack.position.set(0, 0.72, -0.22);
     cargoRack.castShadow = true;
     this.group.add(cargoRack);
+  }
+}
+
+export class Motorbike extends Vehicle {
+  constructor(
+    id: string,
+    position: THREE.Vector3,
+    rotationY = Math.PI,
+    isRented = false,
+    dailyRent = 0,
+    paintColor = '#0d9488',
+  ) {
+    super({
+      id,
+      type: 'motorbike',
+      name: isRented ? 'Xe máy (Thuê)' : 'Xe máy',
+      capacity: 0,
+      position,
+      rotationY,
+      isRented,
+      dailyRent: isRented ? (dailyRent || 20) : 0,
+      paintColor,
+    });
+    this.highlightRing.geometry.dispose();
+    this.highlightRing.geometry = new THREE.RingGeometry(0.62, 0.78, 24);
+    this.highlightRing.geometry.rotateX(-Math.PI / 2);
+
+    this.hitMesh.geometry.dispose();
+    this.hitMesh.geometry = new THREE.BoxGeometry(0.95, 1.35, 1.85);
+    this.hitMesh.position.y = 0.68;
+
+    this.buildMotorbikeMesh();
+  }
+
+  private buildMotorbikeMesh(): void {
+    const bodyPaintMat = new THREE.MeshStandardMaterial({
+      color: this.paintColor,
+      roughness: 0.34,
+      metalness: 0.28,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.55,
+      metalness: 0.45,
+    });
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.2,
+      metalness: 0.85,
+    });
+    const seatMat = new THREE.MeshStandardMaterial({
+      color: 0x1c1917,
+      roughness: 0.82,
+    });
+    const tireMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.88,
+    });
+    const headlightMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfef08a,
+      emissiveIntensity: 0.6,
+      roughness: 0.25,
+    });
+    const taillightMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xb91c1c,
+      emissiveIntensity: 0.55,
+      roughness: 0.3,
+    });
+
+    const makeWheel = (zPos: number) => {
+      const wheelGroup = new THREE.Group();
+      wheelGroup.position.set(0, 0.26, zPos);
+
+      const tire = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.065, 10, 18), tireMat);
+      tire.rotation.y = Math.PI / 2;
+      tire.castShadow = true;
+
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 12), chromeMat);
+      hub.rotation.z = Math.PI / 2;
+
+      const spokeA = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.34, 0.03), chromeMat);
+      const spokeB = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.34), chromeMat);
+      wheelGroup.add(tire, hub, spokeA, spokeB);
+
+      this.group.add(wheelGroup);
+      this.wheelMeshes.push(wheelGroup);
+    };
+    makeWheel(0.54);
+    makeWheel(-0.54);
+
+    const engineBlock = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.38), frameMat);
+    engineBlock.position.set(0, 0.32, -0.02);
+    engineBlock.castShadow = true;
+
+    const spineFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.96), frameMat);
+    spineFrame.position.set(0, 0.44, 0.02);
+    spineFrame.castShadow = true;
+
+    const swingarm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.5), frameMat);
+    swingarm.position.set(0, 0.3, -0.32);
+
+    const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.62, 10), chromeMat);
+    exhaustPipe.rotation.x = Math.PI / 2 - 0.12;
+    exhaustPipe.position.set(0.16, 0.28, -0.34);
+    exhaustPipe.castShadow = true;
+
+    const rearFairing = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.56), bodyPaintMat);
+    rearFairing.position.set(0, 0.56, -0.32);
+    rearFairing.castShadow = true;
+
+    const fuelTank = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.32), bodyPaintMat);
+    fuelTank.position.set(0, 0.63, 0.16);
+    fuelTank.rotation.x = 0.14;
+    fuelTank.castShadow = true;
+
+    const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.36, 0.16), bodyPaintMat);
+    frontShield.position.set(0, 0.64, 0.42);
+    frontShield.rotation.x = -0.22;
+    frontShield.castShadow = true;
+
+    const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.3), bodyPaintMat);
+    frontFender.position.set(0, 0.47, 0.55);
+    frontFender.rotation.x = 0.18;
+
+    const rearFender = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.26), frameMat);
+    rearFender.position.set(0, 0.52, -0.62);
+    rearFender.rotation.x = -0.25;
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.58), seatMat);
+    seat.position.set(0, 0.68, -0.16);
+    seat.castShadow = true;
+
+    [-0.09, 0.09].forEach((fx) => {
+      const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.58, 8), chromeMat);
+      fork.position.set(fx, 0.52, 0.47);
+      fork.rotation.x = -0.24;
+      this.group.add(fork);
+    });
+
+    const steerNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.035, 0.28, 8), frameMat);
+    steerNeck.position.set(0, 0.84, 0.39);
+    steerNeck.rotation.x = -0.22;
+
+    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.62, 8), chromeMat);
+    handlebar.rotation.z = Math.PI / 2;
+    handlebar.position.set(0, 0.94, 0.36);
+
+    [-0.27, 0.27].forEach((gx) => {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.11, 8), seatMat);
+      grip.rotation.z = Math.PI / 2;
+      grip.position.set(gx, 0.94, 0.36);
+
+      const mirrorStem = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.14, 6), frameMat);
+      mirrorStem.position.set(gx * 0.82, 1.01, 0.36);
+      const mirrorHead = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.03), chromeMat);
+      mirrorHead.position.set(gx * 0.85, 1.08, 0.35);
+      this.group.add(grip, mirrorStem, mirrorHead);
+    });
+
+    const headlight = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.08, 12), headlightMat);
+    headlight.rotation.x = Math.PI / 2;
+    headlight.position.set(0, 0.82, 0.47);
+
+    const taillight = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.05), taillightMat);
+    taillight.position.set(0, 0.62, -0.62);
+
+    this.group.add(
+      engineBlock,
+      spineFrame,
+      swingarm,
+      exhaustPipe,
+      rearFairing,
+      fuelTank,
+      frontShield,
+      frontFender,
+      rearFender,
+      seat,
+      steerNeck,
+      handlebar,
+      headlight,
+      taillight,
+    );
+  }
+
+  public override syncToDriver(driverPos: THREE.Vector3, driverYaw: number, stepDist: number): void {
+    const forwardX = Math.sin(driverYaw);
+    const forwardZ = Math.cos(driverYaw);
+    const offset = 0.14;
+    this.group.position.set(
+      driverPos.x + forwardX * offset,
+      0,
+      driverPos.z + forwardZ * offset,
+    );
+    this.group.rotation.y = driverYaw;
+
+    for (const wheel of this.wheelMeshes) {
+      wheel.rotation.x += stepDist * 3.8;
+    }
   }
 }
 

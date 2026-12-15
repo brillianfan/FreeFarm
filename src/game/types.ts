@@ -99,7 +99,10 @@ export type BuildingType =
   | 'grand_hotel'
   | 'seafood_plant';
 export type PlotState = 'UNPLOWED' | 'PLOWED' | 'growing' | 'ripe';
-export type VehicleType = 'wheelbarrow' | 'tiller' | 'tractor' | 'truck';
+export type VehicleType = 'wheelbarrow' | 'tiller' | 'tractor' | 'motorbike' | 'truck';
+export const MAX_MOTORBIKES = 6;
+export const MOTORBIKE_SPEED = 6.2;
+export const MOTORBIKE_AUTO_DISTANCE_THRESHOLD = 18;
 export type LandExpansionStatus = 'locked' | 'rented' | 'owned';
 export type MarketSellItemKey =
   | 'wheat'
@@ -756,6 +759,12 @@ export const VEHICLE_CONFIG: Record<
     buyPrice: 1000,
     capacity: 12,
   },
+  motorbike: {
+    label: 'Xe máy',
+    rentDaily: 20,
+    buyPrice: 400,
+    capacity: 0,
+  },
   truck: {
     label: 'Xe tải chở hàng',
     rentDaily: 60,
@@ -785,6 +794,8 @@ export const SUPPLY_PRICES = {
   tillerRentDaily: VEHICLE_CONFIG.tiller.rentDaily,
   tractor: VEHICLE_CONFIG.tractor.buyPrice,
   tractorRentDaily: VEHICLE_CONFIG.tractor.rentDaily,
+  motorbike: VEHICLE_CONFIG.motorbike.buyPrice,
+  motorbikeRentDaily: VEHICLE_CONFIG.motorbike.rentDaily,
   truck: VEHICLE_CONFIG.truck.buyPrice,
   truckRentDaily: VEHICLE_CONFIG.truck.rentDaily,
 };
@@ -1331,6 +1342,12 @@ export interface GameResources {
   tractorsRented: number;
   tractorsInUse: number;
   tractorsIdle: number;
+  motorbikeCount: number;
+  motorbikesOwned: number;
+  motorbikesRented: number;
+  motorbikesInUse: number;
+  motorbikesIdle: number;
+  bossRidingMotorbike: boolean;
   truckCount: number;
   truckLightCount: number;
   truckMediumCount: number;
@@ -1936,6 +1953,7 @@ export interface SavedGameState {
     x: number;
     z: number;
     rotationY: number;
+    attachedMotorbikeId?: string | null;
   };
   farmers: SavedFarmerData[];
   leavingFarmers?: SavedLeavingFarmerData[];

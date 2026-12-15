@@ -3,15 +3,19 @@ import { Building } from './Building';
 import { FarmPlot } from './FarmPlot';
 import { FishPond } from './FishPond';
 import { LivestockLot } from './LivestockLot';
+import { MOTORBIKE_SPEED } from './types';
 import { Unit, WorldBridge } from './Unit';
+import { Motorbike } from './Vehicle';
 
 /**
  * Boss - The Farm Owner (Dark navy blue Stickman wearing a brown cowboy hat).
  * Uses 1x1 Grid A* pathfinding to walk around obstacles, inspect the Barn/Market,
- * and assign Farmers to FarmPlots.
+ * assign Farmers to FarmPlots, and optionally ride a Motorbike manually.
  */
 export class Boss extends Unit {
   public statusText = 'Sẵn sàng quản lý trang trại';
+  public attachedMotorbike: Motorbike | null = null;
+  public reservedMotorbike: Motorbike | null = null;
 
   constructor(id: string, position: THREE.Vector3) {
     super({
@@ -71,15 +75,109 @@ export class Boss extends Unit {
     this.headGroup.add(cowboyHatGroup);
   }
 
+  public mountMotorbike(bike: Motorbike): void {
+    if (this.attachedMotorbike && this.attachedMotorbike !== bike) {
+      this.attachedMotorbike.driverId = null;
+    }
+    this.reservedMotorbike = null;
+    this.attachedMotorbike = bike;
+    bike.driverId = this.id;
+    this.setMotorbikeHelmet(true);
+    bike.syncToDriver(this.group.position, this.group.rotation.y, 0);
+  }
+
+  public dismountMotorbike(parkImmediately = false): Motorbike | null {
+    const bike = this.attachedMotorbike;
+    this.reservedMotorbike = null;
+    this.attachedMotorbike = null;
+    this.setMotorbikeHelmet(false);
+    if (bike) {
+      bike.driverId = null;
+      if (parkImmediately) {
+        bike.parkAtDesignatedSpot();
+      }
+    }
+    this.activity = 'idle';
+    this.statusText = 'Sẵn sàng quản lý trang trại';
+    return bike;
+  }
+
+  public override cancelAction(): void {
+    super.cancelAction();
+    this.dismountMotorbike(false);
+  }
+
+  public commandInteractMotorbike(bike: Motorbike, world: WorldBridge): void {
+    if (bike.impounded) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        bike.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+        'Xe máy đang bị Ngân Hàng tạm giữ!',
+        'warn',
+      );
+      return;
+    }
+    if (this.attachedMotorbike === bike) {
+      world.spawnFloatingText(this.getHeadWorldPosition(), 'Ông Chủ đang lái chiếc Xe máy này!', 'farmer');
+      return;
+    }
+    if (
+      (bike.driverId && bike.driverId !== this.id) ||
+      world.isMotorbikeReserved?.(bike.id, this.id)
+    ) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        bike.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+        'Xe máy đã có nhân viên khác sử dụng!',
+        'warn',
+      );
+      return;
+    }
+    if (this.attachedMotorbike) {
+      this.dismountMotorbike(false);
+    }
+    this.reservedMotorbike = bike;
+    this.statusText = 'Đang đi lấy Xe máy';
+    this.moveToAStar(bike.group.position, 0.95, () => {
+      this.reservedMotorbike = null;
+      if (
+        bike.impounded ||
+        (bike.driverId && bike.driverId !== this.id) ||
+        world.isMotorbikeReserved?.(bike.id, this.id)
+      ) {
+        this.activity = 'idle';
+        this.statusText = 'Xe máy đã có người lấy!';
+        world.playSound('warn');
+        return;
+      }
+      this.mountMotorbike(bike);
+      this.activity = 'pushing';
+      this.statusText = 'Đang lái Xe máy (6.2 ô/s)';
+      world.playSound('plant');
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        'Ông Chủ đã lên Xe máy! Click bản đồ để chạy nhanh',
+        'farmer',
+      );
+      world.onBossMotorbikeStateChange?.();
+    });
+  }
+
   public commandGoToGround(point: THREE.Vector3): void {
-    this.statusText = 'Đang di chuyển quanh trang trại';
+    this.reservedMotorbike = null;
+    this.statusText = this.attachedMotorbike
+      ? 'Đang lái Xe máy di chuyển'
+      : 'Đang di chuyển quanh trang trại';
     this.moveToAStar(point, 0.25, () => {
-      this.activity = 'idle';
-      this.statusText = 'Sẵn sàng quản lý trang trại';
+      this.activity = this.attachedMotorbike ? 'pushing' : 'idle';
+      this.statusText = this.attachedMotorbike
+        ? 'Đang lái Xe máy (6.2 ô/s)'
+        : 'Sẵn sàng quản lý trang trại';
     });
   }
 
   public commandInteractBuilding(building: Building, world: WorldBridge): void {
+    this.reservedMotorbike = null;
     const targetLabels: Record<string, string> = {
       market: 'Đang đi ra Khu Chợ Quê',
       barn: 'Đang đi tới Nhà Kho Đỏ',
@@ -99,8 +197,10 @@ export class Boss extends Unit {
     this.moveToAStar(building.interactPoint, 0.95, () => {
       const lookDir = new THREE.Vector3().subVectors(building.group.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
-      this.activity = 'idle';
-      this.statusText = 'Sẵn sàng quản lý trang trại';
+      this.activity = this.attachedMotorbike ? 'pushing' : 'idle';
+      this.statusText = this.attachedMotorbike
+        ? 'Đang lái Xe máy (6.2 ô/s)'
+        : 'Sẵn sàng quản lý trang trại';
 
       building.triggerPulse();
       if (
@@ -123,40 +223,60 @@ export class Boss extends Unit {
   }
 
   public commandInteractPlannedPlot(plot: FarmPlot, world: WorldBridge): void {
+    this.reservedMotorbike = null;
     this.statusText = `Đang đi xem quy hoạch ${plot.label}`;
     this.moveToAStar(plot.position, 2.0, () => {
       const lookDir = new THREE.Vector3().subVectors(plot.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
-      this.activity = 'idle';
-      this.statusText = 'Sẵn sàng quản lý trang trại';
+      this.activity = this.attachedMotorbike ? 'pushing' : 'idle';
+      this.statusText = this.attachedMotorbike
+        ? 'Đang lái Xe máy (6.2 ô/s)'
+        : 'Sẵn sàng quản lý trang trại';
       world.openPlannedPlotModal(plot.id);
     });
   }
 
   public commandInteractLivestockLot(lot: LivestockLot, world: WorldBridge): void {
+    this.reservedMotorbike = null;
     this.statusText = `Đang đi xem ${lot.label}`;
     this.moveToAStar(lot.interactPoint, 1.0, () => {
       const lookDir = new THREE.Vector3().subVectors(lot.center, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
-      this.activity = 'idle';
-      this.statusText = 'Sẵn sàng quản lý trang trại';
+      this.activity = this.attachedMotorbike ? 'pushing' : 'idle';
+      this.statusText = this.attachedMotorbike
+        ? 'Đang lái Xe máy (6.2 ô/s)'
+        : 'Sẵn sàng quản lý trang trại';
       world.openLivestockLotModal(lot.id);
     });
   }
 
   public commandInteractFishPond(pond: FishPond, world: WorldBridge): void {
+    this.reservedMotorbike = null;
     this.statusText = `Đang đi xem ${pond.label}`;
     this.moveToAStar(pond.interactPoint, 1.0, () => {
       const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
-      this.activity = 'idle';
-      this.statusText = 'Sẵn sàng quản lý trang trại';
+      this.activity = this.attachedMotorbike ? 'pushing' : 'idle';
+      this.statusText = this.attachedMotorbike
+        ? 'Đang lái Xe máy (6.2 ô/s)'
+        : 'Sẵn sàng quản lý trang trại';
       world.openFishPondModal(pond.id);
     });
   }
 
-  public override update(delta: number): void {
-    super.update(delta);
+  public override update(delta: number, vehicleSpeedMult = 1): void {
+    if (this.attachedMotorbike) {
+      this.updateMovement(delta, vehicleSpeedMult, MOTORBIKE_SPEED);
+      this.attachedMotorbike.syncToDriver(
+        this.group.position,
+        this.group.rotation.y,
+        this.lastStepDistance,
+      );
+      this.updateLimbAnimation(delta, false, false, false, true);
+    } else {
+      super.update(delta);
+    }
     this.updateOverheadLabels('Ông Chủ', this.statusText, 'none', 'normal');
   }
 }
+

@@ -6,6 +6,7 @@ import {
   EAST_TOWN_BAYS,
   FARM_ZONE_BUILDINGS,
   MACHINERY_YARD,
+  MOTORBIKE_PARKING_LOT,
   SEAFOOD_ROAD_SPUR,
   TRUCK_PARKING_LOT,
 } from './EastTownLayout';
@@ -147,6 +148,7 @@ export class EnvironmentBuilder {
     navGrid?.markWalkableRect(46.0, 15.1, 19.2, 2.8);
     this.buildAsphaltHighwayAndBays(scene, maxAnisotropy, navGrid);
     this.buildMachineryYard(scene, maxAnisotropy, navGrid);
+    this.buildMotorbikeParkingLot(scene, navGrid);
     this.buildTruckParkingLot(scene, navGrid);
     this.buildPastureZone(scene, maxAnisotropy, navGrid);
     this.buildSouthCanal(scene, navGrid);
@@ -777,6 +779,124 @@ export class EnvironmentBuilder {
       TRUCK_PARKING_LOT.width + 0.4,
       TRUCK_PARKING_LOT.depth + 0.4,
     );
+  }
+
+  private static buildMotorbikeParkingLot(scene: THREE.Scene, navGrid?: NavigationGrid): void {
+    const { x: cx, z: cz, width, depth, apronX, apronZ, apronWidth, apronDepth, slots } =
+      MOTORBIKE_PARKING_LOT;
+
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.86,
+      metalness: 0.05,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const apronMat = new THREE.MeshStandardMaterial({
+      color: 0x78716c,
+      roughness: 0.92,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const borderMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
+    const laneLineMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.48 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.65 });
+    const roofMat = new THREE.MeshStandardMaterial({
+      color: 0x0f766e,
+      roughness: 0.38,
+      metalness: 0.3,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const roofTrimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.35 });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+
+    // North pedestrian apron connecting directly to Canteen/Office walkways (walkable only, NOT truck road)
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(apronWidth, apronDepth), apronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(apronX, 0.025, apronZ);
+    apron.receiveShadow = true;
+    scene.add(apron);
+
+    // Concrete parking slab
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(width, 0.07, depth), concreteMat);
+    pad.position.set(cx, 0.035, cz);
+    pad.receiveShadow = true;
+    scene.add(pad);
+
+    // Yellow safety borders (South, West, East)
+    const southEdge = new THREE.Mesh(new THREE.BoxGeometry(width - 0.16, 0.02, 0.1), borderMat);
+    southEdge.position.set(cx, 0.075, cz + depth / 2 - 0.1);
+    const westEdge = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, depth - 0.16), borderMat);
+    westEdge.position.set(cx - width / 2 + 0.1, 0.075, cz);
+    const eastEdge = westEdge.clone();
+    eastEdge.position.x = cx + width / 2 - 0.1;
+    scene.add(southEdge, westEdge, eastEdge);
+
+    // 5 stall divider stripes creating 6 compact motorbike bays
+    [-2.0, -1.2, -0.4, 0.4, 1.2].forEach((offsetX) => {
+      const divider = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.018, 2.0), laneLineMat);
+      divider.position.set(cx + offsetX, 0.076, cz + 0.25);
+      scene.add(divider);
+    });
+
+    // Small wheel stops at the rear (South) of each stall
+    const stopMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.6 });
+    slots.forEach((slot) => {
+      const stop = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.12), stopMat);
+      stop.position.set(slot.x, 0.09, cz + depth / 2 - 0.28);
+      stop.castShadow = true;
+      scene.add(stop);
+    });
+
+    // Outer steel canopy posts (kept clear of stall entrances)
+    const postPositions: Array<[number, number]> = [
+      [cx - width / 2 + 0.18, cz - depth / 2 + 0.22],
+      [cx - width / 2 + 0.18, cz + depth / 2 - 0.22],
+      [cx + width / 2 - 0.18, cz - depth / 2 + 0.22],
+      [cx + width / 2 - 0.18, cz + depth / 2 - 0.22],
+      [cx, cz + depth / 2 - 0.18],
+    ];
+    postPositions.forEach(([px, pz]) => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.35, 0.14), steelMat);
+      pillar.position.set(px, 1.18, pz);
+      pillar.castShadow = true;
+      scene.add(pillar);
+    });
+
+    // Canopy roof covering the 6 stalls
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.2, 0.08, depth - 0.35), roofMat);
+    roof.position.set(cx, 2.38, cz + 0.18);
+    roof.rotation.x = 0.06;
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    const trimFront = new THREE.Mesh(new THREE.BoxGeometry(width + 0.24, 0.1, 0.08), roofTrimMat);
+    trimFront.position.set(cx, 2.46, cz - depth / 2 + 0.36);
+    const trimBack = new THREE.Mesh(new THREE.BoxGeometry(width + 0.24, 0.1, 0.08), roofTrimMat);
+    trimBack.position.set(cx, 2.28, cz + depth / 2);
+    scene.add(roof, trimFront, trimBack);
+
+    // Signpost: BÃI ĐẬU XE MÁY
+    const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.85, 8), postMat);
+    signPost.position.set(cx - width / 2 - 0.2, 0.92, cz - depth / 2 + 0.25);
+    signPost.castShadow = true;
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 0.44, 0.08),
+      new THREE.MeshStandardMaterial({
+        map: this.createBaySignTexture('BÃI ĐẬU XE MÁY', '#134e4a', '#5eead4'),
+        roughness: 0.45,
+      }),
+    );
+    signBoard.position.set(cx - width / 2 - 0.2, 1.9, cz - depth / 2 + 0.25);
+    scene.add(signPost, signBoard);
+
+    // Pedestrian walkable only — explicitly do NOT register in markTruckRoadRect
+    if (navGrid) {
+      navGrid.markWalkableRect(cx, cz, width + 0.4, depth + 0.4);
+      navGrid.markWalkableRect(apronX, apronZ, apronWidth + 0.4, apronDepth + 0.6);
+    }
   }
 
   private static buildTruckParkingLot(scene: THREE.Scene, navGrid?: NavigationGrid): void {

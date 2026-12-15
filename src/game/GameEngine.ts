@@ -13,9 +13,12 @@ import {
   getEastTownDeliveryBay,
   getEastTownDeliveryLane,
   getLoadingBayLanePosition,
+  getMotorbikeParkingSlotPosition,
+  getMotorbikeParkingSlotRotationY,
   getTruckParkingSlotPosition,
   getTruckParkingSlotRotationY,
   MACHINERY_YARD,
+  MOTORBIKE_PARKING_LOT,
   TRUCK_PARKING_LOT,
 } from './EastTownLayout';
 import { EnvironmentBuilder, PASTURE_ZONE } from './EnvironmentBuilder';
@@ -126,6 +129,7 @@ import {
   MarketSellItemKey,
   MAX_FARM_LEVEL,
   MAX_FISH_FEEDINGS,
+  MAX_MOTORBIKES,
   MAX_PEN_LEVEL,
   MAX_TRUCKS,
   PEN_BUILD_COST,
@@ -185,7 +189,7 @@ import {
   WeatherType,
 } from './MarketEconomy';
 import { Unit, WorldBridge } from './Unit';
-import { HandTiller, MiniTractor, Truck, Vehicle, Wheelbarrow } from './Vehicle';
+import { HandTiller, MiniTractor, Motorbike, Truck, Vehicle, Wheelbarrow } from './Vehicle';
 import { Veterinarian } from './Veterinarian';
 import { WaterPond } from './WaterPond';
 
@@ -1314,6 +1318,18 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       [FARM_ZONE_BUILDINGS.fishWarehouse.x, FARM_ZONE_BUILDINGS.fishWarehouse.z, 7.6, 7.6],
       [FARM_ZONE_BUILDINGS.fishRestArea.x, FARM_ZONE_BUILDINGS.fishRestArea.z, 7.6, 7.6],
       [MACHINERY_YARD.x, MACHINERY_YARD.z, MACHINERY_YARD.width + 2.0, MACHINERY_YARD.depth + 2.0],
+      [
+        MOTORBIKE_PARKING_LOT.x,
+        MOTORBIKE_PARKING_LOT.z,
+        MOTORBIKE_PARKING_LOT.width + 1.4,
+        MOTORBIKE_PARKING_LOT.depth + 1.4,
+      ],
+      [
+        MOTORBIKE_PARKING_LOT.apronX,
+        MOTORBIKE_PARKING_LOT.apronZ,
+        MOTORBIKE_PARKING_LOT.apronWidth + 1.0,
+        MOTORBIKE_PARKING_LOT.apronDepth + 1.0,
+      ],
       [9.2, 1.4, 4.6, 3.6],
       [AQUACULTURE_PIER.x, AQUACULTURE_PIER.z, 7.0, 5.5],
       [41.5, 26.8, 66.0, 3.2],
@@ -2487,6 +2503,9 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       this.vehicles.find((v) => !v.impounded && v.type !== 'truck') ??
       this.vehicles.find((v) => !v.impounded);
     if (targetVehicle) {
+      if (this.boss.attachedMotorbike === targetVehicle) {
+        this.boss.dismountMotorbike(false);
+      }
       if (targetVehicle.driverId) {
         const driver = this.farmers.find((f) => f.id === targetVehicle.driverId);
         if (driver) {
@@ -4131,7 +4150,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     let bestFallback: Vehicle | null = null;
     let bestFallbackDist = Infinity;
     for (const v of this.vehicles) {
-      if (v.driverId === null && !v.impounded) {
+      if (v.driverId === null && !v.impounded && v.type !== 'truck' && v.type !== 'motorbike') {
         const d = v.group.position.distanceToSquared(fromPos);
         if (v.type === 'wheelbarrow') {
           if (d < bestWheelbarrowDist) {
@@ -4145,6 +4164,48 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       }
     }
     return bestWheelbarrow ?? bestFallback;
+  }
+
+  public isMotorbikeReserved(bikeId: string, excludeUnitId?: string): boolean {
+    if (
+      this.boss.id !== excludeUnitId &&
+      (this.boss.attachedMotorbike?.id === bikeId || this.boss.reservedMotorbike?.id === bikeId)
+    ) {
+      return true;
+    }
+    for (const f of this.farmers) {
+      if (f.id === excludeUnitId) continue;
+      if (f.attachedVehicle?.id === bikeId || f.reservedMotorbike?.id === bikeId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public findFreeMotorbike(fromPos: THREE.Vector3): Motorbike | null {
+    let best: Motorbike | null = null;
+    let bestDist = Infinity;
+    for (const v of this.vehicles) {
+      if (
+        v instanceof Motorbike &&
+        !v.impounded &&
+        v.driverId === null &&
+        !this.isMotorbikeReserved(v.id)
+      ) {
+        const d = v.group.position.distanceToSquared(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = v;
+        }
+      }
+    }
+    return best;
+  }
+
+  public onBossMotorbikeStateChange(): void {
+    this.emitSelection();
+    this.emitResources();
+    this.emitExpansion();
   }
 
   public findNearestFreeWheelbarrow(fromPos: THREE.Vector3): Vehicle | null {
@@ -9949,6 +10010,23 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     return new THREE.Vector3(48.3 + safeIdx * 2.45, 0, 2.8);
   }
 
+  private getMotorbikeCount(): number {
+    return this.vehicles.filter((v): v is Motorbike => v instanceof Motorbike).length;
+  }
+
+  private allocateFreeMotorbikeParkSlot(): number {
+    const usedSlots = new Set<number>();
+    for (const v of this.vehicles) {
+      if (v instanceof Motorbike && typeof v.parkSlotIndex === 'number') {
+        usedSlots.add(v.parkSlotIndex);
+      }
+    }
+    for (let i = 0; i < MAX_MOTORBIKES; i++) {
+      if (!usedSlots.has(i)) return i;
+    }
+    return this.getMotorbikeCount() % MAX_MOTORBIKES;
+  }
+
   // --- Vehicle Purchase & Rental ---
   private computeNextVehicleParkSpot(type: VehicleType = 'wheelbarrow'): THREE.Vector3 {
     if (type === 'truck') {
@@ -9956,7 +10034,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       const slotPos = getTruckParkingSlotPosition(slotIdx);
       return new THREE.Vector3(slotPos.x, 0, slotPos.z);
     }
-    const smallIdx = this.vehicles.filter((v) => v.type !== 'truck').length;
+    if (type === 'motorbike') {
+      const slotIdx = this.allocateFreeMotorbikeParkSlot();
+      const slotPos = getMotorbikeParkingSlotPosition(slotIdx);
+      return new THREE.Vector3(slotPos.x, 0, slotPos.z);
+    }
+    const smallIdx = this.vehicles.filter((v) => v.type !== 'truck' && v.type !== 'motorbike').length;
     const cols = [MACHINERY_YARD.x - 2.0, MACHINERY_YARD.x, MACHINERY_YARD.x + 2.0];
     const rows = [MACHINERY_YARD.z - 1.0, MACHINERY_YARD.z + 1.0];
     const col = cols[smallIdx % 3];
@@ -10000,23 +10083,36 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       );
       return false;
     }
+    if (type === 'motorbike' && this.getMotorbikeCount() >= MAX_MOTORBIKES) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        anchor.group.position.clone().add(new THREE.Vector3(0, 4.4, 0)),
+        `Đã đạt giới hạn tối đa ${MAX_MOTORBIKES} xe máy tại bãi!`,
+        'warn',
+      );
+      return false;
+    }
     const tierCfg = TRUCK_TIER_CONFIG[truckTier] ?? TRUCK_TIER_CONFIG.light;
     const rawCost =
       type === 'truck'
         ? mode === 'buy'
           ? tierCfg.buyPrice
           : tierCfg.rentDaily
-        : type === 'tractor'
+        : type === 'motorbike'
           ? mode === 'buy'
-            ? SUPPLY_PRICES.tractor
-            : SUPPLY_PRICES.tractorRentDaily
-          : type === 'tiller'
+            ? SUPPLY_PRICES.motorbike
+            : SUPPLY_PRICES.motorbikeRentDaily
+          : type === 'tractor'
             ? mode === 'buy'
-              ? SUPPLY_PRICES.tiller
-              : SUPPLY_PRICES.tillerRentDaily
-            : mode === 'buy'
-              ? SUPPLY_PRICES.wheelbarrow
-              : SUPPLY_PRICES.wheelbarrowRentDaily;
+              ? SUPPLY_PRICES.tractor
+              : SUPPLY_PRICES.tractorRentDaily
+            : type === 'tiller'
+              ? mode === 'buy'
+                ? SUPPLY_PRICES.tiller
+                : SUPPLY_PRICES.tillerRentDaily
+              : mode === 'buy'
+                ? SUPPLY_PRICES.wheelbarrow
+                : SUPPLY_PRICES.wheelbarrowRentDaily;
     const discount =
       mode === 'rent' ? 1 - this.getActiveAccountantDiscount() : 1;
     const upfrontCost = Math.round(rawCost * discount);
@@ -10024,11 +10120,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       mode === 'rent'
         ? type === 'truck'
           ? tierCfg.rentDaily
-          : type === 'tractor'
-            ? SUPPLY_PRICES.tractorRentDaily
-            : type === 'tiller'
-              ? SUPPLY_PRICES.tillerRentDaily
-              : SUPPLY_PRICES.wheelbarrowRentDaily
+          : type === 'motorbike'
+            ? SUPPLY_PRICES.motorbikeRentDaily
+            : type === 'tractor'
+              ? SUPPLY_PRICES.tractorRentDaily
+              : type === 'tiller'
+                ? SUPPLY_PRICES.tillerRentDaily
+                : SUPPLY_PRICES.wheelbarrowRentDaily
         : 0;
 
     if (this.gold < upfrontCost) {
@@ -10042,11 +10140,23 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     }
 
     this.gold -= upfrontCost;
-    const parkSlotIdx = type === 'truck' ? this.allocateFreeTruckParkSlot() : null;
-    const parkPos = this.computeNextVehicleParkSpot(type);
+    const parkSlotIdx =
+      type === 'truck'
+        ? this.allocateFreeTruckParkSlot()
+        : type === 'motorbike'
+          ? this.allocateFreeMotorbikeParkSlot()
+          : null;
+    const parkPos =
+      type === 'motorbike' && parkSlotIdx !== null
+        ? (() => {
+            const p = getMotorbikeParkingSlotPosition(parkSlotIdx);
+            return new THREE.Vector3(p.x, 0, p.z);
+          })()
+        : this.computeNextVehicleParkSpot(type);
     const spawnPos =
       type === 'truck' ? this.computeTransportYardSpawnPos(parkSlotIdx ?? 0) : parkPos;
     const id = `vehicle-${this.nextVehicleSeq++}`;
+    const motorbikeColors = ['#0d9488', '#0284c7', '#e11d48', '#d97706', '#4f46e5', '#059669'];
     const vehicle =
       type === 'truck'
         ? new Truck(
@@ -10058,16 +10168,29 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
             tierCfg.defaultPaint,
             truckTier,
           )
-        : type === 'tractor'
-          ? new MiniTractor(id, parkPos, 0.2, mode === 'rent', dailyRent)
-          : type === 'tiller'
-            ? new HandTiller(id, parkPos, 0.2, mode === 'rent', dailyRent)
-            : new Wheelbarrow(id, parkPos, 0.2, mode === 'rent', dailyRent);
+        : type === 'motorbike'
+          ? new Motorbike(
+              id,
+              parkPos,
+              getMotorbikeParkingSlotRotationY(),
+              mode === 'rent',
+              dailyRent,
+              motorbikeColors[(parkSlotIdx ?? 0) % motorbikeColors.length],
+            )
+          : type === 'tractor'
+            ? new MiniTractor(id, parkPos, 0.2, mode === 'rent', dailyRent)
+            : type === 'tiller'
+              ? new HandTiller(id, parkPos, 0.2, mode === 'rent', dailyRent)
+              : new Wheelbarrow(id, parkPos, 0.2, mode === 'rent', dailyRent);
 
     if (vehicle instanceof Truck) {
       vehicle.parkSlotIndex = parkSlotIdx;
       vehicle.parkPosition.copy(parkPos);
       vehicle.parkRotationY = getTruckParkingSlotRotationY();
+    } else if (vehicle instanceof Motorbike) {
+      vehicle.parkSlotIndex = parkSlotIdx;
+      vehicle.parkPosition.copy(parkPos);
+      vehicle.parkRotationY = getMotorbikeParkingSlotRotationY();
     }
 
     vehicle.rentedAtDay = this.gameDay;
@@ -10179,6 +10302,20 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
               f.startDriverWaitAtRestArea(this);
             }
           }
+        }
+      }
+    }
+
+    if (this.boss.attachedMotorbike === vehicle) {
+      this.boss.dismountMotorbike(false);
+    } else if (this.boss.reservedMotorbike === vehicle) {
+      this.boss.reservedMotorbike = null;
+      this.boss.statusText = 'Sẵn sàng quản lý trang trại';
+    }
+    if (vehicle instanceof Motorbike) {
+      for (const f of this.farmers) {
+        if (f.reservedMotorbike === vehicle) {
+          f.clearMotorbikeReservation();
         }
       }
     }
@@ -12156,17 +12293,58 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   public detachSelectedVehicles(): void {
     let detached = false;
     for (const u of this.selectedUnits) {
-      if (u instanceof Farmer && u.attachedVehicle) {
+      if (u instanceof Boss && u.attachedMotorbike) {
+        u.dismountMotorbike(false);
+        detached = true;
+      } else if (u instanceof Farmer && u.attachedVehicle) {
         u.detachVehicle();
-        u.activity = 'idle';
+        if (u.taskState === 'idle') u.activity = 'idle';
         detached = true;
       }
     }
     if (detached) {
       this.audio.playSelect();
       this.emitSelection();
+      this.emitResources();
+      this.emitExpansion();
       this.emitInspector();
     }
+  }
+
+  public bossMountMotorbike(vehicleId?: string): boolean {
+    const bike = vehicleId
+      ? this.vehicles.find((v): v is Motorbike => v instanceof Motorbike && v.id === vehicleId) ?? null
+      : this.findFreeMotorbike(this.boss.group.position);
+    if (!bike) {
+      this.audio.playWarn();
+      this.spawnFloatingText(
+        this.boss.getHeadWorldPosition(),
+        'Không có Xe máy nào đang rảnh tại bãi!',
+        'warn',
+      );
+      return false;
+    }
+    this.setSelection([this.boss]);
+    this.boss.commandInteractMotorbike(bike, this);
+    this.spawnGroundMarker(bike.group.position, 0x14b8a6);
+    this.audio.playCommand();
+    this.emitSelection();
+    return true;
+  }
+
+  public bossDismountMotorbike(returnToParking = false): boolean {
+    if (!this.boss.attachedMotorbike) return false;
+    const bike = this.boss.dismountMotorbike(returnToParking);
+    this.audio.playSelect();
+    this.spawnFloatingText(
+      this.boss.getHeadWorldPosition(),
+      bike ? 'Ông Chủ đã xuống Xe máy' : 'Ông Chủ đã xuống xe',
+      'farmer',
+    );
+    this.emitSelection();
+    this.emitResources();
+    this.emitExpansion();
+    return true;
   }
 
   public setMuted(muted: boolean): void {
@@ -12997,6 +13175,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         x: Number(this.boss.group.position.x.toFixed(3)),
         z: Number(this.boss.group.position.z.toFixed(3)),
         rotationY: Number(this.boss.group.rotation.y.toFixed(3)),
+        attachedMotorbikeId: this.boss.attachedMotorbike ? this.boss.attachedMotorbike.id : null,
       },
       farmers: this.farmers.map((f) => ({
         id: f.id,
@@ -13329,35 +13508,62 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
                 vData.paintColor ?? TRUCK_TIER_CONFIG[restoredTier].defaultPaint,
                 restoredTier,
               )
-            : vData.type === 'tractor'
-              ? new MiniTractor(
+            : vData.type === 'motorbike'
+              ? new Motorbike(
                   vData.id,
                   pos,
-                  vData.rotationY ?? 0.2,
+                  vData.rotationY ?? getMotorbikeParkingSlotRotationY(),
                   isRented,
                   syncedDailyRent,
+                  vData.paintColor ?? '#0d9488',
                 )
-              : vData.type === 'tiller'
-                ? new HandTiller(
+              : vData.type === 'tractor'
+                ? new MiniTractor(
                     vData.id,
                     pos,
                     vData.rotationY ?? 0.2,
                     isRented,
                     syncedDailyRent,
                   )
-                : new Wheelbarrow(
-                    vData.id,
-                    pos,
-                    vData.rotationY ?? 0.2,
-                    isRented,
-                    syncedDailyRent,
-                  );
-        vehicle.parkPosition.set(
-          vData.parkX ?? 12.2,
-          0,
-          legacyWasOnBay ? -3.4 : (vData.parkZ ?? -3.4),
-        );
-        vehicle.parkRotationY = vData.parkRotationY ?? (vData.type === 'truck' ? Math.PI : 0.2);
+                : vData.type === 'tiller'
+                  ? new HandTiller(
+                      vData.id,
+                      pos,
+                      vData.rotationY ?? 0.2,
+                      isRented,
+                      syncedDailyRent,
+                    )
+                  : new Wheelbarrow(
+                      vData.id,
+                      pos,
+                      vData.rotationY ?? 0.2,
+                      isRented,
+                      syncedDailyRent,
+                    );
+        if (vehicle instanceof Motorbike) {
+          const fallbackSlot =
+            typeof vData.parkSlotIndex === 'number'
+              ? vData.parkSlotIndex
+              : this.allocateFreeMotorbikeParkSlot();
+          vehicle.parkSlotIndex = fallbackSlot;
+          const slotCoords = getMotorbikeParkingSlotPosition(fallbackSlot);
+          vehicle.parkPosition.set(
+            vData.parkX ?? slotCoords.x,
+            0,
+            vData.parkZ ?? slotCoords.z,
+          );
+          vehicle.parkRotationY = vData.parkRotationY ?? getMotorbikeParkingSlotRotationY();
+        } else {
+          vehicle.parkPosition.set(
+            vData.parkX ?? 12.2,
+            0,
+            legacyWasOnBay ? -3.4 : (vData.parkZ ?? -3.4),
+          );
+          vehicle.parkRotationY = vData.parkRotationY ?? (vData.type === 'truck' ? Math.PI : 0.2);
+          if (vehicle instanceof Truck && typeof vData.parkSlotIndex === 'number') {
+            vehicle.parkSlotIndex = vData.parkSlotIndex;
+          }
+        }
         vehicle.rentedAtDay = Math.max(1, Math.floor(vData.rentedAtDay ?? this.gameDay));
         if (vehicle instanceof Truck) {
           vehicle.restoreTruckState(
@@ -13380,6 +13586,18 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         }
         this.vehicles.push(vehicle);
         this.scene.add(vehicle.group);
+      }
+    }
+
+    if (data.boss?.attachedMotorbikeId) {
+      const savedBossBike = this.vehicles.find(
+        (v): v is Motorbike =>
+          v instanceof Motorbike && v.id === data.boss.attachedMotorbikeId && !v.impounded,
+      );
+      if (savedBossBike) {
+        this.boss.mountMotorbike(savedBossBike);
+        this.boss.activity = 'pushing';
+        this.boss.statusText = 'Đang lái Xe máy (6.2 ô/s)';
       }
     }
 
@@ -14062,6 +14280,13 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
     const tractorsInUse = tractors.filter((v) => v.driverId !== null).length;
     const tractorsIdle = Math.max(0, tractors.length - tractorsInUse);
 
+    const motorbikes = this.vehicles.filter((v): v is Motorbike => v instanceof Motorbike);
+    const motorbikesOwned = motorbikes.filter((v) => !v.isRented).length;
+    const motorbikesRented = motorbikes.filter((v) => v.isRented).length;
+    const motorbikesInUse = motorbikes.filter((v) => v.driverId !== null).length;
+    const motorbikesIdle = Math.max(0, motorbikes.length - motorbikesInUse);
+    const bossRidingMotorbike = Boolean(this.boss.attachedMotorbike);
+
     const payroll = this.computePayrollBreakdown();
     const vetNeededCount = this.pens.filter((p) => p.animalCount > 0 && p.needsVet).length;
     const bankSummary = this.getBankSummary();
@@ -14158,6 +14383,12 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       tractorsRented,
       tractorsInUse,
       tractorsIdle,
+      motorbikeCount: motorbikes.length,
+      motorbikesOwned,
+      motorbikesRented,
+      motorbikesInUse,
+      motorbikesIdle,
+      bossRidingMotorbike,
       truckCount: trucks.length,
       truckLightCount,
       truckMediumCount,
@@ -14302,15 +14533,20 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
   private emitSelection(): void {
     const hasBoss = this.selectedUnits.some((u) => u.role === 'boss');
     const farmerCount = this.selectedUnits.filter((u) => u.role === 'farmer').length;
-    const attached = this.selectedUnits.find(
+    const attachedFarmer = this.selectedUnits.find(
       (u): u is Farmer => u instanceof Farmer && u.attachedVehicle !== null,
     );
+    const attachedBossBike =
+      this.selectedUnits.find((u): u is Boss => u instanceof Boss && u.attachedMotorbike !== null)
+        ?.attachedMotorbike ?? null;
+    const attachedVehicleType =
+      attachedFarmer?.attachedVehicle?.type ?? attachedBossBike?.type ?? null;
     this.callbacks.onSelectionChange(
       this.selectedUnits.map((u) => u.id),
       hasBoss,
       farmerCount,
-      Boolean(attached),
-      attached?.attachedVehicle?.type ?? null,
+      Boolean(attachedFarmer || attachedBossBike),
+      attachedVehicleType,
     );
   }
 
@@ -15174,6 +15410,28 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       }
     }
 
+    // 3c2. Check Motorbikes directly (click Motorbike to send Boss to ride it)
+    const motorbikes = this.vehicles.filter((v): v is Motorbike => v instanceof Motorbike);
+    if (motorbikes.length > 0) {
+      const bikeHits = this.raycaster.intersectObjects(
+        motorbikes.map((m) => m.hitMesh),
+        false,
+      );
+      if (bikeHits.length > 0) {
+        const clickedBike = bikeHits[0].object.userData.entity as Motorbike;
+        this.setSelectedPlot(null);
+        this.setSelectedPen(null);
+        this.setSelectedProcessor(null);
+        this.setSelectedFishPond(null);
+        this.setSelection([this.boss]);
+        this.boss.commandInteractMotorbike(clickedBike, this);
+        this.spawnGroundMarker(clickedBike.group.position, 0x14b8a6);
+        this.audio.playSelect();
+        this.emitSelection();
+        return;
+      }
+    }
+
     // 3d. Check Fish Boat directly (click to inspect / open Fish Pond & Waterway Logistics panel)
     const boatHits = this.raycaster.intersectObject(this.fishBoat.hitMesh, false);
     if (boatHits.length > 0) {
@@ -15343,7 +15601,15 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
       );
       if (vehicleHits.length > 0) {
         const vehicle = vehicleHits[0].object.userData.entity as Vehicle;
+        const bossSelected = this.selectedUnits.find((u) => u.role === 'boss') as Boss | undefined;
         const selectedFarmers = this.selectedUnits.filter((u): u is Farmer => u.role === 'farmer');
+        if (bossSelected && vehicle instanceof Motorbike && selectedFarmers.length === 0) {
+          bossSelected.commandInteractMotorbike(vehicle, this);
+          this.spawnGroundMarker(vehicle.group.position, 0x14b8a6);
+          this.audio.playCommand();
+          this.emitSelection();
+          return;
+        }
         if (selectedFarmers.length > 0) {
           const worker = selectedFarmers[0];
           if (worker.isOnStrike) {
@@ -15786,7 +16052,7 @@ export class GameEngine implements WorldBridge, FishBoatWorldBridge {
         this.fishBoat.update(simDelta, rawDelta, this, seasonMeta.vehicleSpeedMultiplier);
       }
       this.updateTruckLogisticsLoop(simDelta);
-      this.boss.update(simDelta);
+      this.boss.update(simDelta, seasonMeta.vehicleSpeedMultiplier);
       this.veterinarian.updateWithWorld(simDelta, this);
       for (const farmer of this.farmers) {
         farmer.updateWithWorld(simDelta, this);

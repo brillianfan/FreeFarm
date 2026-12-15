@@ -144,7 +144,10 @@ import {
   MarketSellItemKey,
   MAX_FARM_LEVEL,
   MAX_FISH_FEEDINGS,
+  MAX_MOTORBIKES,
   MAX_PEN_LEVEL,
+  MOTORBIKE_AUTO_DISTANCE_THRESHOLD,
+  MOTORBIKE_SPEED,
   PEN_BUILD_COST,
   PEN_REQUIRED_FARM_LEVEL,
   PEN_UPGRADE_CONFIG,
@@ -345,15 +348,19 @@ function getPriceCatalogGroups(
       title: 'Nhóm 1 — Phương tiện & Máy móc nông nghiệp',
       columns: ['Sức chứa / Công dụng', 'Giá thuê ngày', 'Giá mua đứt (20×)', 'Nơi giao dịch'],
       rows: [
-        ...(['wheelbarrow', 'tiller', 'tractor'] as const).map((type) => {
+        ...(['wheelbarrow', 'tiller', 'tractor', 'motorbike'] as const).map((type) => {
           const vehicle = VEHICLE_CONFIG[type];
           return {
             item: vehicle.label,
             cells: [
-              `${vehicle.capacity} kiện · ${type === 'wheelbarrow' ? 'vận chuyển thủ công' : type === 'tiller' ? 'xới đất' : 'cày ruộng đa năng'}`,
+              type === 'motorbike'
+                ? `Di chuyển nhanh (${MOTORBIKE_SPEED} ô/s) · Quản lý, Thu mua & Sales > ${MOTORBIKE_AUTO_DISTANCE_THRESHOLD} ô · Tối đa ${MAX_MOTORBIKES}`
+                : `${vehicle.capacity} kiện · ${type === 'wheelbarrow' ? 'vận chuyển thủ công' : type === 'tiller' ? 'xới đất' : 'cày ruộng đa năng'}`,
               `${formatCatalogPrice(vehicle.rentDaily)}/ngày`,
               formatCatalogPrice(vehicle.buyPrice),
-              'Trung tâm Dịch vụ Nông nghiệp',
+              type === 'motorbike'
+                ? 'Trung tâm Dịch vụ Nông nghiệp / Văn phòng Điều hành'
+                : 'Trung tâm Dịch vụ Nông nghiệp',
             ],
           };
         }),
@@ -867,6 +874,12 @@ export default function App() {
     tractorsRented: 0,
     tractorsInUse: 0,
     tractorsIdle: 0,
+    motorbikeCount: 0,
+    motorbikesOwned: 0,
+    motorbikesRented: 0,
+    motorbikesInUse: 0,
+    motorbikesIdle: 0,
+    bossRidingMotorbike: false,
     truckCount: 0,
     truckLightCount: 0,
     truckMediumCount: 0,
@@ -1700,18 +1713,24 @@ export default function App() {
               ? `${inspector.selectedProcessor.label} (${inspector.selectedProcessor.statusText})`
               : 'Chưa chọn nhân vật / khu vực'
       : selectionInfo.hasBoss && selectionInfo.farmerCount > 0
-        ? `Ông Chủ + ${selectionInfo.farmerCount} Nhân viên`
+        ? resources.bossRidingMotorbike
+          ? `Ông Chủ (Xe Máy) + ${selectionInfo.farmerCount} Nhân viên`
+          : `Ông Chủ + ${selectionInfo.farmerCount} Nhân viên`
         : selectionInfo.hasBoss
-          ? 'Ông Chủ (Quản lý & Giao dịch)'
+          ? resources.bossRidingMotorbike
+            ? `Ông Chủ (Đang lái Xe Máy · ${MOTORBIKE_SPEED} ô/s)`
+            : 'Ông Chủ (Quản lý & Giao dịch)'
           : selectionInfo.hasVehicleAttached
             ? `${selectionInfo.farmerCount} Nhân sự · ${
                 selectionInfo.attachedVehicleType === 'truck'
                   ? 'Xe Tải Chở Hàng'
-                  : selectionInfo.attachedVehicleType === 'tractor'
-                    ? 'Máy Cày Đa Năng'
-                    : selectionInfo.attachedVehicleType === 'tiller'
-                      ? 'Máy Xới Đất'
-                      : 'Xe Cút Kít'
+                  : selectionInfo.attachedVehicleType === 'motorbike'
+                    ? `Xe Máy (${MOTORBIKE_SPEED} ô/s)`
+                    : selectionInfo.attachedVehicleType === 'tractor'
+                      ? 'Máy Cày Đa Năng'
+                      : selectionInfo.attachedVehicleType === 'tiller'
+                        ? 'Máy Xới Đất'
+                        : 'Xe Cút Kít'
               }`
             : inspector.selectedFarmer
               ? `${inspector.selectedFarmer.name} (${inspector.selectedFarmer.professionLabel})`
@@ -1756,6 +1775,7 @@ export default function App() {
   const wheelbarrowRentFee = afterAccountantDiscount(SUPPLY_PRICES.wheelbarrowRentDaily);
   const tillerRentFee = afterAccountantDiscount(SUPPLY_PRICES.tillerRentDaily);
   const tractorRentFee = afterAccountantDiscount(SUPPLY_PRICES.tractorRentDaily);
+  const motorbikeRentFee = afterAccountantDiscount(SUPPLY_PRICES.motorbikeRentDaily);
   const plotRentPrice = Math.round(
     PLOT_RENT_DAILY * (1 + PLOT_RENT_GROWTH_PER_LEVEL * (resources.farmLevel - 1)),
   );
@@ -3640,17 +3660,19 @@ export default function App() {
                   {inspector.selectedFarmer.assignmentText} ·{' '}
                   {inspector.selectedFarmer.vehicleType === 'truck'
                     ? 'Xe tải'
-                    : inspector.selectedFarmer.vehicleType === 'tractor'
-                      ? 'Máy cày'
-                      : inspector.selectedFarmer.vehicleType === 'tiller'
-                        ? 'Máy xới'
-                        : inspector.selectedFarmer.hasVehicle
-                          ? 'Cút kít'
-                          : inspector.selectedFarmer.hasWateringCan
-                            ? inspector.selectedFarmer.canFilled
-                              ? 'Bình đầy'
-                              : 'Bình rỗng'
-                            : 'Đi bộ'}
+                    : inspector.selectedFarmer.vehicleType === 'motorbike'
+                      ? 'Xe máy'
+                      : inspector.selectedFarmer.vehicleType === 'tractor'
+                        ? 'Máy cày'
+                        : inspector.selectedFarmer.vehicleType === 'tiller'
+                          ? 'Máy xới'
+                          : inspector.selectedFarmer.hasVehicle
+                            ? 'Cút kít'
+                            : inspector.selectedFarmer.hasWateringCan
+                              ? inspector.selectedFarmer.canFilled
+                                ? 'Bình đầy'
+                                : 'Bình rỗng'
+                              : 'Đi bộ'}
                 </div>
               </div>
 
@@ -4265,15 +4287,47 @@ export default function App() {
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => openAssignModal()}
-                  className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer"
-                >
-                  <ClipboardList className="w-3 h-3 shrink-0" />
-                  <span>Phân công</span>
-                </button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {selectionInfo.hasBoss && resources.bossRidingMotorbike && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.bossDismountMotorbike()}
+                    className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3 shrink-0" />
+                    <span>Xuống xe</span>
+                  </button>
+                )}
+                {selectionInfo.hasBoss &&
+                  !resources.bossRidingMotorbike &&
+                  resources.motorbikesIdle > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.bossMountMotorbike()}
+                      className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Lái Xe Máy</span>
+                    </button>
+                  )}
+                {!selectionInfo.hasBoss && (
+                  <button
+                    type="button"
+                    onClick={() => openAssignModal()}
+                    className="flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer"
+                  >
+                    <ClipboardList className="w-3 h-3 shrink-0" />
+                    <span>Phân công</span>
+                  </button>
+                )}
+                {selectionInfo.hasBoss && selectionInfo.farmerCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openAssignModal()}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer"
+                  >
+                    Phân công
+                  </button>
+                )}
                 {selectionInfo.hasVehicleAttached && (
                   <button
                     type="button"
@@ -4288,6 +4342,32 @@ export default function App() {
           )}
         </aside>
       )}
+
+      {!showContextPanel &&
+        resources.bossRidingMotorbike &&
+        !activeShop &&
+        !financeOpen &&
+        !hrOpen &&
+        !buyerProposalOpen &&
+        !assignModalOpen &&
+        !guideOpen && (
+          <div
+            className={`pointer-events-auto fixed left-3 max-[899px]:left-1.5 z-30 flex items-center gap-2 rounded-xl bg-[#121b15]/90 backdrop-blur-md border border-cyan-400/40 shadow-2xl px-3 py-2 transition-all duration-200 ${
+              dockCollapsed ? 'bottom-3' : 'bottom-12 max-[899px]:bottom-13'
+            }`}
+          >
+            <span className="text-[11px] font-semibold text-cyan-200 whitespace-nowrap">
+              Ông Chủ đang lái Xe Máy ({MOTORBIKE_SPEED} ô/s)
+            </span>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.bossDismountMotorbike()}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer whitespace-nowrap"
+            >
+              Xuống xe
+            </button>
+          </div>
+        )}
 
       {/* Plot, Livestock, Fish Pond & Processing Assignment Modal (On-Demand) */}
       {assignModalOpen && (
@@ -6037,6 +6117,78 @@ export default function App() {
                       </div>
                     </div>
 
+                    <div className="p-2 rounded-md bg-[#161f19] border border-cyan-400/25 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-medium text-cyan-200">
+                            Xe máy ({MOTORBIKE_SPEED} ô/s · Tự động &gt; {MOTORBIKE_AUTO_DISTANCE_THRESHOLD} ô)
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Sở hữu <strong className="text-emerald-300">{resources.motorbikesOwned}</strong>{' '}
+                            / Thuê <strong className="text-amber-300">{resources.motorbikesRented}</strong>{' '}
+                            · Tối đa {MAX_MOTORBIKES}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono-num text-[11px] shrink-0">
+                          <span className="text-emerald-300">Rảnh: {resources.motorbikesIdle}</span>
+                          <span className="text-slate-500 mx-1">·</span>
+                          <span className="text-amber-300">Đang dùng: {resources.motorbikesInUse}</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.acquireVehicle('motorbike', 'buy', 'agri_center')
+                          }
+                          disabled={
+                            resources.gold < SUPPLY_PRICES.motorbike ||
+                            resources.motorbikeCount >= MAX_MOTORBIKES
+                          }
+                          className="px-2 py-1.5 rounded bg-cyan-700 hover:bg-cyan-600 disabled:bg-slate-700 disabled:text-slate-400 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Mua đứt ({SUPPLY_PRICES.motorbike.toLocaleString('vi-VN')}V)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            engineRef.current?.acquireVehicle('motorbike', 'rent', 'agri_center')
+                          }
+                          disabled={
+                            resources.gold < motorbikeRentFee ||
+                            resources.motorbikeCount >= MAX_MOTORBIKES
+                          }
+                          className="px-2 py-1.5 rounded bg-amber-700 hover:bg-amber-600 disabled:bg-slate-700 disabled:text-slate-400 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Thuê ({motorbikeRentFee}V/ngày)
+                        </button>
+                      </div>
+                      {vehiclesList.some((v) => v.type === 'motorbike' && v.isRented) && (
+                        <div className="space-y-1 pt-1 border-t border-white/10">
+                          {vehiclesList
+                            .filter((v) => v.type === 'motorbike' && v.isRented)
+                            .map((bike) => (
+                              <div
+                                key={bike.id}
+                                className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#101813] border border-white/10 text-[11px]"
+                              >
+                                <span className="text-slate-200 truncate">
+                                  {bike.name} ({bike.dailyRent}V/ng)
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={bike.impounded}
+                                  onClick={() => engineRef.current?.returnRentedVehicle(bike.id)}
+                                  className="px-2 py-0.5 rounded bg-rose-700 hover:bg-rose-600 disabled:bg-slate-700 text-white font-semibold shrink-0 cursor-pointer"
+                                >
+                                  Trả xe máy thuê
+                                </button>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="p-2 rounded-md bg-[#161f19] border border-blue-400/20 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <div>
@@ -7227,6 +7379,73 @@ export default function App() {
               </div>
             </div>
 
+            {/* Motorbike Buy/Rent */}
+            <div className="p-3 rounded-lg bg-[#202c24] border border-cyan-500/35 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-cyan-300">
+                    Xe Máy ({MOTORBIKE_SPEED} ô/s · Tự động khi đi &gt; {MOTORBIKE_AUTO_DISTANCE_THRESHOLD} ô)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Dành cho Ông chủ, Quản lý, Thu mua & Bán hàng · Chạy trên lề bộ hành
+                  </div>
+                </div>
+                <span className="font-mono-num text-slate-300 shrink-0">
+                  Có {resources.motorbikeCount}/{MAX_MOTORBIKES}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('motorbike', 'buy', 'agri_center')}
+                  disabled={
+                    resources.gold < SUPPLY_PRICES.motorbike ||
+                    resources.motorbikeCount >= MAX_MOTORBIKES
+                  }
+                  className="px-3 py-2 rounded-lg font-semibold bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Mua đứt ({SUPPLY_PRICES.motorbike.toLocaleString('vi-VN')}V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.acquireVehicle('motorbike', 'rent', 'agri_center')}
+                  disabled={
+                    resources.gold < motorbikeRentFee ||
+                    resources.motorbikeCount >= MAX_MOTORBIKES
+                  }
+                  className="px-3 py-2 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 disabled:bg-slate-700 disabled:text-slate-400 text-white cursor-pointer"
+                >
+                  Thuê ({motorbikeRentFee}V/ngày)
+                </button>
+              </div>
+              {(resources.bossRidingMotorbike || resources.motorbikesIdle > 0) && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10 text-[11px]">
+                  <span className="text-slate-300">
+                    {resources.bossRidingMotorbike
+                      ? 'Ông chủ đang lái Xe Máy'
+                      : `Đang rảnh tại bãi: ${resources.motorbikesIdle} chiếc`}
+                  </span>
+                  {resources.bossRidingMotorbike ? (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.bossDismountMotorbike()}
+                      className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                    >
+                      Xuống xe
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.bossMountMotorbike()}
+                      className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer"
+                    >
+                      Ông chủ lên xe
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Hand Tiller Buy/Rent */}
             <div className="p-3 rounded-lg bg-[#202c24] border border-orange-500/30 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -7319,7 +7538,7 @@ export default function App() {
                         className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-700/80 hover:bg-rose-600 disabled:bg-slate-700 text-white font-semibold cursor-pointer shrink-0"
                       >
                         <RotateCcw className="w-3 h-3" />
-                        <span>Trả máy thuê</span>
+                        <span>{rv.type === 'motorbike' ? 'Trả xe máy thuê' : 'Trả máy thuê'}</span>
                       </button>
                     </div>
                   ))}

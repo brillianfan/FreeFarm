@@ -165,3 +165,33 @@ export function getEastTownDeliveryLane(
     z: safeLane === 0 ? bay.z - 1.15 : bay.z + 1.15,
   };
 }
+
+export const MOTORBIKE_PARKING_LOT = {
+  x: 28.0,
+  z: 15.0,
+  width: 5.6,
+  depth: 3.4,
+  apronX: 28.0,
+  apronZ: 12.4,
+  apronWidth: 5.4,
+  apronDepth: 2.6,
+  slots: [
+    { x: 26.0, z: 15.4 },
+    { x: 26.8, z: 15.4 },
+    { x: 27.6, z: 15.4 },
+    { x: 28.4, z: 15.4 },
+    { x: 29.2, z: 15.4 },
+    { x: 30.0, z: 15.4 },
+  ] as const,
+} as const;
+
+export function getMotorbikeParkingSlotPosition(slotIndex: number): { x: number; z: number } {
+  const idx = ((slotIndex % MOTORBIKE_PARKING_LOT.slots.length) + MOTORBIKE_PARKING_LOT.slots.length) %
+    MOTORBIKE_PARKING_LOT.slots.length;
+  return MOTORBIKE_PARKING_LOT.slots[idx];
+}
+
+export function getMotorbikeParkingSlotRotationY(): number {
+  return Math.PI;
+}
+

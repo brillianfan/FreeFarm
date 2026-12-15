@@ -330,6 +330,7 @@ export class Unit {
   protected leftLegPivot: THREE.Group;
   protected rightLegPivot: THREE.Group;
   protected bodyMaterial: THREE.MeshStandardMaterial;
+  protected motorbikeHelmetGroup: THREE.Group;
   protected strikeSprite: THREE.Sprite;
   protected compactIconSprite: THREE.Sprite;
   protected detailLabelSprite: THREE.Sprite;
@@ -470,6 +471,50 @@ export class Unit {
     if (this.profession) {
       this.attachProfessionAppearance(this.profession);
     }
+
+    this.motorbikeHelmetGroup = this.createMotorbikeHelmet();
+    this.motorbikeHelmetGroup.visible = false;
+    this.headGroup.add(this.motorbikeHelmetGroup);
+  }
+
+  private createMotorbikeHelmet(): THREE.Group {
+    const g = new THREE.Group();
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      roughness: 0.3,
+      metalness: 0.25,
+    });
+    const visorMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.15,
+      metalness: 0.75,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.4,
+    });
+
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(0.255, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      shellMat,
+    );
+    shell.position.y = 0.04;
+    shell.castShadow = true;
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.1), visorMat);
+    visor.position.set(0, 0.05, 0.22);
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.42), stripeMat);
+    stripe.position.set(0, 0.28, -0.01);
+
+    g.add(shell, visor, stripe);
+    return g;
+  }
+
+  public setMotorbikeHelmet(visible: boolean): void {
+    this.motorbikeHelmetGroup.visible = visible;
   }
 
   private attachProfessionAppearance(prof: ProfessionType): void {
@@ -986,6 +1031,7 @@ export class Unit {
     isCarrying = false,
     isPushingVehicle = false,
     isDrivingTruck = false,
+    isRidingMotorbike = false,
   ): void {
     const animDt = Math.min(Math.max(delta, 0), 0.05);
     this.animTime += animDt;
@@ -1005,12 +1051,34 @@ export class Unit {
       this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0, 10, animDt);
       this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, 0, 10, animDt);
       this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, 0, 10, animDt);
+      this.leftLegPivot.rotation.z = THREE.MathUtils.damp(this.leftLegPivot.rotation.z, 0, 10, animDt);
+      this.rightLegPivot.rotation.z = THREE.MathUtils.damp(this.rightLegPivot.rotation.z, 0, 10, animDt);
       this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.5, 10, animDt);
       this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.5, 10, animDt);
       this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, -0.35, 10, animDt);
       this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, 0.35, 10, animDt);
       return;
     }
+
+    if (isRidingMotorbike) {
+      const engineVib = Math.sin(this.animTime * 28) * 0.008;
+      this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.74 + engineVib, 16, animDt);
+      this.pelvisGroup.rotation.x = THREE.MathUtils.damp(this.pelvisGroup.rotation.x, 0.18, 14, animDt);
+      this.leftLegPivot.position.y = THREE.MathUtils.damp(this.leftLegPivot.position.y, 0.7, 16, animDt);
+      this.rightLegPivot.position.y = THREE.MathUtils.damp(this.rightLegPivot.position.y, 0.7, 16, animDt);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.damp(this.leftLegPivot.rotation.x, -0.92, 16, animDt);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.damp(this.rightLegPivot.rotation.x, -0.92, 16, animDt);
+      this.leftLegPivot.rotation.z = THREE.MathUtils.damp(this.leftLegPivot.rotation.z, 0.24, 14, animDt);
+      this.rightLegPivot.rotation.z = THREE.MathUtils.damp(this.rightLegPivot.rotation.z, -0.24, 14, animDt);
+      this.leftArmPivot.rotation.x = THREE.MathUtils.damp(this.leftArmPivot.rotation.x, -0.96, 16, animDt);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.damp(this.rightArmPivot.rotation.x, -0.96, 16, animDt);
+      this.leftArmPivot.rotation.z = THREE.MathUtils.damp(this.leftArmPivot.rotation.z, 0.16, 14, animDt);
+      this.rightArmPivot.rotation.z = THREE.MathUtils.damp(this.rightArmPivot.rotation.z, -0.16, 14, animDt);
+      return;
+    }
+
+    this.leftLegPivot.rotation.z = THREE.MathUtils.damp(this.leftLegPivot.rotation.z, 0, 14, animDt);
+    this.rightLegPivot.rotation.z = THREE.MathUtils.damp(this.rightLegPivot.rotation.z, 0, 14, animDt);
 
     if (isDrivingTruck) {
       this.pelvisGroup.position.y = THREE.MathUtils.damp(this.pelvisGroup.position.y, 0.8, 14, animDt);
@@ -1229,6 +1297,9 @@ export interface WorldBridge {
   findNearestFreeVehicle(fromPos: THREE.Vector3): import('./Vehicle').Vehicle | null;
   findNearestFreeWheelbarrow(fromPos: THREE.Vector3): import('./Vehicle').Vehicle | null;
   findNearestFreeTillerOrTractor(fromPos: THREE.Vector3): import('./Vehicle').Vehicle | null;
+  findFreeMotorbike?(fromPos: THREE.Vector3): import('./Vehicle').Motorbike | null;
+  isMotorbikeReserved?(bikeId: string, excludeUnitId?: string): boolean;
+  onBossMotorbikeStateChange?(): void;
   findNearestEmptyPlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null;
   findNearestRipePlot(fromPos: THREE.Vector3, excludePlotId?: string): FarmPlot | null;
   getBarn(): Building;

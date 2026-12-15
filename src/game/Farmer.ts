@@ -33,6 +33,8 @@ import {
   ManagerZone,
   MarketSellItemKey,
   MAX_UNIT_LEVEL,
+  MOTORBIKE_AUTO_DISTANCE_THRESHOLD,
+  MOTORBIKE_SPEED,
   PenType,
   PROCESSING_RECIPES,
   ProcessingRecipeId,
@@ -47,7 +49,7 @@ import {
   UNIT_LEVELUP_WAGE_STEP,
 } from './types';
 import { OverheadIconKind, OverheadLabelTone, Unit, WorldBridge } from './Unit';
-import { Truck, Vehicle } from './Vehicle';
+import { Motorbike, Truck, Vehicle } from './Vehicle';
 
 const PLOT_ARRIVAL_THRESHOLD = 0.6;
 
@@ -299,6 +301,7 @@ export class Farmer extends Unit {
 
   public carryingCrop: CropType | null = null;
   public attachedVehicle: Vehicle | null = null;
+  public reservedMotorbike: Motorbike | null = null;
 
   public hasWateringCan = false;
   public canFilled = false;
@@ -1047,16 +1050,44 @@ export class Farmer extends Unit {
     return this.getCurrentCarriedCount() > 0;
   }
 
+  public isMotorbikeEligible(): boolean {
+    return (
+      this.profession === 'manager' ||
+      this.profession === 'fish_manager' ||
+      this.profession === 'buyer' ||
+      this.profession === 'retail_sales' ||
+      this.profession === 'wholesale_sales'
+    );
+  }
+
+  public clearMotorbikeReservation(): void {
+    this.reservedMotorbike = null;
+  }
+
+  public override cancelAction(): void {
+    this.clearMotorbikeReservation();
+    super.cancelAction();
+  }
+
+  public override setOnStrike(onStrike: boolean): void {
+    if (onStrike) {
+      this.clearMotorbikeReservation();
+    }
+    super.setOnStrike(onStrike);
+  }
+
   public attachVehicle(vehicle: Vehicle): void {
     if (this.attachedVehicle && this.attachedVehicle !== vehicle) {
       this.detachVehicle();
     }
+    this.clearMotorbikeReservation();
     if (this.carryingCrop && vehicle.canLoad()) {
       vehicle.loadCrop(this.carryingCrop);
       this.carryingCrop = null;
     }
     this.attachedVehicle = vehicle;
     vehicle.driverId = this.id;
+    this.setMotorbikeHelmet(vehicle.type === 'motorbike');
     this.syncPropsVisibility();
     vehicle.syncToDriver(this.group.position, this.group.rotation.y, 0);
   }
@@ -1065,6 +1096,7 @@ export class Farmer extends Unit {
     if (!this.attachedVehicle) return;
     this.attachedVehicle.driverId = null;
     this.attachedVehicle = null;
+    this.setMotorbikeHelmet(false);
     this.syncPropsVisibility();
   }
 
@@ -3214,7 +3246,11 @@ export class Farmer extends Unit {
   // --- Post-Harvest Canteen (30s) -> Rest Area (30s) for Crop & Livestock Farmers ---
   public startPostHarvestCanteenAndRest(world: WorldBridge, duration = 30): void {
     if (this.rejectIfBusyEating(world)) return;
+    this.clearMotorbikeReservation();
     if (this.attachedVehicle) {
+      if (this.attachedVehicle.type === 'motorbike') {
+        this.attachedVehicle.parkAtDesignatedSpot();
+      }
       this.detachVehicle();
     }
     const canteen = world.getCanteen();
@@ -3244,7 +3280,11 @@ export class Farmer extends Unit {
     restZone: 'main' | 'fish' = 'main',
   ): void {
     if (this.rejectIfBusyEating(world)) return;
+    this.clearMotorbikeReservation();
     if (this.attachedVehicle) {
+      if (this.attachedVehicle.type === 'motorbike') {
+        this.attachedVehicle.parkAtDesignatedSpot();
+      }
       this.detachVehicle();
     }
     this.restZoneTarget = restZone;
@@ -3348,6 +3388,15 @@ export class Farmer extends Unit {
       world.spawnFloatingText(
         this.getHeadWorldPosition(),
         'Chỉ Tài xế xe tải mới lái được Xe tải!',
+        'warn',
+      );
+      return;
+    }
+    if (vehicle.type === 'motorbike' && !this.isMotorbikeEligible()) {
+      world.playSound('warn');
+      world.spawnFloatingText(
+        this.getHeadWorldPosition(),
+        'Chỉ Quản lý, Thu mua & Sales mới đi Xe Máy!',
         'warn',
       );
       return;
@@ -3916,8 +3965,110 @@ export class Farmer extends Unit {
     return true;
   }
 
+  private moveToWithSmartMotorbike(
+    dest: THREE.Vector3,
+    stopDist: number,
+    world: WorldBridge,
+    onArrival: () => void,
+  ): void {
+    this.clearMotorbikeReservation();
+
+    if (this.attachedVehicle instanceof Motorbike) {
+      this.activity = 'pushing';
+      this.moveToAStar(dest, stopDist, onArrival);
+      return;
+    }
+
+    if (!this.isMotorbikeEligible() || this.attachedVehicle !== null) {
+      this.moveToAStar(dest, stopDist, onArrival);
+      return;
+    }
+
+    const directDist = Math.hypot(
+      dest.x - this.group.position.x,
+      dest.z - this.group.position.z,
+    );
+    if (directDist <= MOTORBIKE_AUTO_DISTANCE_THRESHOLD) {
+      this.moveToAStar(dest, stopDist, onArrival);
+      return;
+    }
+
+    const freeBike = world.findFreeMotorbike?.(this.group.position) ?? null;
+    if (!freeBike || freeBike.impounded || freeBike.driverId) {
+      this.moveToAStar(dest, stopDist, onArrival);
+      return;
+    }
+
+    const distToBike = Math.hypot(
+      freeBike.group.position.x - this.group.position.x,
+      freeBike.group.position.z - this.group.position.z,
+    );
+    const bikeToDest = Math.hypot(
+      dest.x - freeBike.group.position.x,
+      dest.z - freeBike.group.position.z,
+    );
+    const walkSpeed = Math.max(2.2, this.speed);
+    const walkDirectTime = directDist / walkSpeed;
+    const bikeTotalTime = distToBike / walkSpeed + bikeToDest / MOTORBIKE_SPEED;
+    if (bikeTotalTime >= walkDirectTime * 0.92) {
+      this.moveToAStar(dest, stopDist, onArrival);
+      return;
+    }
+
+    this.reservedMotorbike = freeBike;
+    const expectedState = this.taskState;
+    this.moveToAStar(freeBike.group.position, 0.9, () => {
+      if (this.taskState !== expectedState) {
+        if (this.reservedMotorbike === freeBike) {
+          this.reservedMotorbike = null;
+        }
+        return;
+      }
+      this.reservedMotorbike = null;
+      if (!freeBike.impounded && !freeBike.driverId) {
+        this.attachVehicle(freeBike);
+        world.playSound('plant');
+      }
+      this.moveToAStar(dest, stopDist, onArrival);
+    });
+  }
+
+  private parkAttachedMotorbikeThen(world: WorldBridge, afterPark: () => void): void {
+    this.clearMotorbikeReservation();
+    if (!(this.attachedVehicle instanceof Motorbike)) {
+      afterPark();
+      return;
+    }
+    const bike = this.attachedVehicle;
+    const parkSpot = bike.parkPosition.clone();
+    const distToPark = Math.hypot(
+      parkSpot.x - this.group.position.x,
+      parkSpot.z - this.group.position.z,
+    );
+    if (distToPark <= 1.2) {
+      bike.parkAtDesignatedSpot();
+      this.detachVehicle();
+      afterPark();
+      return;
+    }
+    const expectedState = this.taskState;
+    this.activity = 'pushing';
+    this.moveToAStar(parkSpot, 0.75, () => {
+      if (this.attachedVehicle === bike) {
+        bike.parkAtDesignatedSpot();
+        this.detachVehicle();
+      }
+      if (this.taskState !== expectedState) return;
+      afterPark();
+    });
+  }
+
   public commandManagerStartPatrol(world: WorldBridge): void {
     if (this.profession !== 'manager' || this.isDismissing() || this.isBusyEating) return;
+    if (this.attachedVehicle instanceof Motorbike) {
+      this.parkAttachedMotorbikeThen(world, () => this.commandManagerStartPatrol(world));
+      return;
+    }
     this.cancelAction();
     this.taskState = 'managerPatrolling';
     this.activity = 'idle';
@@ -4057,7 +4208,7 @@ export class Farmer extends Unit {
     this.activity = 'moving';
     this.syncPropsVisibility();
 
-    this.moveToAStar(market.interactPoint, 1.0, () => {
+    this.moveToWithSmartMotorbike(market.interactPoint, 1.0, world, () => {
       const lookDir = new THREE.Vector3().subVectors(market.group.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
 
@@ -4068,7 +4219,7 @@ export class Farmer extends Unit {
 
       const res = world.executeManagerMarketPurchase(order, wb);
       if (res.boughtItems <= 0) {
-        this.commandManagerStartPatrol(world);
+        this.parkAttachedMotorbikeThen(world, () => this.commandManagerStartPatrol(world));
         return;
       }
 
@@ -4079,7 +4230,7 @@ export class Farmer extends Unit {
       this.activity = 'carrying';
       this.syncPropsVisibility();
 
-      this.moveToAStar(barn.interactPoint, 1.05, () => {
+      this.moveToWithSmartMotorbike(barn.interactPoint, 1.05, world, () => {
         const qty = this.managerCarriedQty || res.boughtItems;
         this.managerCarriedQty = 0;
         barn.triggerPulse();
@@ -4089,7 +4240,7 @@ export class Farmer extends Unit {
           `Quản lý (${MANAGER_ZONE_LABELS[this.managerZone]}) đã bổ sung ${qty} vật tư`,
           'farmer',
         );
-        this.commandManagerStartPatrol(world);
+        this.parkAttachedMotorbikeThen(world, () => this.commandManagerStartPatrol(world));
       });
     });
   }
@@ -4100,7 +4251,7 @@ export class Farmer extends Unit {
     this.activity = 'moving';
     this.syncPropsVisibility();
 
-    this.moveToAStar(agri.interactPoint, 1.1, () => {
+    this.moveToWithSmartMotorbike(agri.interactPoint, 1.1, world, () => {
       const lookDir = new THREE.Vector3().subVectors(agri.group.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
 
@@ -4119,7 +4270,7 @@ export class Farmer extends Unit {
           'farmer',
         );
       }
-      this.commandManagerStartPatrol(world);
+      this.parkAttachedMotorbikeThen(world, () => this.commandManagerStartPatrol(world));
     });
   }
 
@@ -4142,7 +4293,11 @@ export class Farmer extends Unit {
       this.processNextFishManagerTask(world);
       return;
     }
-    super.cancelAction();
+    if (this.attachedVehicle instanceof Motorbike) {
+      this.parkAttachedMotorbikeThen(world, () => this.commandFishManagerStartPatrol(world));
+      return;
+    }
+    this.cancelAction();
     this.taskState = 'fishManagerPatrolling';
     this.activity = 'idle';
     this.fishManagerPauseTimer = 0.6;
@@ -4174,12 +4329,12 @@ export class Farmer extends Unit {
     pond: FishPond,
     world: WorldBridge,
   ): void {
-    super.cancelAction();
+    this.cancelAction();
     this.taskState = 'fishManagerStockingPond';
     this.activity = 'carrying';
     this.syncPropsVisibility();
 
-    this.moveToAStar(pond.interactPoint, 1.0, () => {
+    this.moveToWithSmartMotorbike(pond.interactPoint, 1.0, world, () => {
       const lookDir = new THREE.Vector3().subVectors(pond.center, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
 
@@ -4212,7 +4367,7 @@ export class Farmer extends Unit {
     ) {
       return;
     }
-    super.cancelAction();
+    this.cancelAction();
 
     while (this.fishManagerTaskQueue.length > 0) {
       const task = this.fishManagerTaskQueue[0];
@@ -4236,7 +4391,7 @@ export class Farmer extends Unit {
         this.activity = 'moving';
         this.syncPropsVisibility();
 
-        this.moveToAStar(barn.interactPoint, 1.0, () => {
+        this.moveToWithSmartMotorbike(barn.interactPoint, 1.0, world, () => {
           const checkPond = world.findFishPondById(task.pondId);
           if (
             !checkPond ||
@@ -4272,7 +4427,7 @@ export class Farmer extends Unit {
       this.activity = 'moving';
       this.syncPropsVisibility();
 
-      this.moveToAStar(agri.interactPoint, 1.1, () => {
+      this.moveToWithSmartMotorbike(agri.interactPoint, 1.1, world, () => {
         const lookDir = new THREE.Vector3().subVectors(agri.group.position, this.group.position);
         this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
 
@@ -4317,11 +4472,11 @@ export class Farmer extends Unit {
 
   private commandFishManagerTreatPond(pond: FishPond, world: WorldBridge): void {
     if (this.profession !== 'fish_manager' || this.isOnStrike || this.isDismissing()) return;
-    super.cancelAction();
+    this.cancelAction();
     this.taskState = 'fishManagerPatrolling';
     this.activity = 'moving';
     this.syncPropsVisibility();
-    this.moveToAStar(world.getFishWarehouse().interactPoint, 1.0, () => {
+    this.moveToWithSmartMotorbike(world.getFishWarehouse().interactPoint, 1.0, world, () => {
       if (world.treatFishPond(pond)) {
         this.gainWorkXp(1, world);
         world.spawnFloatingText(
@@ -4336,7 +4491,11 @@ export class Farmer extends Unit {
 
   public commandBuyerStartWork(world: WorldBridge): void {
     if (this.profession !== 'buyer' || this.isDismissing()) return;
-    super.cancelAction();
+    if (this.attachedVehicle instanceof Motorbike) {
+      this.parkAttachedMotorbikeThen(world, () => this.commandBuyerStartWork(world));
+      return;
+    }
+    this.cancelAction();
     this.taskState = 'buyerPatrolling';
     this.activity = 'idle';
     this.buyerPauseTimer = 0.7;
@@ -4347,13 +4506,13 @@ export class Farmer extends Unit {
   public dispatchBuyerExecuteProposal(proposalId: string, world: WorldBridge): void {
     if (this.profession !== 'buyer' || this.isOnStrike || this.isDismissing()) return;
     const agri = world.getAgriCenter();
-    super.cancelAction();
+    this.cancelAction();
     this.buyerPendingProposalId = proposalId;
     this.taskState = 'buyerBuyingProposal';
     this.activity = 'moving';
     this.syncPropsVisibility();
 
-    this.moveToAStar(agri.interactPoint, 1.1, () => {
+    this.moveToWithSmartMotorbike(agri.interactPoint, 1.1, world, () => {
       const lookDir = new THREE.Vector3().subVectors(agri.group.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
       const pid = this.buyerPendingProposalId;
@@ -4363,19 +4522,19 @@ export class Farmer extends Unit {
         this.gainWorkXp(1, world);
         agri.triggerPulse();
       }
-      this.commandBuyerStartWork(world);
+      this.parkAttachedMotorbikeThen(world, () => this.commandBuyerStartWork(world));
     });
   }
 
   private dispatchBuyerBuyTools(world: WorldBridge): void {
     if (this.profession !== 'buyer' || this.isOnStrike || this.isDismissing()) return;
     const agri = world.getAgriCenter();
-    super.cancelAction();
+    this.cancelAction();
     this.taskState = 'buyerBuyingTools';
     this.activity = 'moving';
     this.syncPropsVisibility();
 
-    this.moveToAStar(agri.interactPoint, 1.1, () => {
+    this.moveToWithSmartMotorbike(agri.interactPoint, 1.1, world, () => {
       const lookDir = new THREE.Vector3().subVectors(agri.group.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
       const res = world.executeBuyerToolRestock(this);
@@ -4383,7 +4542,7 @@ export class Farmer extends Unit {
         this.gainWorkXp(1, world);
         agri.triggerPulse();
       }
-      this.commandBuyerStartWork(world);
+      this.parkAttachedMotorbikeThen(world, () => this.commandBuyerStartWork(world));
     });
   }
 
@@ -4391,6 +4550,10 @@ export class Farmer extends Unit {
     if (!isSalesProfession(this.profession) || this.isDismissing() || this.isBusyEating) return;
     if (this.profession === 'retail_sales' && this.hasSalesCarryBundle() && this.salesCarryBundle) {
       this.dispatchSalesRetailToMarket(world);
+      return;
+    }
+    if (this.attachedVehicle instanceof Motorbike) {
+      this.parkAttachedMotorbikeThen(world, () => this.commandSalesStartWork(world));
       return;
     }
     this.cancelAction();
@@ -4452,6 +4615,10 @@ export class Farmer extends Unit {
     this.salesVipMarketingStopIndex = 0;
     this.taskState = 'salesVipReturning';
     this.activity = 'moving';
+    if (this.attachedVehicle instanceof Motorbike) {
+      this.parkAttachedMotorbikeThen(world, () => this.commandSalesStartWork(world));
+      return;
+    }
     this.moveToAStar(world.getOffice().interactPoint, 0.9, () => {
       this.commandSalesStartWork(world);
     });
@@ -4495,12 +4662,12 @@ export class Farmer extends Unit {
     this.activity = 'moving';
     this.syncPropsVisibility();
 
-    this.moveToAStar(plant.interactPoint, 1.0, () => {
+    this.moveToWithSmartMotorbike(plant.interactPoint, 1.0, world, () => {
       const lookDir = new THREE.Vector3().subVectors(plant.group.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
       plant.triggerPulse();
       world.completeSalesSeafoodNegotiation(this);
-      this.commandSalesStartWork(world);
+      this.parkAttachedMotorbikeThen(world, () => this.commandSalesStartWork(world));
     });
   }
 
@@ -4510,7 +4677,7 @@ export class Farmer extends Unit {
     this.activity = 'carrying';
     this.syncPropsVisibility();
 
-    this.moveToAStar(market.interactPoint, 1.0, () => {
+    this.moveToWithSmartMotorbike(market.interactPoint, 1.0, world, () => {
       const lookDir = new THREE.Vector3().subVectors(market.group.position, this.group.position);
       this.group.rotation.y = Math.atan2(lookDir.x, lookDir.z);
 
@@ -4526,7 +4693,7 @@ export class Farmer extends Unit {
           'gold',
         );
       }
-      this.commandSalesStartWork(world);
+      this.parkAttachedMotorbikeThen(world, () => this.commandSalesStartWork(world));
     });
   }
 
@@ -4566,9 +4733,9 @@ export class Farmer extends Unit {
       this.syncPropsVisibility();
 
       const barn = world.getBarn();
-      this.moveToAStar(barn.interactPoint, 1.05, () => {
+      this.moveToWithSmartMotorbike(barn.interactPoint, 1.05, world, () => {
         if (!this.hasSalesCarryBundle()) {
-          this.commandSalesStartWork(world);
+          this.parkAttachedMotorbikeThen(world, () => this.commandSalesStartWork(world));
           return;
         }
         barn.triggerPulse();
@@ -4842,11 +5009,13 @@ export class Farmer extends Unit {
         if (this.attachedVehicle) {
           return this.attachedVehicle.type === 'truck'
             ? `Đang ngồi cabin ${this.attachedVehicle.name} (${this.attachedVehicle.getTotalCargo()}/${this.attachedVehicle.capacity})`
-            : this.attachedVehicle.type === 'tractor'
-              ? 'Rảnh — Đang lái Máy Cày Mini'
-              : this.attachedVehicle.type === 'tiller'
-                ? 'Rảnh — Đang giữ Máy Xới Đất'
-                : 'Rảnh — Đang giữ Xe cút kít';
+            : this.attachedVehicle.type === 'motorbike'
+              ? `Đang đi ${this.attachedVehicle.name} (${MOTORBIKE_SPEED} ô/s)`
+              : this.attachedVehicle.type === 'tractor'
+                ? 'Rảnh — Đang lái Máy Cày Mini'
+                : this.attachedVehicle.type === 'tiller'
+                  ? 'Rảnh — Đang giữ Máy Xới Đất'
+                  : 'Rảnh — Đang giữ Xe cút kít';
         }
         if (this.profession === 'worker') {
           return 'Rảnh việc — Chờ phân công máy';
@@ -5449,7 +5618,10 @@ export class Farmer extends Unit {
       } else {
         this.commandGoToAccountantDesk(world);
       }
-    } else if (this.profession === 'manager' && !this.attachedVehicle) {
+    } else if (
+      this.profession === 'manager' &&
+      (!this.attachedVehicle || this.attachedVehicle.type === 'motorbike')
+    ) {
       if (savedTaskState === 'managerGoingToMarket' && this.managerPendingOrder) {
         this.dispatchManagerToMarket(world);
       } else if (savedTaskState === 'managerGoingToAgri' && this.managerPendingOrder) {
@@ -5457,7 +5629,10 @@ export class Farmer extends Unit {
       } else {
         this.commandManagerStartPatrol(world);
       }
-    } else if (this.profession === 'buyer' && !this.attachedVehicle) {
+    } else if (
+      this.profession === 'buyer' &&
+      (!this.attachedVehicle || this.attachedVehicle.type === 'motorbike')
+    ) {
       if (savedTaskState === 'buyerBuyingProposal' && this.buyerPendingProposalId) {
         this.dispatchBuyerExecuteProposal(this.buyerPendingProposalId, world);
       } else if (savedTaskState === 'buyerBuyingTools') {
@@ -5467,7 +5642,10 @@ export class Farmer extends Unit {
       }
     } else if (this.profession === 'porter' && !this.attachedVehicle) {
       this.commandPorterStartWork(world);
-    } else if (this.profession === 'fish_manager' && !this.attachedVehicle) {
+    } else if (
+      this.profession === 'fish_manager' &&
+      (!this.attachedVehicle || this.attachedVehicle.type === 'motorbike')
+    ) {
       if (this.carryingFryCount > 0 && this.carryingFrySpecies) {
         const headTask = this.fishManagerTaskQueue[0];
         const targetPond = headTask ? world.findFishPondById(headTask.pondId) : null;
@@ -5495,7 +5673,10 @@ export class Farmer extends Unit {
       } else {
         this.commandFishManagerStartPatrol(world);
       }
-    } else if (isSalesProfession(this.profession) && !this.attachedVehicle) {
+    } else if (
+      isSalesProfession(this.profession) &&
+      (!this.attachedVehicle || this.attachedVehicle.type === 'motorbike')
+    ) {
       if (savedTaskState === 'salesVipMarketing' && this.profession === 'wholesale_sales') {
         this.resumeSalesVipMarketing(world, this.salesVipMarketingRemaining);
       } else if (savedTaskState === 'salesNegotiatingSeafood' && this.profession === 'wholesale_sales') {
@@ -5503,9 +5684,13 @@ export class Farmer extends Unit {
       } else if (savedTaskState === 'salesVipReturning') {
         this.taskState = 'salesVipReturning';
         this.activity = 'moving';
-        this.moveToAStar(world.getOffice().interactPoint, 0.9, () => {
-          this.commandSalesStartWork(world);
-        });
+        if (this.attachedVehicle instanceof Motorbike) {
+          this.parkAttachedMotorbikeThen(world, () => this.commandSalesStartWork(world));
+        } else {
+          this.moveToAStar(world.getOffice().interactPoint, 0.9, () => {
+            this.commandSalesStartWork(world);
+          });
+        }
       } else {
         this.commandSalesStartWork(world);
       }
@@ -5544,7 +5729,9 @@ export class Farmer extends Unit {
       this.carryingProcInput !== null ||
       this.carryingProcOutput !== null ||
       this.carryingTruckLoad !== null ||
-      (this.attachedVehicle !== null && this.attachedVehicle.type !== 'truck');
+      (this.attachedVehicle !== null &&
+        this.attachedVehicle.type !== 'truck' &&
+        this.attachedVehicle.type !== 'motorbike');
 
     const vehicleSeasonMult =
       this.attachedVehicle !== null ? (world.getVehicleSpeedMultiplier?.() ?? 1) : 1;
@@ -5558,9 +5745,16 @@ export class Farmer extends Unit {
           : 1.0
         : (this.profession === 'farmer' || this.profession === 'worker') && isCarryingHeavy
           ? (2.1 / 2.8) * vehicleSeasonMult
-          : isCarryingHeavy && this.attachedVehicle !== null && this.attachedVehicle.type !== 'truck'
+          : isCarryingHeavy &&
+              this.attachedVehicle !== null &&
+              this.attachedVehicle.type !== 'truck' &&
+              this.attachedVehicle.type !== 'motorbike'
             ? 0.85 * vehicleSeasonMult
             : 1.0;
+
+    const isRidingMotorbike = this.attachedVehicle?.type === 'motorbike';
+    const moveSpeedMult = isRidingMotorbike ? vehicleSeasonMult : speedMult;
+    const moveSpeedOverride = isRidingMotorbike ? MOTORBIKE_SPEED : undefined;
 
     const workDelta = delta * this.getWorkSpeedMultiplier();
 
@@ -6021,7 +6215,7 @@ export class Farmer extends Unit {
           return;
         }
       }
-      const moved = this.updateMovement(delta, speedMult);
+      const moved = this.updateMovement(delta, moveSpeedMult, moveSpeedOverride);
       if (!moved && !this.targetPos) {
         this.managerPauseTimer -= delta;
         if (this.managerPauseTimer <= 0) {
@@ -6029,7 +6223,7 @@ export class Farmer extends Unit {
           if (patrolPts.length > 0) {
             this.managerPatrolIdx = (this.managerPatrolIdx + 1) % patrolPts.length;
             const nextPt = patrolPts[this.managerPatrolIdx];
-            this.moveToAStar(nextPt, 0.75, () => {
+            this.moveToWithSmartMotorbike(nextPt, 0.75, world, () => {
               this.managerPauseTimer = 2.2;
               this.activity = 'idle';
             });
@@ -6084,7 +6278,7 @@ export class Farmer extends Unit {
           this.activity = 'idle';
         }
       }
-      const moved = this.updateMovement(delta, speedMult);
+      const moved = this.updateMovement(delta, moveSpeedMult, moveSpeedOverride);
       if (!moved && !this.targetPos) {
         this.fishManagerPauseTimer -= delta;
         if (this.fishManagerPauseTimer <= 0) {
@@ -6092,7 +6286,7 @@ export class Farmer extends Unit {
           if (pts.length > 0) {
             this.fishManagerPatrolIdx = (this.fishManagerPatrolIdx + 1) % pts.length;
             const nextPt = pts[this.fishManagerPatrolIdx];
-            this.moveToAStar(nextPt, 0.85, () => {
+            this.moveToWithSmartMotorbike(nextPt, 0.85, world, () => {
               this.fishManagerPauseTimer = 2.0;
               this.activity = 'idle';
             });
@@ -6102,7 +6296,7 @@ export class Farmer extends Unit {
         }
       }
     } else if (this.taskState === 'salesMonitoring') {
-      const moved = this.updateMovement(delta, speedMult);
+      const moved = this.updateMovement(delta, moveSpeedMult, moveSpeedOverride);
       if (!moved && !this.targetPos) {
         this.activity = 'idle';
         this.salesScanTimer -= delta;
@@ -6131,13 +6325,13 @@ export class Farmer extends Unit {
       }
     } else if (this.taskState === 'salesVipMarketing') {
       this.salesVipMarketingRemaining = Math.max(0, this.salesVipMarketingRemaining - delta);
-      const moved = this.updateMovement(delta, speedMult);
+      const moved = this.updateMovement(delta, moveSpeedMult, moveSpeedOverride);
       if (!moved && !this.targetPos) {
         const nextStop = this.salesVipMarketingStops[this.salesVipMarketingStopIndex];
         if (nextStop) {
           this.salesVipMarketingStopIndex++;
           this.activity = 'moving';
-          this.moveToAStar(nextStop, 0.9, () => {
+          this.moveToWithSmartMotorbike(nextStop, 0.9, world, () => {
             this.activity = 'working';
           });
         } else if (this.salesVipMarketingRemaining <= 0) {
@@ -6147,7 +6341,7 @@ export class Farmer extends Unit {
         }
       }
     } else if (this.taskState === 'salesVipReturning' || this.taskState === 'salesNegotiatingSeafood') {
-      this.updateMovement(delta, speedMult);
+      this.updateMovement(delta, moveSpeedMult, moveSpeedOverride);
     } else if (this.taskState === 'operatingProcessor') {
       this.activity = 'working';
       const proc = world.findProcessorById(this.assignedProcessorId);
@@ -6228,7 +6422,7 @@ export class Farmer extends Unit {
           return;
         }
       }
-      const moved = this.updateMovement(delta, speedMult);
+      const moved = this.updateMovement(delta, moveSpeedMult, moveSpeedOverride);
       if (!moved && !this.targetPos) {
         this.buyerPauseTimer -= delta;
         if (this.buyerPauseTimer <= 0) {
@@ -6239,7 +6433,15 @@ export class Farmer extends Unit {
             world.getOffice().interactPoint,
           ];
           this.buyerPatrolIdx = (this.buyerPatrolIdx + 1) % pts.length;
-          this.moveToAStar(pts[this.buyerPatrolIdx], 0.85, () => {
+          const nextPt = pts[this.buyerPatrolIdx];
+          this.moveToWithSmartMotorbike(nextPt, 0.85, world, () => {
+            if (this.buyerPatrolIdx === 0 && this.attachedVehicle instanceof Motorbike) {
+              this.parkAttachedMotorbikeThen(world, () => {
+                this.buyerPauseTimer = 2.6;
+                this.activity = 'idle';
+              });
+              return;
+            }
             this.buyerPauseTimer = 2.6;
             this.activity = 'idle';
           });
@@ -6472,7 +6674,7 @@ export class Farmer extends Unit {
         }
       }
     } else {
-      const moved = this.updateMovement(delta, speedMult);
+      const moved = this.updateMovement(delta, moveSpeedMult, moveSpeedOverride);
       if (
         !moved &&
         this.taskState === 'idle' &&
@@ -6578,8 +6780,9 @@ export class Farmer extends Unit {
     this.updateLimbAnimation(
       delta,
       isCarryingAny,
-      this.attachedVehicle !== null && !isDrivingTruck,
+      this.attachedVehicle !== null && !isDrivingTruck && !isRidingMotorbike,
       isDrivingTruck,
+      isRidingMotorbike,
     );
 
     const { iconKind, tone } = this.getOverheadIconAndTone();
